@@ -1,0 +1,11 @@
+{
+  "name": "agent-alarm",
+  "main": "src/index.js",
+  "compatibility_date": "2026-06-01",
+  "vars": { "ORIGIN": "http://127.0.0.1:8787" },
+  "durable_objects": {
+    "bindings": [{ "name": "PAIRING", "class_name": "Pairing" }],
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Pairing"] }],
+  "kv_namespaces": [{ "binding": "OAUTH_KV", "id": "local-only" }],
+}
