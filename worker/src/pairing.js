@@ -1,0 +1,136 @@
+import { DurableObject } from "cloudflare:workers";
+
+// One short-lived namespace for six-digit codes. Synchronous SQL keeps claims atomic.
+export class Pairing extends DurableObject {
+  constructor(ctx, env) {
+    super(ctx, env);
+    this.sql = ctx.storage.sql;
+    this.sql.exec(
+      "CREATE TABLE IF NOT EXISTS phones (installation TEXT UNIQUE, code TEXT PRIMARY KEY, flow TEXT UNIQUE, request_id TEXT, status TEXT, expires INTEGER, failures INTEGER)",
+    );
+    this.sql.exec(
+      "CREATE TABLE IF NOT EXISTS limits (source TEXT PRIMARY KEY, attempts INTEGER, expires INTEGER)",
+    );
+    this.sql.exec(
+      "CREATE TABLE IF NOT EXISTS flows (id TEXT PRIMARY KEY, auth TEXT, expires INTEGER)",
+    );
+  }
+  async scheduleCleanup() {
+    if ((await this.ctx.storage.getAlarm()) === null)
+      await this.ctx.storage.setAlarm(Date.now() + 300000);
+  }
+  async alarm() {
+    this.cleanup();
+    const [{ remaining }] = this.sql.exec(
+      "SELECT EXISTS(SELECT 1 FROM phones UNION ALL SELECT 1 FROM flows UNION ALL SELECT 1 FROM limits) AS remaining",
+    );
+    if (remaining) await this.ctx.storage.setAlarm(Date.now() + 300000);
+  }
+  cleanup() {
+    this.sql.exec("DELETE FROM limits WHERE expires<=?", Date.now());
+    this.sql.exec("DELETE FROM phones WHERE expires<=?", Date.now());
+    this.sql.exec("DELETE FROM flows WHERE expires<=?", Date.now());
+  }
+  async permit(source) {
+    await this.scheduleCleanup();
+    this.cleanup();
+    const [{ attempts }] = this.sql.exec(
+      `INSERT INTO limits VALUES (?,1,?)
+      ON CONFLICT(source) DO UPDATE SET attempts=attempts+1 RETURNING attempts`,
+      source,
+      Date.now() + 60000,
+    );
+    return attempts <= 25;
+  }
+  async begin(auth) {
+    await this.scheduleCleanup();
+    const flow = crypto.randomUUID();
+    this.sql.exec(
+      "INSERT INTO flows VALUES (?,?,?)",
+      flow,
+      JSON.stringify(auth),
+      Date.now() + 600000,
+    );
+    return flow;
+  }
+  async start(installation, code) {
+    await this.scheduleCleanup();
+    this.cleanup();
+    const expires = Date.now() + 300000;
+    if (
+      this.sql.exec("SELECT 1 FROM phones WHERE code=?", code).toArray().length
+    )
+      return null;
+    this.sql.exec(
+      "UPDATE phones SET installation=NULL, flow=NULL, request_id=NULL WHERE installation=?",
+      installation,
+    );
+    const created = this.sql.exec(
+      "INSERT INTO phones VALUES (?,?,NULL,NULL,'waiting',?,0)",
+      installation,
+      code,
+      expires,
+    ).rowsWritten;
+    return created ? expires : null;
+  }
+  claim(flow, code) {
+    this.cleanup();
+    // The first three digits select the candidate group. Count wrong suffixes
+    // against each live candidate, even if the browser or source IP changes.
+    this.sql.exec(
+      "UPDATE phones SET failures=failures+1 WHERE status='waiting' AND substr(code,1,3)=? AND code<>?",
+      code.slice(0, 3),
+      code,
+    );
+    if (
+      this.sql
+        .exec("SELECT 1 FROM phones WHERE code=? AND failures>=5", code)
+        .toArray().length
+    )
+      return 429;
+    return this.sql.exec(
+      "UPDATE phones SET flow=?, request_id=?, status='pending' WHERE code=? AND installation IS NOT NULL AND flow IS NULL AND NOT EXISTS (SELECT 1 FROM phones WHERE flow=?) AND EXISTS (SELECT 1 FROM flows WHERE id=?)",
+      flow,
+      crypto.randomUUID(),
+      code,
+      flow,
+      flow,
+    ).rowsWritten
+      ? 200
+      : 400;
+  }
+  status(installation) {
+    this.cleanup();
+    const [row] = this.sql.exec(
+      "SELECT status, request_id FROM phones WHERE installation=?",
+      installation,
+    );
+    return row ? { ...row, assistant: "Claude" } : null;
+  }
+  cancel(installation, id) {
+    this.cleanup();
+    return this.sql.exec(
+      "UPDATE phones SET status='cancelled' WHERE installation=? AND request_id=? AND status='pending'",
+      installation,
+      id,
+    ).rowsWritten;
+  }
+  allow(installation, id) {
+    this.cleanup();
+    return this.sql.exec(
+      "UPDATE phones SET status='approved' WHERE installation=? AND request_id=? AND status='pending'",
+      installation,
+      id,
+    ).rowsWritten;
+  }
+  finish(flow) {
+    this.cleanup();
+    const [row] = this.sql.exec(
+      "SELECT installation,status,auth FROM phones JOIN flows ON phones.flow=flows.id WHERE flow=?",
+      flow,
+    );
+    if (row?.status === "approved")
+      this.sql.exec("DELETE FROM flows WHERE id=?", flow);
+    return row;
+  }
+}

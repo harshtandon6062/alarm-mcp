@@ -1,0 +1,139 @@
+const error = (status) =>
+  new Response("Connection unavailable. Start again.", { status });
+const validCode = (code) => typeof code === "string" && /^\d{6}$/.test(code);
+
+async function digest(token) {
+  return Array.from(
+    new Uint8Array(
+      await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token)),
+    ),
+    (b) => b.toString(16).padStart(2, "0"),
+  ).join("");
+}
+
+function page(flow, waiting = false, status = 200) {
+  return new Response(
+    `<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
+    <title>Connect Claude to Agent Alarm</title>
+    <h1>Connect Claude to Agent Alarm</h1>
+    <p>Claude can view and manage all current alarms, including manual alarms and metadata from other assistants.</p>
+    <form method="post" action="/${waiting ? "finish" : "pair"}">
+    <input type="hidden" name="flow" value="${flow}">
+    ${waiting ? "<p>Approve Claude on your phone, then continue.</p>" : '<label>Six-digit code from Agent Alarm <input required name="code" inputmode="numeric" pattern="[0-9]{6}"></label>'}
+    <button>Continue</button></form>`,
+    {
+      status,
+      headers: {
+        "content-type": "text/html; charset=utf-8",
+        "cache-control": "no-store",
+        "referrer-policy": "no-referrer",
+        "content-security-policy":
+          "default-src 'none'; frame-ancestors 'none'; base-uri 'none'",
+      },
+    },
+  );
+}
+
+export const connection = {
+  async fetch(request, env) {
+    const path = new URL(request.url).pathname;
+    const db = env.PAIRING.getByName("codes");
+    if (["/authorize", "/pair", "/phone/start"].includes(path)) {
+      const source = await digest(
+        request.headers.get("cf-connecting-ip") ?? "local",
+      );
+      if (!(await db.permit(path + source))) return error(429);
+    }
+    if (path === "/authorize" && request.method === "GET") {
+      const auth = await env.OAUTH_PROVIDER.parseAuthRequest(request).catch(
+        () => null,
+      );
+      if (
+        auth?.redirectUri !== "https://claude.ai/api/mcp/auth_callback" ||
+        !auth.codeChallenge ||
+        auth.codeChallengeMethod !== "S256"
+      )
+        return error(400);
+      if (
+        auth.scope.some(
+          (scope) => !["alarms", "offline_access"].includes(scope),
+        )
+      )
+        return error(400);
+      if (!auth.scope.length) auth.scope.push("alarms");
+      if (!auth.scope.includes("alarms")) return error(400);
+      return page(await db.begin(auth));
+    }
+    if (request.method !== "POST") return error(404);
+    if (path.startsWith("/phone/")) {
+      const token = request.headers
+        .get("authorization")
+        ?.match(/^Bearer ([A-Za-z0-9_-]{43})$/)?.[1];
+      if (!token) return error(401);
+      const installation = await digest(token);
+      if (path === "/phone/start") {
+        const code = (await request.json().catch(() => null))?.code;
+        if (!validCode(code)) return error(400);
+        const expires_at = await db.start(installation, code);
+        return expires_at
+          ? Response.json({ status: "waiting", expires_at })
+          : error(409);
+      }
+      if (path === "/phone/allow" || path === "/phone/cancel") {
+        const id = (await request.json().catch(() => null))?.request_id;
+        if (typeof id !== "string") return error(400);
+        if (path === "/phone/cancel")
+          return (await db.cancel(installation, id))
+            ? Response.json({ status: "cancelled" })
+            : error(400);
+        if (!(await db.allow(installation, id))) return error(400);
+        return Response.json({ status: "approved" });
+      }
+      if (path === "/phone/status") {
+        const state = await db.status(installation);
+        return state ? Response.json(state) : error(404);
+      }
+      return error(404);
+    }
+    if (request.headers.get("origin") !== env.ORIGIN) return error(403);
+    const body = await request.formData().catch(() => null);
+    if (!body) return error(400);
+    const flow = body.get("flow");
+    if (typeof flow !== "string" || !/^[a-f0-9-]{36}$/.test(flow))
+      return error(400);
+    if (path === "/pair") {
+      const code = body.get("code");
+      if (!validCode(code)) return error(400);
+      const status = await db.claim(flow, code);
+      if (status !== 200) return error(status);
+      return page(flow, true);
+    }
+    if (path === "/finish") {
+      const row = await db.finish(flow);
+      if (row?.status === "pending") return page(flow, true, 202);
+      if (row?.status === "approved") {
+        const auth = JSON.parse(row.auth);
+        const { redirectTo } = await env.OAUTH_PROVIDER.completeAuthorization({
+          request: auth,
+          userId: row.installation,
+          scope: auth.scope,
+          metadata: { assistant: "Claude" },
+          props: {
+            installation_id: row.installation,
+            grant_id: crypto.randomUUID(),
+          },
+          revokeExistingGrants: false,
+        });
+        return new Response(null, {
+          status: 303,
+          headers: {
+            location: redirectTo,
+            "cache-control": "no-store",
+            "referrer-policy": "no-referrer",
+          },
+        });
+      }
+    }
+    return error(400);
+  },
+};
