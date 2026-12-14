@@ -2,7 +2,7 @@ import { randomBytes, createHash } from "node:crypto";
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { build } from "esbuild";
-import { Miniflare } from "miniflare";
+import { Miniflare, convertV4MiniflareOptions } from "miniflare";
 
 const origin = "https://alarm.example";
 const resource = origin + "/mcp";
@@ -13,7 +13,7 @@ const bundle = await build({
   external: ["cloudflare:*"],
   write: false,
 });
-const server = new Miniflare({
+const options = convertV4MiniflareOptions({
   modules: true,
   script: bundle.outputFiles[0].text,
   compatibilityDate: "2026-06-01",
@@ -21,6 +21,7 @@ const server = new Miniflare({
   durableObjects: { PAIRING: { className: "Pairing", useSQLite: true } },
   bindings: { ORIGIN: origin },
 });
+const server = new Miniflare(options);
 after(() => server.dispose());
 const send = (path, options = {}) =>
   server.dispatchFetch(origin + path, { redirect: "manual", ...options });
