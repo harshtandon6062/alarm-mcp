@@ -1,0 +1,85 @@
+# Agent Alarm command examples
+
+These examples define JSON field names and result codes for #1. IDs are abbreviated. Each line in a block is a separate message. Times use UTC on the wire after the Worker resolves the supplied local date, time and zone.
+
+## 1. Set an alarm and confirm it
+
+Claude calls set_alarm for 07:00 in Kolkata. The Worker derives the installation and grant from OAuth. The caller supplies a stable idempotency key for this operation.
+
+```json
+{"idempotency_key":"k1","date":"2027-01-15","time":"07:00","time_zone":"Asia/Kolkata","label":"Airport","external_source":"calendar:personal","external_id":"event7","reference_time":"2027-01-15T02:00:00Z","offset_minutes":30,"metadata":{"terminal":2}}
+```
+
+The Worker persists the command, then sends a wake-up with no alarm details. The authenticated phone fetches this command. Sequence orders remote commands per alarm. Only Android advances the alarm revision. Creation requires an unseen alarm ID.
+
+```json
+{"operation":"set_alarm","request_id":"r1","alarm_id":"a1","grant_id":"g1","sequence":1,"expected_revision":null,"deadline":"2027-01-15T01:30:00Z","changes":{"scheduled_at":"2027-01-15T01:30:00Z","label":"Airport","external_source":"calendar:personal","external_id":"event7","reference_time":"2027-01-15T02:00:00Z","offset_minutes":30,"metadata":{"terminal":2}}}
+```
+
+If no confirmation arrives in about ten seconds, Claude gets the first message. Android saves the outcome after successful scheduling and sends the second message. The third is the result available to Claude once confirmed.
+
+```json
+{"request_id":"r1","alarm_id":"a1","status":"queued","next_action":"none"}
+{"request_id":"r1","alarm_id":"a1","sequence":1,"status":"applied","revision":1,"applied_at":"2027-01-14T18:00:12Z"}
+{"request_id":"r1","alarm_id":"a1","status":"confirmed","revision":1,"next_action":"none"}
+```
+
+A lost reply uses k1 again. Return r1 and its known outcome even after deletion. A duplicate fetch resends the saved acknowledgement without scheduling twice. Reject changed input under k1. A fresh key with the same external reference returns the existing alarm unchanged while it exists.
+
+## 2. Read current state separately from an earlier result
+
+The user disables a1. Android advances its revision to 2. Here are list_alarms input and an example response when only a cached snapshot is available.
+
+```json
+{"request_id":"r1"}
+{"synced_at":"2027-01-14T18:05:00Z","warning":"This list may be outdated.","alarms":[{"alarm_id":"a1","revision":2,"enabled":false,"scheduled_at":"2027-01-15T01:30:00Z","label":"Airport","created_by":"g1","last_modified_by":"user","last_modified_at":"2027-01-14T18:05:00Z","last_time_changed_by":"g1","external_source":"calendar:personal","external_id":"event7","reference_time":"2027-01-15T02:00:00Z","offset_minutes":30,"metadata":{"terminal":2}}],"request":{"request_id":"r1","alarm_id":"a1","status":"confirmed","revision":1,"next_action":"none"}}
+```
+
+Author IDs are opaque, never credentials. Current alarms are shared across paired assistants on this installation. Request lookups and pending changes require authorization for that request. Never return Recent.
+
+## 3. Reject a stale update, then accept a fresh one
+
+An update_alarm races with the local toggle. Android checks the revision even if the Worker already checked it. Return a terminal conflict and stop delivery. Read current state before deciding whether to submit a new edit.
+
+```json
+{"idempotency_key":"k2","alarm_id":"a1","expected_revision":1,"changes":{"label":"Taxi"}}
+{"request_id":"r2","alarm_id":"a1","status":"conflict","code":"stale_revision","current_revision":2,"next_action":"correct_input"}
+{"idempotency_key":"k3","alarm_id":"a1","expected_revision":2,"changes":{"label":"Taxi"}}
+{"request_id":"r3","alarm_id":"a1","status":"confirmed","revision":3,"next_action":"none"}
+```
+
+The rename preserves enabled=false, metadata and time authorship. Assistants cannot set enabled or authorship. An edit from 07:00 to 08:00 expires at 07:00, as does a move from 08:00 to 07:00. Use the next ring for a snoozed alarm. Later snoozes never extend existing deadlines.
+
+## 4. Cancel or withdraw
+
+For a current alarm, cancel_alarm targets its ID and revision. Confirmation means the phone removed it. Keep enough ordering history to reject older commands.
+
+```json
+{"idempotency_key":"k4","alarm_id":"a1","expected_revision":3}
+{"request_id":"r4","alarm_id":"a1","status":"confirmed","revision":4,"next_action":"none"}
+```
+
+For a separate pending creation r5, use target_request_id instead. A pending update uses the same selector with changes. The two results below are alternative outcomes for cancel_alarm.
+
+```json
+{"idempotency_key":"k6","target_request_id":"r5"}
+{"request_id":"r6","status":"confirmed","target_request_id":"r5","target_status":"withdrawn","next_action":"none"}
+{"request_id":"r6","status":"queued","target_request_id":"r5","warning":"The original alarm may still ring.","next_action":"none"}
+```
+
+Only a definitely unsent creation permits immediate withdrawal. Otherwise wait for phone evidence. Preserve each operation's authorization, deadline and outcome when combining edits.
+
+## 5. Failures and authorization
+
+Examples are independent. Temporary failure before acceptance, invalid input, verified Android blocker, and missing confirmation at the deadline respectively.
+
+```json
+{"status":"failed","code":"temporarily_unavailable","next_action":"retry"}
+{"status":"failed","code":"invalid_time_zone","next_action":"correct_input"}
+{"request_id":"r7","status":"failed","code":"exact_alarm_access_required","next_action":"user_intervention"}
+{"request_id":"r8","status":"expired","warning":"Application is unconfirmed. The alarm may still ring.","next_action":"none"}
+```
+
+Retry a temporary failure with the same key. Correct invalid input with a fresh key. At or after the deadline neither side may start delivery or apply the change. Late proof of timely application corrects the result without replay.
+
+Reject missing or revoked credentials with HTTP 401. Return the same unavailable result for unknown and unauthorized request IDs. Never trust a caller-supplied installation or grant. Android rejects locally revoked grants even after fetch and sends pending revocations before fetching more work. Revocation leaves existing alarms intact.
