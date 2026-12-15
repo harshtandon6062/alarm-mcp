@@ -142,6 +142,32 @@ class LocalAlarmTest {
     waitUntil("the phone vibrates") { phoneIsVibrating() }
   }
 
+  @Test
+  fun dismissingOnTheLockedPhoneStopsSoundAndVibrationAndRemovesTheAlarm() {
+    val ringsAt = saveAlarmForTheNextMinuteOrTwo()
+    lockPhone()
+    waitForRingingScreen(ringsAt)
+    waitUntil("the alarm sound plays") { alarmSoundIsPlaying() }
+    waitUntil("the phone vibrates") { phoneIsVibrating() }
+
+    checkNotNull(device.findObject(By.text("Dismiss"))) { "No Dismiss button" }.click()
+
+    waitUntil("the alarm sound stops") { !alarmSoundIsPlaying() }
+    // The pattern pauses for 800 ms, so silence must last longer than one pause.
+    repeat(15) {
+      assertFalse("The phone still vibrates", phoneIsVibrating())
+      SystemClock.sleep(200)
+    }
+    assertFalse("The sound restarted", alarmSoundIsPlaying())
+    assertTrue("The ringing screen must close", device.wait(Until.gone(By.text("Alarm ringing")), 5_000))
+    assertTrue("Dismissing must not unlock the phone", keyguardManager.isDeviceLocked)
+
+    unlockPhone()
+    composeRule.waitUntil(10_000) {
+      composeRule.onAllNodesWithText("No alarms yet", substring = true).fetchSemanticsNodes().size == 1
+    }
+  }
+
   @After
   fun unlockPhone() {
     if (!keyguardManager.isDeviceSecure) return

@@ -9,8 +9,11 @@ import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -22,10 +25,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.lifecycleScope
 import com.harshtandon.alarmmcp.R
 import com.harshtandon.alarmmcp.ui.theme.AgentAlarmTheme
 import java.util.Date
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 
 /** The dark screen shown over the lock screen while an alarm rings. */
 class RingingActivity : ComponentActivity() {
@@ -42,12 +48,18 @@ class RingingActivity : ComponentActivity() {
       )
     }
     window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-    setContent { AgentAlarmTheme(dark = true) { RingingScreen() } }
+    setContent {
+      AgentAlarmTheme(dark = true) { RingingScreen(onDismiss = { RingingService.dismiss(this) }) }
+    }
+    lifecycleScope.launch {
+      RingingService.isRinging.first { !it }
+      finish()
+    }
   }
 }
 
 @Composable
-private fun RingingScreen() {
+private fun RingingScreen(onDismiss: () -> Unit) {
   val context = LocalContext.current
   val now by
     produceState(Date()) {
@@ -67,6 +79,9 @@ private fun RingingScreen() {
         style = MaterialTheme.typography.displayLarge,
       )
       Text(stringResource(R.string.alarm_ringing), style = MaterialTheme.typography.headlineSmall)
+      Button(onClick = onDismiss, modifier = Modifier.fillMaxWidth().heightIn(min = 72.dp)) {
+        Text(stringResource(R.string.dismiss), style = MaterialTheme.typography.titleLarge)
+      }
     }
   }
 }

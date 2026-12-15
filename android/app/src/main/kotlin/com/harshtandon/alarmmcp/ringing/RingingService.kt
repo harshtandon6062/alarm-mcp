@@ -21,8 +21,12 @@ import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
+import com.harshtandon.alarmmcp.AgentAlarmApplication
 import com.harshtandon.alarmmcp.R
 import java.io.IOException
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 /** Plays the default alarm sound and vibrates while an alarm rings. */
 class RingingService : Service() {
@@ -33,8 +37,9 @@ class RingingService : Service() {
   override fun onBind(intent: Intent?): IBinder? = null
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-    if (intent?.action == ACTION_RING) {
-      ring(checkNotNull(intent.getStringExtra(AlarmReceiver.EXTRA_ALARM_ID)))
+    when (intent?.action) {
+      ACTION_RING -> ring(checkNotNull(intent.getStringExtra(AlarmReceiver.EXTRA_ALARM_ID)))
+      ACTION_DISMISS -> dismiss()
     }
     return START_REDELIVER_INTENT
   }
@@ -43,6 +48,7 @@ class RingingService : Service() {
     player?.release()
     player = null
     vibrator.cancel()
+    ringing.value = false
     super.onDestroy()
   }
 
@@ -56,8 +62,14 @@ class RingingService : Service() {
     val alreadyRinging = ringingAlarmIds.isNotEmpty()
     ringingAlarmIds += alarmId
     if (alreadyRinging) return
+    ringing.value = true
     vibrate()
     player = playAlarmSound()
+  }
+
+  private fun dismiss() {
+    (application as AgentAlarmApplication).alarms.dismiss(ringingAlarmIds)
+    stopSelf()
   }
 
   /** Falls back to other default sounds because the person's alarm sound may be missing. */
@@ -127,12 +139,18 @@ class RingingService : Service() {
       .setOngoing(true)
       .setContentIntent(screen)
       .setFullScreenIntent(screen, true)
+      .addAction(
+        0,
+        getString(R.string.dismiss),
+        PendingIntent.getService(this, 0, dismissIntent(this), PendingIntent.FLAG_IMMUTABLE),
+      )
       .build()
   }
 
   companion object {
     private const val TAG = "RingingService"
     private const val ACTION_RING = "com.harshtandon.alarmmcp.action.RING"
+    private const val ACTION_DISMISS = "com.harshtandon.alarmmcp.action.DISMISS"
     private const val CHANNEL_ID = "ringing"
     private const val NOTIFICATION_ID = 1
     private val ALARM_AUDIO =
@@ -140,6 +158,18 @@ class RingingService : Service() {
         .setUsage(AudioAttributes.USAGE_ALARM)
         .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
         .build()
+
+    private val ringing = MutableStateFlow(false)
+
+    /** Whether an alarm is ringing now. */
+    val isRinging: StateFlow<Boolean> = ringing.asStateFlow()
+
+    fun dismiss(context: Context) {
+      context.startService(dismissIntent(context))
+    }
+
+    private fun dismissIntent(context: Context) =
+      Intent(context, RingingService::class.java).setAction(ACTION_DISMISS)
 
     fun ring(context: Context, alarmId: String) {
       ContextCompat.startForegroundService(

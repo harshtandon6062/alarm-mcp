@@ -34,6 +34,12 @@ class Alarms internal constructor(
 
   fun find(id: String): Alarm? = state.value.firstOrNull { it.id == id }
 
+  /** Removes alarms the person silenced while they were ringing. */
+  @Synchronized
+  fun dismiss(ids: Set<String>) {
+    update(state.value.filterNot { it.id in ids })
+  }
+
   private fun update(alarms: List<Alarm>) {
     val sorted = alarms.sortedBy { it.scheduledAt }
     store.write(sorted)
