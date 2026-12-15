@@ -2,9 +2,11 @@ package com.harshtandon.alarmmcp
 
 import android.Manifest
 import android.app.AlarmManager
+import android.app.KeyguardManager
 import android.content.Context
 import android.os.Build
 import android.os.ParcelFileDescriptor
+import android.os.SystemClock
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -19,13 +21,20 @@ import androidx.test.rule.GrantPermissionRule
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.Until
+import java.time.Duration
+import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.time.temporal.ChronoUnit
+import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
@@ -53,6 +62,7 @@ class LocalAlarmTest {
 
   private val context: Context = InstrumentationRegistry.getInstrumentation().targetContext
   private val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+  private val keyguardManager = context.getSystemService(KeyguardManager::class.java)
   private val alarmManager = context.getSystemService(AlarmManager::class.java)
 
   @Test
@@ -62,7 +72,7 @@ class LocalAlarmTest {
 
     composeRule.onNodeWithContentDescription("Add alarm").performClick()
     chooseDate(date)
-    chooseMorningTime(hour = 7, minute = 30)
+    chooseTime(LocalTime.of(7, 30))
     composeRule.onNodeWithText("Save").performClick()
 
     composeRule.waitForIdle()
@@ -79,7 +89,7 @@ class LocalAlarmTest {
 
     composeRule.onNodeWithContentDescription("Add alarm").performClick()
     chooseDate(LocalDate.now())
-    chooseMorningTime(hour = 12, minute = 0)
+    chooseTime(LocalTime.MIDNIGHT)
     composeRule.onNodeWithText("Save").performClick()
 
     composeRule.onNodeWithText("Choose a time in the future.").assertExists()
@@ -115,6 +125,77 @@ class LocalAlarmTest {
     assertNotNull(alarmManager.nextAlarmClock)
   }
 
+  @Test
+  fun anAlarmRingsAtItsTimeOnALockedPhone() {
+    val ringsAt = saveAlarmForTheNextMinuteOrTwo()
+    lockPhone()
+    assertFalse("Sound played before the alarm was due", alarmSoundIsPlaying())
+
+    waitForRingingScreen(ringsAt)
+
+    val rangAt = Instant.now()
+    assertFalse("Rang at $rangAt, before $ringsAt", rangAt.isBefore(ringsAt))
+    assertTrue("Rang at $rangAt, late for $ringsAt", rangAt.isBefore(ringsAt.plusSeconds(15)))
+    assertTrue("The phone must stay locked", keyguardManager.isDeviceLocked)
+    assertTrue("The screen must turn on", device.isScreenOn)
+    waitUntil("the alarm sound plays") { alarmSoundIsPlaying() }
+    waitUntil("the phone vibrates") { phoneIsVibrating() }
+  }
+
+  @After
+  fun unlockPhone() {
+    if (!keyguardManager.isDeviceSecure) return
+    shell("locksettings clear --old $PIN")
+    device.wakeUp()
+    shell("wm dismiss-keyguard")
+  }
+
+  /** Saves through the app, leaving at least 30 seconds to lock the phone before it rings. */
+  private fun saveAlarmForTheNextMinuteOrTwo(): Instant {
+    allowExactAlarms()
+    val local = LocalDateTime.now().plusSeconds(90).truncatedTo(ChronoUnit.MINUTES)
+    composeRule.onNodeWithContentDescription("Add alarm").performClick()
+    chooseDate(local.toLocalDate())
+    chooseTime(local.toLocalTime())
+    composeRule.onNodeWithText("Save").performClick()
+    composeRule.waitForIdle()
+    val ringsAt = local.atZone(ZoneId.systemDefault()).toInstant()
+    assertEquals(ringsAt.toEpochMilli(), alarmManager.nextAlarmClock?.triggerTime)
+    return ringsAt
+  }
+
+  private fun lockPhone() {
+    shell("locksettings set-pin $PIN")
+    device.sleep()
+    waitUntil("the phone locks") { keyguardManager.isDeviceLocked && !device.isScreenOn }
+  }
+
+  private fun waitForRingingScreen(ringsAt: Instant) {
+    val timeout = Duration.between(Instant.now(), ringsAt.plusSeconds(20)).toMillis()
+    checkNotNull(device.wait(Until.findObject(By.text("Alarm ringing")), timeout)) {
+      "No ringing screen over the lock screen"
+    }
+  }
+
+  /** Whether Android reports a started alarm player that belongs to this app. */
+  private fun alarmSoundIsPlaying(): Boolean =
+    shell("dumpsys audio").lines().any {
+      "u/pid:${context.applicationInfo.uid}/" in it &&
+        "state:started" in it &&
+        "usage=USAGE_ALARM" in it
+    }
+
+  private fun phoneIsVibrating(): Boolean =
+    "currentState = VIBRATING" in shell("dumpsys vibrator_manager")
+
+  private fun waitUntil(what: String, condition: () -> Boolean) {
+    val deadline = SystemClock.elapsedRealtime() + 10_000
+    while (!condition()) {
+      check(SystemClock.elapsedRealtime() < deadline) { "Timed out waiting until $what" }
+      SystemClock.sleep(200)
+    }
+  }
+
   private fun chooseDate(date: LocalDate) {
     composeRule.onNodeWithContentDescription("Choose date").performClick()
     composeRule.onNodeWithContentDescription("Switch to text input mode").performClick()
@@ -124,10 +205,11 @@ class LocalAlarmTest {
     composeRule.onNodeWithText("OK").performClick()
   }
 
-  private fun chooseMorningTime(hour: Int, minute: Int) {
-    composeRule.onNodeWithContentDescription("for hour").performTextReplacement("$hour")
-    composeRule.onNodeWithContentDescription("for minutes").performTextReplacement("$minute")
-    composeRule.onNodeWithText("AM").performClick()
+  private fun chooseTime(time: LocalTime) {
+    val hour = time.format(DateTimeFormatter.ofPattern("h"))
+    composeRule.onNodeWithContentDescription("for hour").performTextReplacement(hour)
+    composeRule.onNodeWithContentDescription("for minutes").performTextReplacement("${time.minute}")
+    composeRule.onNodeWithText(if (time.hour < 12) "AM" else "PM").performClick()
   }
 
   private fun allowExactAlarms() {
@@ -140,4 +222,8 @@ class LocalAlarmTest {
     InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand(command).let {
       ParcelFileDescriptor.AutoCloseInputStream(it).bufferedReader().use { reader -> reader.readText() }
     }
+
+  private companion object {
+    const val PIN = "1234"
+  }
 }

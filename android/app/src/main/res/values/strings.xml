@@ -9,4 +9,6 @@
     <string name="exact_alarm_access_required">This alarm was not saved. Android must allow Agent Alarm to set exact alarms so it can ring on time.</string>
     <string name="allow_exact_alarms">Allow exact alarms</string>
     <string name="time_not_in_future">Choose a time in the future.</string>
+    <string name="alarm_ringing">Alarm ringing</string>
+    <string name="ringing_channel">Ringing alarms</string>
 </resources>

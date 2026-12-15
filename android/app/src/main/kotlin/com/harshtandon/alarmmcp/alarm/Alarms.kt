@@ -32,6 +32,8 @@ class Alarms internal constructor(
     return SaveResult.Saved(alarm)
   }
 
+  fun find(id: String): Alarm? = state.value.firstOrNull { it.id == id }
+
   private fun update(alarms: List<Alarm>) {
     val sorted = alarms.sortedBy { it.scheduledAt }
     store.write(sorted)

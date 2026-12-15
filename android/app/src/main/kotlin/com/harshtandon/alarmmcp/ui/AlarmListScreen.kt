@@ -1,5 +1,6 @@
 package com.harshtandon.alarmmcp.ui
 
+import android.text.format.DateFormat
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -15,6 +16,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -23,6 +25,7 @@ import com.harshtandon.alarmmcp.alarm.Alarm
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
+import java.util.Date
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -59,7 +62,7 @@ private fun AlarmRow(alarm: Alarm) {
   ListItem(
     headlineContent = {
       Text(
-        local.format(DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT)),
+        DateFormat.getTimeFormat(LocalContext.current).format(Date.from(alarm.scheduledAt)),
         style = MaterialTheme.typography.displaySmall,
       )
     },
