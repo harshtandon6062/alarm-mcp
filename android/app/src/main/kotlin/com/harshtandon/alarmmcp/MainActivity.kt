@@ -1,11 +1,14 @@
 package com.harshtandon.alarmmcp
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts.RequestPermission
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -20,6 +23,9 @@ import com.harshtandon.alarmmcp.ui.AlarmListScreen
 import com.harshtandon.alarmmcp.ui.theme.AgentAlarmTheme
 
 class MainActivity : ComponentActivity() {
+  // Alarms still ring when this is declined, so the answer needs no handling.
+  private val notificationRequest = registerForActivityResult(RequestPermission()) {}
+
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     val alarms = (application as AgentAlarmApplication).alarms
@@ -44,6 +50,7 @@ class MainActivity : ComponentActivity() {
               if (result is SaveResult.Saved) {
                 editing = false
                 problem = null
+                requestNotificationsOnce()
               } else {
                 problem = result
               }
@@ -56,6 +63,15 @@ class MainActivity : ComponentActivity() {
         }
       }
     }
+  }
+
+  /** Android needs notifications to show the ringing screen over the lock screen. */
+  private fun requestNotificationsOnce() {
+    if (Build.VERSION.SDK_INT < 33) return
+    val permission = Manifest.permission.POST_NOTIFICATIONS
+    val granted = checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
+    val declinedBefore = shouldShowRequestPermissionRationale(permission)
+    if (!granted && !declinedBefore) notificationRequest.launch(permission)
   }
 
   private fun openExactAlarmSettings() {

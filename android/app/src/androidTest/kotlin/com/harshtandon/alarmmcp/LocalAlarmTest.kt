@@ -17,7 +17,6 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextReplacement
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import androidx.test.rule.GrantPermissionRule
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.Until
@@ -38,7 +37,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
-import org.junit.rules.RuleChain
 import org.junit.runner.RunWith
 
 /**
@@ -47,18 +45,7 @@ import org.junit.runner.RunWith
  */
 @RunWith(AndroidJUnit4::class)
 class LocalAlarmTest {
-  private val composeRule = createAndroidComposeRule<MainActivity>()
-
-  @get:Rule
-  val rules: RuleChain =
-    RuleChain.outerRule(
-        if (Build.VERSION.SDK_INT >= 33) {
-          GrantPermissionRule.grant(Manifest.permission.POST_NOTIFICATIONS)
-        } else {
-          GrantPermissionRule.grant()
-        }
-      )
-      .around(composeRule)
+  @get:Rule val composeRule = createAndroidComposeRule<MainActivity>()
 
   private val context: Context = InstrumentationRegistry.getInstrumentation().targetContext
   private val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
@@ -68,6 +55,7 @@ class LocalAlarmTest {
   @Test
   fun savingAFutureDateAndTimeSchedulesTheAlarmWithoutSigningIn() {
     allowExactAlarms()
+    allowNotifications()
     val date = LocalDate.now().plusDays(2)
 
     composeRule.onNodeWithContentDescription("Add alarm").performClick()
@@ -100,6 +88,7 @@ class LocalAlarmTest {
   @Test
   fun missingExactAlarmAccessBlocksSavingUntilThePersonAllowsItInAndroidSettings() {
     assumeTrue(Build.VERSION.SDK_INT >= 33)
+    allowNotifications()
     check(!alarmManager.canScheduleExactAlarms()) { "Exact alarm access must start denied" }
 
     composeRule.onNodeWithContentDescription("Add alarm").performClick()
@@ -127,6 +116,7 @@ class LocalAlarmTest {
 
   @Test
   fun anAlarmRingsAtItsTimeOnALockedPhone() {
+    allowNotifications()
     val ringsAt = saveAlarmForTheNextMinuteOrTwo()
     lockPhone()
     assertFalse("Sound played before the alarm was due", alarmSoundIsPlaying())
@@ -144,6 +134,7 @@ class LocalAlarmTest {
 
   @Test
   fun dismissingOnTheLockedPhoneStopsSoundAndVibrationAndRemovesTheAlarm() {
+    allowNotifications()
     val ringsAt = saveAlarmForTheNextMinuteOrTwo()
     lockPhone()
     waitForRingingScreen(ringsAt)
@@ -168,6 +159,16 @@ class LocalAlarmTest {
     }
   }
 
+  @Test
+  fun theFirstSaveAsksToShowNotificationsAndDecliningKeepsTheAlarm() {
+    assumeTrue(Build.VERSION.SDK_INT >= 33)
+    val ringsAt = saveAlarmForTheNextMinuteOrTwo()
+
+    declineNotifications()
+
+    assertEquals(ringsAt.toEpochMilli(), alarmManager.nextAlarmClock?.triggerTime)
+  }
+
   @After
   fun unlockPhone() {
     if (!keyguardManager.isDeviceSecure) return
@@ -188,6 +189,12 @@ class LocalAlarmTest {
     val ringsAt = local.atZone(ZoneId.systemDefault()).toInstant()
     assertEquals(ringsAt.toEpochMilli(), alarmManager.nextAlarmClock?.triggerTime)
     return ringsAt
+  }
+
+  private fun declineNotifications() {
+    val decline = By.res("com.android.permissioncontroller", "permission_deny_button")
+    checkNotNull(device.wait(Until.findObject(decline), 10_000)) { "No notification request" }.click()
+    device.wait(Until.gone(decline), 5_000)
   }
 
   private fun lockPhone() {
@@ -236,6 +243,12 @@ class LocalAlarmTest {
     composeRule.onNodeWithContentDescription("for hour").performTextReplacement(hour)
     composeRule.onNodeWithContentDescription("for minutes").performTextReplacement("${time.minute}")
     composeRule.onNodeWithText(if (time.hour < 12) "AM" else "PM").performClick()
+  }
+
+  private fun allowNotifications() {
+    if (Build.VERSION.SDK_INT >= 33) {
+      shell("pm grant ${context.packageName} ${Manifest.permission.POST_NOTIFICATIONS}")
+    }
   }
 
   private fun allowExactAlarms() {
