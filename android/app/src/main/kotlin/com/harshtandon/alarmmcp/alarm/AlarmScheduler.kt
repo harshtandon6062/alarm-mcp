@@ -4,6 +4,7 @@ import android.app.AlarmManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import androidx.core.app.AlarmManagerCompat
 import androidx.core.net.toUri
 import com.harshtandon.alarmmcp.MainActivity
 import com.harshtandon.alarmmcp.ringing.AlarmReceiver
@@ -11,6 +12,8 @@ import com.harshtandon.alarmmcp.ringing.AlarmReceiver
 /** Registers alarms with Android so they ring even when the app is not running. */
 internal class AlarmScheduler(private val context: Context) {
   private val alarmManager = context.getSystemService(AlarmManager::class.java)
+
+  fun canScheduleExactAlarms(): Boolean = AlarmManagerCompat.canScheduleExactAlarms(alarmManager)
 
   fun schedule(alarm: Alarm) {
     val showIntent =

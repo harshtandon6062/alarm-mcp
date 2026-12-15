@@ -6,4 +6,6 @@
     <string name="choose_date">Choose date</string>
     <string name="save">Save</string>
     <string name="cancel">Cancel</string>
+    <string name="exact_alarm_access_required">This alarm was not saved. Android must allow Agent Alarm to set exact alarms so it can ring on time.</string>
+    <string name="allow_exact_alarms">Allow exact alarms</string>
 </resources>

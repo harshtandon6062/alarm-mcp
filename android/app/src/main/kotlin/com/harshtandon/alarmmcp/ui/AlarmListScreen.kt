@@ -26,11 +26,7 @@ import java.time.format.FormatStyle
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AlarmListScreen(
-  alarms: List<Alarm>,
-  onAddAlarm: () -> Unit,
-  banner: (@Composable () -> Unit)? = null,
-) {
+fun AlarmListScreen(alarms: List<Alarm>, onAddAlarm: () -> Unit) {
   Scaffold(
     topBar = { TopAppBar(title = { Text(stringResource(R.string.app_name)) }) },
     floatingActionButton = {
@@ -43,7 +39,6 @@ fun AlarmListScreen(
       modifier = Modifier.fillMaxSize().padding(padding),
       contentPadding = PaddingValues(bottom = 88.dp),
     ) {
-      if (banner != null) item { banner() }
       if (alarms.isEmpty()) {
         item {
           Text(

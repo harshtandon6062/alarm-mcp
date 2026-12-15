@@ -16,12 +16,17 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.rule.GrantPermissionRule
+import androidx.test.uiautomator.By
+import androidx.test.uiautomator.UiDevice
+import androidx.test.uiautomator.Until
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import org.junit.Assert.assertEquals
-import org.junit.Before
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.RuleChain
@@ -47,15 +52,12 @@ class LocalAlarmTest {
       .around(composeRule)
 
   private val context: Context = InstrumentationRegistry.getInstrumentation().targetContext
+  private val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
   private val alarmManager = context.getSystemService(AlarmManager::class.java)
-
-  @Before
-  fun allowExactAlarms() {
-    setExactAlarmAccess(allowed = true)
-  }
 
   @Test
   fun savingAFutureDateAndTimeSchedulesTheAlarmWithoutSigningIn() {
+    allowExactAlarms()
     val date = LocalDate.now().plusDays(2)
 
     composeRule.onNodeWithContentDescription("Add alarm").performClick()
@@ -69,6 +71,35 @@ class LocalAlarmTest {
     }
     val expected = date.atTime(LocalTime.of(7, 30)).atZone(ZoneId.systemDefault()).toInstant()
     assertEquals(expected.toEpochMilli(), alarmManager.nextAlarmClock?.triggerTime)
+  }
+
+  /** Android denies exact alarm access to a fresh install, so this test leaves it untouched. */
+  @Test
+  fun missingExactAlarmAccessBlocksSavingUntilThePersonAllowsItInAndroidSettings() {
+    assumeTrue(Build.VERSION.SDK_INT >= 33)
+    check(!alarmManager.canScheduleExactAlarms()) { "Exact alarm access must start denied" }
+
+    composeRule.onNodeWithContentDescription("Add alarm").performClick()
+    composeRule.onNodeWithText("Save").performClick()
+
+    composeRule.onNodeWithText("New alarm").assertExists()
+    assertNull(alarmManager.nextAlarmClock)
+
+    composeRule.onNodeWithText("Allow exact alarms").performClick()
+    checkNotNull(device.wait(Until.findObject(By.pkg("com.android.settings")), 10_000)) {
+      "Android settings did not open"
+    }
+    checkNotNull(device.wait(Until.findObject(By.checkable(true)), 10_000)).click()
+    device.wait(Until.findObject(By.checked(true)), 10_000)
+    device.pressBack()
+
+    composeRule.waitUntil(10_000) {
+      composeRule.onAllNodesWithText("Allow exact alarms").fetchSemanticsNodes().isEmpty()
+    }
+    composeRule.onNodeWithText("Save").performClick()
+    composeRule.waitForIdle()
+    composeRule.onNodeWithText("New alarm").assertDoesNotExist()
+    assertNotNull(alarmManager.nextAlarmClock)
   }
 
   private fun chooseDate(date: LocalDate) {
@@ -86,10 +117,10 @@ class LocalAlarmTest {
     composeRule.onNodeWithText("AM").performClick()
   }
 
-  private fun setExactAlarmAccess(allowed: Boolean) {
-    if (Build.VERSION.SDK_INT < 31) return
-    val mode = if (allowed) "allow" else "deny"
-    shell("appops set ${context.packageName} SCHEDULE_EXACT_ALARM $mode")
+  private fun allowExactAlarms() {
+    if (Build.VERSION.SDK_INT >= 31) {
+      shell("appops set ${context.packageName} SCHEDULE_EXACT_ALARM allow")
+    }
   }
 
   private fun shell(command: String): String =

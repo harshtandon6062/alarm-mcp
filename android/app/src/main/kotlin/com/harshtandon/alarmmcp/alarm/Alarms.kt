@@ -19,11 +19,15 @@ class Alarms internal constructor(
   /** Current alarms, soonest first. */
   val current: StateFlow<List<Alarm>> = state.asStateFlow()
 
+  fun canScheduleExactAlarms(): Boolean = scheduler.canScheduleExactAlarms()
+
   @Synchronized
   fun save(scheduledAt: Instant): SaveResult {
+    if (!scheduler.canScheduleExactAlarms()) return SaveResult.ExactAlarmAccessRequired
     val alarm = Alarm(id = UUID.randomUUID().toString(), scheduledAt = scheduledAt)
-    update(state.value + alarm)
+    // Schedule first so that a failure can never leave a listed alarm that will not ring.
     scheduler.schedule(alarm)
+    update(state.value + alarm)
     return SaveResult.Saved(alarm)
   }
 
@@ -36,4 +40,6 @@ class Alarms internal constructor(
 
 sealed interface SaveResult {
   data class Saved(val alarm: Alarm) : SaveResult
+
+  data object ExactAlarmAccessRequired : SaveResult
 }

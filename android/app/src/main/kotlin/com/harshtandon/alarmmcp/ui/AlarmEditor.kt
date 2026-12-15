@@ -43,10 +43,10 @@ import java.time.format.FormatStyle
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AlarmEditor(
-  problem: String?,
+  needsExactAlarmAccess: Boolean,
+  onAllowExactAlarms: () -> Unit,
   onSave: (Instant) -> Unit,
   onCancel: () -> Unit,
-  problemAction: (@Composable () -> Unit)? = null,
 ) {
   val context = LocalContext.current
   val zone = ZoneId.systemDefault()
@@ -73,9 +73,14 @@ fun AlarmEditor(
         ) {
           Text(date.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL)))
         }
-        if (problem != null) {
-          Text(problem, color = MaterialTheme.colorScheme.error)
-          problemAction?.invoke()
+        if (needsExactAlarmAccess) {
+          Text(
+            stringResource(R.string.exact_alarm_access_required),
+            color = MaterialTheme.colorScheme.error,
+          )
+          TextButton(onClick = onAllowExactAlarms) {
+            Text(stringResource(R.string.allow_exact_alarms))
+          }
         }
       }
     },
