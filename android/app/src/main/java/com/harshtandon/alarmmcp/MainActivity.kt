@@ -26,6 +26,7 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import com.harshtandon.alarmmcp.access.BlockedBanner
 import com.harshtandon.alarmmcp.alarm.SaveResult
 import com.harshtandon.alarmmcp.pairing.PairingScreen
 import com.harshtandon.alarmmcp.ringing.RingingActivity
@@ -33,6 +34,7 @@ import com.harshtandon.alarmmcp.ringing.RingingService
 import com.harshtandon.alarmmcp.ui.AlarmEditor
 import com.harshtandon.alarmmcp.ui.AlarmListScreen
 import com.harshtandon.alarmmcp.ui.theme.AgentAlarmTheme
+import java.time.Instant
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
@@ -49,10 +51,9 @@ class MainActivity : ComponentActivity() {
         val current by alarms.current.collectAsStateWithLifecycle()
         var editing by rememberSaveable { mutableStateOf(false) }
         var problem by remember { mutableStateOf<SaveResult?>(null) }
+        val exactAlarmsAllowed by alarms.canScheduleExactAlarms.collectAsStateWithLifecycle()
         LifecycleResumeEffect(Unit) {
-          if (problem == SaveResult.ExactAlarmAccessRequired && alarms.canScheduleExactAlarms()) {
-            problem = null
-          }
+          alarms.refreshExactAlarmAccess()
           onPauseOrDispose {}
         }
         var pairing by rememberSaveable { mutableStateOf(false) }
@@ -71,10 +72,17 @@ class MainActivity : ComponentActivity() {
           alarms = current,
           onAddAlarm = { editing = true },
           onConnectAssistant = { pairing = true }.takeIf { BuildConfig.WORKER_ORIGIN.isNotEmpty() },
+          banner = {
+            val blocked = current.any { it.scheduledAt.isAfter(Instant.now()) }
+            if (blocked && !exactAlarmsAllowed) BlockedBanner(::openExactAlarmSettings)
+          },
         )
         if (editing) {
           AlarmEditor(
-            problem = problem,
+            problem =
+              problem.takeUnless {
+                it == SaveResult.ExactAlarmAccessRequired && exactAlarmsAllowed
+              },
             onAllowExactAlarms = ::openExactAlarmSettings,
             onSave = { at ->
               val result = alarms.save(at)

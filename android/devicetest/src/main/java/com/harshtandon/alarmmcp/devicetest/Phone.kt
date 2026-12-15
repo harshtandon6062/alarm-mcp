@@ -1,0 +1,99 @@
+package com.harshtandon.alarmmcp.devicetest
+
+import android.app.AlarmManager
+import android.os.ParcelFileDescriptor
+import android.os.SystemClock
+import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.uiautomator.By
+import androidx.test.uiautomator.UiDevice
+import androidx.test.uiautomator.Until
+
+/** A person using Agent Alarm and Android settings on a phone. */
+internal class Phone {
+  private val instrumentation = InstrumentationRegistry.getInstrumentation()
+  private val alarmManager = instrumentation.context.getSystemService(AlarmManager::class.java)
+  val device: UiDevice = UiDevice.getInstance(instrumentation)
+
+  /** Returns the app to a first launch with nothing optional granted. */
+  fun startFresh() {
+    denyExactAlarms()
+    shell("pm clear $APP")
+    allowFullScreen()
+  }
+
+  fun openApp() {
+    shell("am start -W -n $APP/.MainActivity")
+  }
+
+  // Android settings change this for the whole UID. Withdrawing it that way kills the app.
+  fun allowExactAlarms() = shell("appops set --uid $APP SCHEDULE_EXACT_ALARM allow")
+
+  fun denyExactAlarms() = shell("appops set --uid $APP SCHEDULE_EXACT_ALARM deny")
+
+  fun allowNotifications() = shell("pm grant $APP android.permission.POST_NOTIFICATIONS")
+
+  fun allowFullScreen() = shell("appops set $APP USE_FULL_SCREEN_INTENT allow")
+
+  fun denyFullScreen() = shell("appops set $APP USE_FULL_SCREEN_INTENT deny")
+
+  fun see(text: String) {
+    checkNotNull(device.wait(Until.findObject(By.textContains(text)), TIMEOUT)) { "No “$text”" }
+  }
+
+  fun waitUntilGone(text: String) {
+    check(device.wait(Until.gone(By.textContains(text)), TIMEOUT)) { "“$text” is still shown" }
+  }
+
+  fun shows(text: String): Boolean = device.hasObject(By.textContains(text))
+
+  fun tap(label: String) {
+    val target = By.text(label)
+    checkNotNull(device.wait(Until.findObject(target), TIMEOUT)) { "No “$label”" }.click()
+  }
+
+  fun tapIcon(description: String) {
+    checkNotNull(device.wait(Until.findObject(By.desc(description)), TIMEOUT)) {
+        "No “$description”"
+      }
+      .click()
+  }
+
+  /** Turns on the single switch of an Android special access page, then returns to the app. */
+  fun allowInSettings() {
+    checkNotNull(device.wait(Until.findObject(By.pkg(SETTINGS).checkable(true)), TIMEOUT)) {
+        "Android settings did not open"
+      }
+      .click()
+    checkNotNull(device.wait(Until.findObject(By.pkg(SETTINGS).checked(true)), TIMEOUT)) {
+      "The switch did not turn on"
+    }
+    device.pressBack()
+  }
+
+  /** The time Android shows for the next alarm clock, in epoch milliseconds. */
+  fun nextAlarm(): Long? = alarmManager.nextAlarmClock?.triggerTime
+
+  /** How many rings Android holds for Agent Alarm. */
+  fun scheduledRings(): Int =
+    shell("dumpsys alarm").lines().count { RING.containsMatchIn(it) }
+
+  fun shell(command: String): String =
+    instrumentation.uiAutomation.executeShellCommand(command).let {
+      ParcelFileDescriptor.AutoCloseInputStream(it).bufferedReader().use { out -> out.readText() }
+    }
+
+  companion object {
+    const val APP = "com.harshtandon.alarmmcp"
+    private const val SETTINGS = "com.android.settings"
+    private const val TIMEOUT = 10_000L
+    private val RING = Regex("""RTC_WAKEUP #\d+: Alarm\{.* $APP\}""")
+  }
+}
+
+internal fun waitUntil(what: String, condition: () -> Boolean) {
+  val deadline = SystemClock.elapsedRealtime() + 10_000
+  while (!condition()) {
+    check(SystemClock.elapsedRealtime() < deadline) { "Timed out waiting until $what" }
+    SystemClock.sleep(200)
+  }
+}

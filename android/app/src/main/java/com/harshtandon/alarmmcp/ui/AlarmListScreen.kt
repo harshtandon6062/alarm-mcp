@@ -1,6 +1,7 @@
 package com.harshtandon.alarmmcp.ui
 
 import android.text.format.DateFormat
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -34,6 +35,7 @@ fun AlarmListScreen(
   alarms: List<Alarm>,
   onAddAlarm: () -> Unit,
   onConnectAssistant: (() -> Unit)?,
+  banner: @Composable () -> Unit = {},
 ) {
   Scaffold(
     topBar = {
@@ -54,20 +56,23 @@ fun AlarmListScreen(
       }
     },
   ) { padding ->
-    LazyColumn(
-      modifier = Modifier.fillMaxSize().padding(padding),
-      contentPadding = PaddingValues(bottom = 88.dp),
-    ) {
-      if (alarms.isEmpty()) {
-        item {
-          Text(
-            stringResource(R.string.empty_alarms),
-            modifier = Modifier.padding(16.dp),
-            style = MaterialTheme.typography.bodyLarge,
-          )
+    Column(modifier = Modifier.fillMaxSize().padding(padding)) {
+      banner()
+      LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(bottom = 88.dp),
+      ) {
+        if (alarms.isEmpty()) {
+          item {
+            Text(
+              stringResource(R.string.empty_alarms),
+              modifier = Modifier.padding(16.dp),
+              style = MaterialTheme.typography.bodyLarge,
+            )
+          }
         }
+        items(alarms, key = { it.id }) { alarm -> AlarmRow(alarm) }
       }
-      items(alarms, key = { it.id }) { alarm -> AlarmRow(alarm) }
     }
   }
 }

@@ -29,3 +29,4 @@ dependencyResolutionManagement {
 rootProject.name = "Agent Alarm"
 
 include(":app")
+include(":devicetest")

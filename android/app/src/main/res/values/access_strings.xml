@@ -1,0 +1,3 @@
+<resources>
+    <string name="alarms_blocked">Your alarms won’t ring. Android must allow Agent Alarm to set exact alarms.</string>
+</resources>
