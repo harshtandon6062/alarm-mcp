@@ -12,6 +12,18 @@ Use implement-spec with GPT-6.3 Astra coordinating. Delegate hands-on work inclu
 
 Launch every initially unblocked ticket and start each newly unblocked ticket immediately after its prerequisites are integrated and verified. Coordinate expensive builds and emulator use. Implementers incorporate the latest integration branch before reporting completion. Dedicated merger agents integrate changes one at a time and verify the result. Reference issue numbers in commits without automatic closing keywords. Keep main unchanged during implementation until final approval.
 
+## Early parallel work
+
+The owner approved starting independent work before the first review. Keep GitHub blockers as integration requirements. Use the following exceptions for starting work in isolated branches. Do not merge these milestone 2 branches until #7 passes.
+
+- Once #2 and #3 are integrated and verified, start #4 alongside #8 (list and editor), #10 (ringing and snooze) and #22 (permission and pairing guidance). Give #4 priority for changes to scheduling and delivery. Keep #8 focused on the editor and list, #10 on ringing, and #22 on access prompts and connection screens. Coordinate shared Android entry points at merge time.
+- Once #4 and #5 are integrated and verified, start #13 (current list) and #18 (delivery retries) alongside #6. Keep #6 on the milestone 1 build. Changes to request lookup and delivery must retain the tested #5 behaviour.
+- Use one worktree per ticket. Serialize Android builds and emulator sessions with `flock /tmp/agent-alarm-gradle.lock`, releasing it between checks. Use software graphics with Vulkan disabled and KVM enabled. Give milestone 1 tests priority. Before each early branch merges, incorporate the reviewed integration tip and rerun affected checks.
+
+## Escalation
+
+Include these instructions in every delegation. Bound network operations and builds. After five minutes without measurable progress, check the cause and attempt one safe recovery, preserving downloads and edits. If the retry stalls, ten minutes pass without progress, or human access is required, report the blocker immediately through a parent-visible question or handback. Include the last successful step, evidence, attempted recovery and independent work still possible. Report host instability immediately and stop the affected operation. A planned timed test or waiting for the shared emulator lock is distinct from a stalled process.
+
 ## Recovery
 
 Use native T3 auto-resume. At the first real usage limit verify delegated recovery. Preserve worktrees and unfinished edits. On resume reconcile GitHub dependencies, integration commits, checks, T3 threads and worktrees. Continue interrupted work in the original thread and worktree only after checking it has not resumed or completed. Avoid duplicate assignments, separate progress files and scheduled reminders by default. Escalate unsupported recovery before changing strategy.
