@@ -1,0 +1,44 @@
+# Pair Claude with Agent Alarm
+
+Run from this directory with Node 22.19 or later.
+
+```sh
+npm ci
+npm test
+npm run test:expiry
+```
+
+The last command includes a five-minute wall-clock check for unused, pending and approved codes. The tests use local workerd, SQLite and KV. They do not contact Claude. The MCP endpoint supports initialization and an empty tools list until #4.
+
+## Phone smoke test
+
+Start `npm run dev -- --ip 127.0.0.1 --port 8787`. In a second shell in this directory, use JDK 17, Kotlin 2.2+ and a local copy of `org.json:json:20250517` pointed to by `JSON_JAR`. Android supplies org.json in the app.
+
+```sh
+kotlinc ../android/app/src/main/java/com/harshtandon/alarmmcp/pairing/PairingClient.kt \
+  test/Phone.kt -classpath "$JSON_JAR" -d /tmp/alarm-pairing-test.jar
+kotlin -classpath "/tmp/alarm-pairing-test.jar:$JSON_JAR" com.harshtandon.alarmmcp.pairing.PhoneKt
+```
+
+The smoke test creates a temporary installation, submits a generated code, reopens the phone client, approves Claude and reads the local redirect without following it. It exchanges the authorization code locally and checks that MCP initialization returns the same installation and grant after token renewal. It never prints credentials.
+
+## Integration with #2
+
+Add `<uses-permission android:name="android.permission.INTERNET" />` under the manifest root. Show the following composable from the Connect assistant action and return to the alarm list on completion. Use the configured HTTPS Worker origin without a trailing slash. Pass the application’s private no-backup directory. The code uses the existing Compose, Material 3 and coroutine dependencies.
+
+```kotlin
+import com.harshtandon.alarmmcp.pairing.PairingScreen
+
+PairingScreen(workerOrigin, applicationContext.noBackupFilesDir) {
+  showPairing = false
+}
+```
+
+Use the same origin for the Worker’s `ORIGIN` binding. The committed Wrangler settings target loopback and local KV only. A hosted connector needs a configured KV namespace, the SQLite Durable Object binding and a public HTTPS origin. No deployment is part of #3.
+
+## Connection boundaries
+
+- Each installation generates a random 256-bit bearer key per origin. The Worker derives the installation ID by hashing the key. Future phone endpoints must use the same derivation. The key survives app restarts and stays out of backups.
+- The phone generates six random decimal digits. A SQLite Durable Object reserves them for five minutes and claims them atomically. Regeneration invalidates the earlier request. Five incorrect suffix guesses for the same three-digit prefix lock matching waiting codes until regeneration or expiry. This can also affect another waiting phone with the same prefix. Code generation, authorization and entry each have a limit of 25 attempts per source per minute.
+- The browser uses dynamic client registration, S256 PKCE and the [Claude connector callback](https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp). The phone checks for a pending request on demand. Allow authorizes one browser completion. Cancel denies it. The browser must return to Claude to complete OAuth.
+- OAuth records live in Workers KV. MCP handlers receive verified `ctx.props.installation_id` and `ctx.props.grant_id`. Use these for authorization on every tool call. Identifiers in initialization metadata are opaque and carry no authority. The pairing code never authenticates a phone or MCP request.
