@@ -1,0 +1,16 @@
+<resources>
+    <string name="app_name">Agent Alarm</string>
+    <string name="add_alarm">Add alarm</string>
+    <string name="empty_alarms">No alarms yet. Tap + to add one.</string>
+    <string name="new_alarm">New alarm</string>
+    <string name="choose_date">Choose date, %1$s</string>
+    <string name="save">Save</string>
+    <string name="cancel">Cancel</string>
+    <string name="exact_alarm_access_required">This alarm was not saved. Android must allow Agent Alarm to set exact alarms so it can ring on time.</string>
+    <string name="allow_exact_alarms">Allow exact alarms</string>
+    <string name="time_not_in_future">Choose a time in the future.</string>
+    <string name="alarm_ringing">Alarm ringing</string>
+    <string name="ringing_channel">Ringing alarms</string>
+    <string name="dismiss">Dismiss</string>
+    <string name="connect_assistant">Connect assistant</string>
+</resources>
