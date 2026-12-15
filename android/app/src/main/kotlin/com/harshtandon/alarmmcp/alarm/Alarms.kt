@@ -23,6 +23,7 @@ class Alarms internal constructor(
 
   @Synchronized
   fun save(scheduledAt: Instant): SaveResult {
+    if (!scheduledAt.isAfter(Instant.now())) return SaveResult.NotInFuture
     if (!scheduler.canScheduleExactAlarms()) return SaveResult.ExactAlarmAccessRequired
     val alarm = Alarm(id = UUID.randomUUID().toString(), scheduledAt = scheduledAt)
     // Schedule first so that a failure can never leave a listed alarm that will not ring.
@@ -40,6 +41,8 @@ class Alarms internal constructor(
 
 sealed interface SaveResult {
   data class Saved(val alarm: Alarm) : SaveResult
+
+  data object NotInFuture : SaveResult
 
   data object ExactAlarmAccessRequired : SaveResult
 }

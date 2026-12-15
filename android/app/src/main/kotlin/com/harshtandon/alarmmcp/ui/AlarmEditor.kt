@@ -30,6 +30,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.harshtandon.alarmmcp.R
+import com.harshtandon.alarmmcp.alarm.SaveResult
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -43,7 +44,7 @@ import java.time.format.FormatStyle
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AlarmEditor(
-  needsExactAlarmAccess: Boolean,
+  problem: SaveResult?,
   onAllowExactAlarms: () -> Unit,
   onSave: (Instant) -> Unit,
   onCancel: () -> Unit,
@@ -73,7 +74,10 @@ fun AlarmEditor(
         ) {
           Text(date.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL)))
         }
-        if (needsExactAlarmAccess) {
+        if (problem == SaveResult.NotInFuture) {
+          Text(stringResource(R.string.time_not_in_future), color = MaterialTheme.colorScheme.error)
+        }
+        if (problem == SaveResult.ExactAlarmAccessRequired) {
           Text(
             stringResource(R.string.exact_alarm_access_required),
             color = MaterialTheme.colorScheme.error,

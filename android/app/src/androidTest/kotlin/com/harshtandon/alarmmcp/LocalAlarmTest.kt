@@ -73,6 +73,19 @@ class LocalAlarmTest {
     assertEquals(expected.toEpochMilli(), alarmManager.nextAlarmClock?.triggerTime)
   }
 
+  @Test
+  fun aTimeThatHasPassedIsNotSaved() {
+    allowExactAlarms()
+
+    composeRule.onNodeWithContentDescription("Add alarm").performClick()
+    chooseDate(LocalDate.now())
+    chooseMorningTime(hour = 12, minute = 0)
+    composeRule.onNodeWithText("Save").performClick()
+
+    composeRule.onNodeWithText("Choose a time in the future.").assertExists()
+    assertNull(alarmManager.nextAlarmClock)
+  }
+
   /** Android denies exact alarm access to a fresh install, so this test leaves it untouched. */
   @Test
   fun missingExactAlarmAccessBlocksSavingUntilThePersonAllowsItInAndroidSettings() {

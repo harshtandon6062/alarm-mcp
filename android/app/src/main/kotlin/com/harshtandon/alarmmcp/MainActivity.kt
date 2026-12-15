@@ -8,6 +8,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.core.net.toUri
@@ -26,25 +27,30 @@ class MainActivity : ComponentActivity() {
       AgentAlarmTheme {
         val current by alarms.current.collectAsStateWithLifecycle()
         var editing by rememberSaveable { mutableStateOf(false) }
-        var needsExactAlarmAccess by rememberSaveable { mutableStateOf(false) }
+        var problem by remember { mutableStateOf<SaveResult?>(null) }
         LifecycleResumeEffect(Unit) {
-          if (alarms.canScheduleExactAlarms()) needsExactAlarmAccess = false
+          if (problem == SaveResult.ExactAlarmAccessRequired && alarms.canScheduleExactAlarms()) {
+            problem = null
+          }
           onPauseOrDispose {}
         }
         AlarmListScreen(alarms = current, onAddAlarm = { editing = true })
         if (editing) {
           AlarmEditor(
-            needsExactAlarmAccess = needsExactAlarmAccess,
+            problem = problem,
             onAllowExactAlarms = ::openExactAlarmSettings,
             onSave = { at ->
-              when (alarms.save(at)) {
-                is SaveResult.Saved -> editing = false
-                SaveResult.ExactAlarmAccessRequired -> needsExactAlarmAccess = true
+              val result = alarms.save(at)
+              if (result is SaveResult.Saved) {
+                editing = false
+                problem = null
+              } else {
+                problem = result
               }
             },
             onCancel = {
               editing = false
-              needsExactAlarmAccess = false
+              problem = null
             },
           )
         }
