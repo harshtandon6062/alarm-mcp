@@ -1,6 +1,6 @@
 # Agent Alarm v1 · Approved tickets for [specification #1](https://github.com/harshtandon6062/alarm-mcp/issues/1)
 
-Numbers below are planning references. A means GPT-6.3 Astra and O means Claude Opus 5.5. Each ticket includes tests for its observable result. Each dependency means integrated and verified. Start every eligible ticket immediately. Review gates are dependencies in their own right.
+Numbers below are planning references. A means GPT-6.3 Astra and O means Claude Opus 5.5. Each ticket includes tests for its observable result. Each dependency means integrated and verified. Start every eligible ticket immediately. Review gates control integration. See [early parallel work](agents/implementation.md#early-parallel-work) for approved start exceptions.
 
 Before parallel coding, commit the approved baseline and agree on shared Android and Worker examples for commands, responses, conflicts and failures. Confirm real device and service access early.
 
