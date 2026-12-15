@@ -60,7 +60,8 @@ fun AlarmEditor(
     )
   var date by rememberSaveable { mutableStateOf(start.toLocalDate()) }
   var choosingDate by rememberSaveable { mutableStateOf(false) }
-  val chooseDateLabel = stringResource(R.string.choose_date)
+  val dateText = date.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL))
+  val chooseDateLabel = stringResource(R.string.choose_date, dateText)
 
   AlertDialog(
     onDismissRequest = onCancel,
@@ -72,7 +73,7 @@ fun AlarmEditor(
           onClick = { choosingDate = true },
           modifier = Modifier.fillMaxWidth().semantics { contentDescription = chooseDateLabel },
         ) {
-          Text(date.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL)))
+          Text(dateText)
         }
         if (problem == SaveResult.NotInFuture) {
           Text(stringResource(R.string.time_not_in_future), color = MaterialTheme.colorScheme.error)

@@ -258,7 +258,7 @@ class LocalAlarmTest {
   }
 
   private fun chooseDate(date: LocalDate) {
-    composeRule.onNodeWithContentDescription("Choose date").performClick()
+    composeRule.onNodeWithContentDescription("Choose date", substring = true).performClick()
     composeRule.onNodeWithContentDescription("Switch to text input mode").performClick()
     composeRule
       .onNode(hasSetTextAction() and hasText("Date", substring = true))

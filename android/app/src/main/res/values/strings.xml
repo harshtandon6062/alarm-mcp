@@ -3,7 +3,7 @@
     <string name="add_alarm">Add alarm</string>
     <string name="empty_alarms">No alarms yet. Tap + to add one.</string>
     <string name="new_alarm">New alarm</string>
-    <string name="choose_date">Choose date</string>
+    <string name="choose_date">Choose date, %1$s</string>
     <string name="save">Save</string>
     <string name="cancel">Cancel</string>
     <string name="exact_alarm_access_required">This alarm was not saved. Android must allow Agent Alarm to set exact alarms so it can ring on time.</string>
