@@ -18,7 +18,14 @@ android {
   }
 
   buildTypes {
+    debug {
+      // `npm run dev` in worker/, reached through `adb reverse tcp:8787 tcp:8787`.
+      buildConfigField("String", "WORKER_ORIGIN", "\"http://127.0.0.1:8787\"")
+    }
     release {
+      // Pass -PworkerOrigin=https://… once a Worker is hosted. Pairing stays hidden without it.
+      val workerOrigin = providers.gradleProperty("workerOrigin").getOrElse("")
+      buildConfigField("String", "WORKER_ORIGIN", "\"$workerOrigin\"")
       isMinifyEnabled = false
     }
   }
@@ -29,7 +36,7 @@ android {
   buildFeatures {
     compose = true
     aidl = false
-    buildConfig = false
+    buildConfig = true
     shaders = false
   }
   testOptions {

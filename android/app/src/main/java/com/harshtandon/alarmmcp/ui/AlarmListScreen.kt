@@ -13,6 +13,7 @@ import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -29,9 +30,24 @@ import java.util.Date
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AlarmListScreen(alarms: List<Alarm>, onAddAlarm: () -> Unit) {
+fun AlarmListScreen(
+  alarms: List<Alarm>,
+  onAddAlarm: () -> Unit,
+  onConnectAssistant: (() -> Unit)?,
+) {
   Scaffold(
-    topBar = { TopAppBar(title = { Text(stringResource(R.string.app_name)) }) },
+    topBar = {
+      TopAppBar(
+        title = { Text(stringResource(R.string.app_name)) },
+        actions = {
+          if (onConnectAssistant != null) {
+            TextButton(onClick = onConnectAssistant) {
+              Text(stringResource(R.string.connect_assistant))
+            }
+          }
+        },
+      )
+    },
     floatingActionButton = {
       FloatingActionButton(onClick = onAddAlarm) {
         Icon(painterResource(R.drawable.ic_add), contentDescription = stringResource(R.string.add_alarm))

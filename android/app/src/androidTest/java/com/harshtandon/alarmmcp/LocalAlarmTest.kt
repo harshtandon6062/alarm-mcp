@@ -35,15 +35,18 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
+import org.junit.FixMethodOrder
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.junit.runners.MethodSorters
 
 /**
  * Observable behaviour of a local alarm on an emulator or phone with no account and no network
  * requirement. Expects an en-US device locale for date entry.
  */
 @RunWith(AndroidJUnit4::class)
+@FixMethodOrder(MethodSorters.NAME_ASCENDING)
 class LocalAlarmTest {
   @get:Rule val composeRule = createAndroidComposeRule<MainActivity>()
 
@@ -84,9 +87,12 @@ class LocalAlarmTest {
     assertNull(alarmManager.nextAlarmClock)
   }
 
-  /** Android denies exact alarm access to a fresh install, so this test leaves it untouched. */
+  /**
+   * Runs first by name. Android denies exact alarms to a fresh install, the other tests allow them,
+   * and withdrawing access kills the app along with its test.
+   */
   @Test
-  fun missingExactAlarmAccessBlocksSavingUntilThePersonAllowsItInAndroidSettings() {
+  fun aFreshInstallCannotSaveUntilThePersonAllowsExactAlarms() {
     assumeTrue(Build.VERSION.SDK_INT >= 33)
     allowNotifications()
     check(!alarmManager.canScheduleExactAlarms()) { "Exact alarm access must start denied" }
@@ -185,9 +191,18 @@ class LocalAlarmTest {
   @After
   fun unlockPhone() {
     if (!keyguardManager.isDeviceSecure) return
-    shell("locksettings clear --old $PIN")
+    // Enter the PIN before removing it. Removing it while locked can leave the lock screen stuck.
     device.wakeUp()
     shell("wm dismiss-keyguard")
+    checkNotNull(
+      device.wait(Until.findObject(By.res("com.android.systemui", "pinEntry")), 10_000)
+    ) {
+      "No PIN entry"
+    }
+    shell("input text $PIN")
+    device.pressEnter()
+    waitUntil("the phone unlocks") { !keyguardManager.isKeyguardLocked }
+    shell("locksettings clear --old $PIN")
   }
 
   /** Saves through the app, leaving at least 30 seconds to lock the phone before it rings. */

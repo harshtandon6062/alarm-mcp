@@ -7,13 +7,19 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts.RequestPermission
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.material3.Surface
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -21,6 +27,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.harshtandon.alarmmcp.alarm.SaveResult
+import com.harshtandon.alarmmcp.pairing.PairingScreen
 import com.harshtandon.alarmmcp.ringing.RingingActivity
 import com.harshtandon.alarmmcp.ringing.RingingService
 import com.harshtandon.alarmmcp.ui.AlarmEditor
@@ -48,7 +55,23 @@ class MainActivity : ComponentActivity() {
           }
           onPauseOrDispose {}
         }
-        AlarmListScreen(alarms = current, onAddAlarm = { editing = true })
+        var pairing by rememberSaveable { mutableStateOf(false) }
+        if (pairing) {
+          BackHandler { pairing = false }
+          Surface(modifier = Modifier.fillMaxSize()) {
+            Box(modifier = Modifier.safeDrawingPadding()) {
+              PairingScreen(BuildConfig.WORKER_ORIGIN, applicationContext.noBackupFilesDir) {
+                pairing = false
+              }
+            }
+          }
+          return@AgentAlarmTheme
+        }
+        AlarmListScreen(
+          alarms = current,
+          onAddAlarm = { editing = true },
+          onConnectAssistant = { pairing = true }.takeIf { BuildConfig.WORKER_ORIGIN.isNotEmpty() },
+        )
         if (editing) {
           AlarmEditor(
             problem = problem,
