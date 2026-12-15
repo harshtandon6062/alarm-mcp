@@ -169,6 +169,19 @@ class LocalAlarmTest {
     assertEquals(ringsAt.toEpochMilli(), alarmManager.nextAlarmClock?.triggerTime)
   }
 
+  @Test
+  fun withoutNotificationsTheOpenAppStillLetsThePersonDismissARingingAlarm() {
+    assumeTrue(Build.VERSION.SDK_INT >= 33)
+    val ringsAt = saveAlarmForTheNextMinuteOrTwo()
+    declineNotifications()
+
+    waitForRingingScreen(ringsAt)
+    waitUntil("the alarm sound plays") { alarmSoundIsPlaying() }
+    device.findObject(By.text("Dismiss")).click()
+
+    waitUntil("the alarm sound stops") { !alarmSoundIsPlaying() }
+  }
+
   @After
   fun unlockPhone() {
     if (!keyguardManager.isDeviceSecure) return
@@ -206,7 +219,7 @@ class LocalAlarmTest {
   private fun waitForRingingScreen(ringsAt: Instant) {
     val timeout = Duration.between(Instant.now(), ringsAt.plusSeconds(20)).toMillis()
     checkNotNull(device.wait(Until.findObject(By.text("Alarm ringing")), timeout)) {
-      "No ringing screen over the lock screen"
+      "No ringing screen"
     }
   }
 

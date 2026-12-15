@@ -15,12 +15,19 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.core.net.toUri
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import com.harshtandon.alarmmcp.alarm.SaveResult
+import com.harshtandon.alarmmcp.ringing.RingingActivity
+import com.harshtandon.alarmmcp.ringing.RingingService
 import com.harshtandon.alarmmcp.ui.AlarmEditor
 import com.harshtandon.alarmmcp.ui.AlarmListScreen
 import com.harshtandon.alarmmcp.ui.theme.AgentAlarmTheme
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
   // Alarms still ring when this is declined, so the answer needs no handling.
@@ -29,6 +36,7 @@ class MainActivity : ComponentActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     val alarms = (application as AgentAlarmApplication).alarms
+    showRingingScreenWhileAlarmRings()
     setContent {
       AgentAlarmTheme {
         val current by alarms.current.collectAsStateWithLifecycle()
@@ -61,6 +69,16 @@ class MainActivity : ComponentActivity() {
             },
           )
         }
+      }
+    }
+  }
+
+  /** The notification that opens the ringing screen may be blocked, so the app opens it too. */
+  private fun showRingingScreenWhileAlarmRings() {
+    lifecycleScope.launch {
+      repeatOnLifecycle(Lifecycle.State.RESUMED) {
+        RingingService.isRinging.first { it }
+        startActivity(Intent(this@MainActivity, RingingActivity::class.java))
       }
     }
   }
