@@ -1,8 +1,39 @@
 // Loopback-only test driver. Phone traffic goes through the same workerd as MCP.
 // The test process stands in for Claude's browser and the FCM transport.
 import { createServer } from "node:http";
-import { browser, exchange, rpc, send, google } from "./client.js";
-let client, result, wake;
+import {
+  browser,
+  exchange,
+  rpc,
+  send,
+  google,
+  restart,
+  dispose,
+} from "./client.js";
+let client, result, wake, token;
+let dropping = false,
+  dropped,
+  delivery,
+  recovering = false,
+  matching = 0;
+const set = () =>
+  rpc(token, "tools/call", {
+    name: "set_alarm",
+    arguments: {
+      idempotency_key: "local",
+      date: "2099-01-15",
+      time: "07:00",
+      time_zone: "Asia/Kolkata",
+      label: "Airport",
+    },
+  });
+const lookup = async () =>
+  (
+    await rpc(token, "tools/call", {
+      name: "list_alarms",
+      arguments: { request_id: dropped.request_id },
+    })
+  ).structuredContent.request;
 google.fetch = async (request) => {
   if (request.url === "https://oauth2.googleapis.com/token")
     return Response.json({ access_token: "test" });
@@ -21,26 +52,52 @@ const server = createServer(async (req, res) => {
       return res.end("ok");
     }
     if (req.url === "/test/set") {
-      const { access_token } = await exchange(client);
+      token = (await exchange(client)).access_token;
+      dropping = body.toString() === "drop";
       const signal = new Promise((resolve) => {
         wake = resolve;
       });
-      result = rpc(access_token, "tools/call", {
-        name: "set_alarm",
-        arguments: {
-          idempotency_key: "local",
-          date: "2099-01-15",
-          time: "07:00",
-          time_zone: "Asia/Kolkata",
-          label: "Airport",
-        },
-      });
+      result = set();
       return res.end(
         await Promise.race([signal, result.then(() => "no push")]),
       );
     }
     if (req.url === "/test/result")
       return res.end(JSON.stringify((await result).structuredContent));
+    if (req.url === "/test/restart") {
+      // Lose the original MCP response. The caller only knows the key.
+      await result;
+      await restart();
+      const retry = (await set()).structuredContent;
+      if (
+        retry.request_id !== dropped.request_id ||
+        retry.alarm_id !== dropped.alarm_id ||
+        retry.status !== "queued" ||
+        (await lookup()).status !== "queued"
+      )
+        throw Error();
+      dropping = false;
+      recovering = true;
+      return res.end("queued");
+    }
+    if (req.url === "/test/recovered") {
+      if (matching < 2) return res.end("waiting");
+      const retry = (await set()).structuredContent;
+      const request = await lookup();
+      if (
+        retry.request_id !== dropped.request_id ||
+        retry.alarm_id !== dropped.alarm_id ||
+        retry.status !== "confirmed" ||
+        JSON.stringify(retry) !== JSON.stringify(request)
+      )
+        throw Error();
+      return res.end("confirmed");
+    }
+    if (req.url === "/phone/ack" && dropping) {
+      dropped = JSON.parse(body);
+      res.writeHead(503);
+      return res.end();
+    }
     if (!req.url.startsWith("/phone/")) {
       res.writeHead(404);
       return res.end();
@@ -55,7 +112,25 @@ const server = createServer(async (req, res) => {
     });
     console.log("Phone request", response.status);
     res.writeHead(response.status);
-    res.end(await response.text());
+    const text = await response.text();
+    if (
+      req.url === "/phone/fetch" &&
+      dropping &&
+      JSON.parse(text).commands.length
+    )
+      delivery = text;
+    if (
+      req.url === "/phone/ack" &&
+      recovering &&
+      response.ok &&
+      JSON.parse(body).applied_at === dropped.applied_at
+    )
+      matching++;
+    // After the saved acknowledgement reaches the Worker, simulate a delayed
+    // copy of the original fetch. It must get the same evidence again.
+    if (req.url === "/phone/fetch" && recovering && matching === 1)
+      return res.end(delivery);
+    res.end(text);
   } catch {
     res.writeHead(500);
     res.end();
@@ -64,3 +139,9 @@ const server = createServer(async (req, res) => {
 server.listen(8787, "127.0.0.1", () =>
   console.log("Local Android delivery test ready"),
 );
+
+for (const signal of ["SIGINT", "SIGTERM"])
+  process.once(signal, async () => {
+    server.close();
+    await dispose();
+  });
