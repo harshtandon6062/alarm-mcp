@@ -42,6 +42,24 @@ class DeliveryTest {
   }
 
   @Test
+  fun cancellingAfterAllowNeverReachedTheWorkerClearsLocalApproval() {
+    assumeTrue(local)
+    val phone = PairingClient(BuildConfig.WORKER_ORIGIN, context.noBackupFilesDir)
+    driver("drop-allow-request", phone.start())
+    val request = checkNotNull(phone.pending())
+    try {
+      phone.decide(request, true)
+      fail("Expected Allow to fail before reaching the Worker")
+    } catch (_: IOException) {
+      assertTrue(phone.approved(request.requestId))
+    }
+    phone.decide(request, false)
+    val reopened = PairingClient(BuildConfig.WORKER_ORIGIN, context.noBackupFilesDir)
+    assertFalse(reopened.approved(request.requestId))
+    assertFalse(reopened.paired())
+  }
+
+  @Test
   fun lostAllowReplyPreservesOnlyTheOwnersDecision() {
     assumeTrue(local)
     val phone = PairingClient(BuildConfig.WORKER_ORIGIN, context.noBackupFilesDir)

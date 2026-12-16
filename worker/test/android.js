@@ -12,7 +12,8 @@ import {
   dispose,
 } from "./client.js";
 let client, result, wake, token;
-let loseAllow = false,
+let dropAllowRequest = false,
+  loseAllow = false,
   batch = false;
 let dropping = false,
   dropped,
@@ -50,7 +51,12 @@ const server = createServer(async (req, res) => {
     const parts = [];
     for await (const part of req) parts.push(part);
     const body = Buffer.concat(parts);
-    if (req.url === "/test/enter" || req.url === "/test/lose-allow") {
+    if (
+      ["/test/enter", "/test/lose-allow", "/test/drop-allow-request"].includes(
+        req.url,
+      )
+    ) {
+      dropAllowRequest = req.url === "/test/drop-allow-request";
       loseAllow = req.url === "/test/lose-allow";
       client = await browser();
       await client.enter(body.toString());
@@ -121,6 +127,11 @@ const server = createServer(async (req, res) => {
     }
     if (!req.url.startsWith("/phone/")) {
       res.writeHead(404);
+      return res.end();
+    }
+    if (req.url === "/phone/allow" && dropAllowRequest) {
+      dropAllowRequest = false;
+      res.writeHead(503);
       return res.end();
     }
     const response = await send(req.url, {

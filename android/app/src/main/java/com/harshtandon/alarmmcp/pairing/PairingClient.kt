@@ -43,14 +43,16 @@ internal class PairingClient(private val origin: String, private val directory: 
   fun decide(request: Approval, allow: Boolean) {
     require(request.requestId.matches(Regex("[a-f0-9-]{36}")))
     val body = JSONObject().put("request_id", request.requestId)
+    val decision = File(approvals, request.requestId)
     if (!allow) {
       post("cancel", body)
+      // An earlier Allow may have been saved locally but never reached the server.
+      if (!decision.delete() && decision.exists()) throw IOException("Could not clear approval")
       return
     }
     // Persist the owner's choice before the browser can obtain a grant. A lost
     // reply or process death must not leave an authorized phone ignoring it.
     approvals.mkdirs()
-    val decision = File(approvals, request.requestId)
     val newDecision = decision.createNewFile()
     try {
       post("allow", body)
