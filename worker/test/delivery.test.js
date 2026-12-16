@@ -343,3 +343,57 @@ test("a lost Allow reply can be retried by the same phone after exchange and res
   );
   assert.equal((await result).status, "confirmed");
 });
+
+test(
+  "expiry stops delivery but timely application evidence still confirms the request",
+  { timeout: 80000 },
+  async () => {
+    const client = await connect("120012");
+    // The tool accepts whole minutes. Leave enough time for the first fetch.
+    const deadline = Math.ceil((Date.now() + 5000) / 60000) * 60000;
+    const at = new Date(deadline).toISOString();
+    const input = {
+      ...args,
+      date: at.slice(0, 10),
+      time: at.slice(11, 16),
+      time_zone: "UTC",
+    };
+    const first = set(client, input);
+    const { request_id, alarm_id } = await fetchOne(client);
+    await first;
+    await new Promise((resolve) =>
+      setTimeout(resolve, Math.max(0, deadline - Date.now() + 100)),
+    );
+    const expired = {
+      request_id,
+      status: "expired",
+      warning: "Application is unconfirmed. The alarm may still ring.",
+      next_action: "none",
+    };
+    assert.deepEqual((await lookup(client, request_id)).request, expired);
+    assert.deepEqual(await set(client, input), expired);
+    assert.deepEqual(
+      (await (await phone(client.key, "fetch")).json()).commands,
+      [],
+    );
+    const ack = {
+      request_id,
+      alarm_id,
+      sequence: 1,
+      status: "applied",
+      revision: 1,
+      applied_at: at,
+    };
+    assert.equal((await phone(client.key, "ack", ack)).status, 400);
+    assert.deepEqual((await lookup(client, request_id)).request, expired);
+    ack.applied_at = new Date(deadline - 1).toISOString();
+    assert.equal((await phone(client.key, "ack", ack)).status, 200);
+    assert.deepEqual((await lookup(client, request_id)).request, {
+      request_id,
+      alarm_id,
+      status: "confirmed",
+      revision: 1,
+      next_action: "none",
+    });
+  },
+);
