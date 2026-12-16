@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { generateKeyPairSync, randomBytes, createHash } from "node:crypto";
 
 import assert from "node:assert/strict";
@@ -22,8 +25,10 @@ export const google = {
     throw new Error("Unexpected network call");
   },
 };
+const storage = mkdtempSync(join(tmpdir(), "alarm-worker-"));
 const options = convertV4MiniflareOptions({
   modules: true,
+  resourcePersistencePath: storage,
   script: bundle.outputFiles[0].text,
   compatibilityDate: "2026-06-01",
   kvNamespaces: ["OAUTH_KV"],
@@ -41,8 +46,15 @@ const options = convertV4MiniflareOptions({
   },
   outboundService: (request) => google.fetch(request),
 });
-const server = new Miniflare(options);
-export const dispose = () => server.dispose();
+let server = new Miniflare(options);
+export async function restart() {
+  await server.dispose();
+  server = new Miniflare(options);
+}
+export async function dispose() {
+  await server.dispose();
+  rmSync(storage, { recursive: true, force: true });
+}
 const send = (path, options = {}) =>
   server.dispatchFetch(origin + path, { redirect: "manual", ...options });
 
@@ -116,8 +128,8 @@ async function pending(code, key = secret()) {
     decide: (action) => phone(key, action, { request_id }),
   };
 }
-async function connect(code) {
-  const client = await pending(code);
+async function connect(code, key) {
+  const client = await pending(code, key);
   assert.equal((await client.decide("allow")).status, 200);
   return exchange(client);
 }
