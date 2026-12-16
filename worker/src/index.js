@@ -19,6 +19,7 @@ async function boundedRequest(request) {
   return new Request(request, { body: bytes.subarray(0, length) });
 }
 
+const refreshLifetime = 90 * 24 * 60 * 60;
 const missing = { fetch: () => new Response(null, { status: 404 }) };
 export default {
   async fetch(request, env, ctx) {
@@ -33,6 +34,8 @@ export default {
       clientIdMetadataDocumentEnabled: false,
       authorizeEndpoint: "/authorize",
       tokenEndpoint: "/token",
+      refreshTokenTTL: refreshLifetime,
+      refreshTokenIdleTTL: refreshLifetime,
       clientRegistrationEndpoint: "/register",
       scopesSupported: ["alarms", "offline_access"],
       requiredScopes: ["alarms"],

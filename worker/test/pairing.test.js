@@ -12,6 +12,7 @@ import {
   pending,
   connect,
   initialize,
+  grantExpiry,
   secret,
 } from "./client.js";
 
@@ -58,12 +59,21 @@ test("only the approving installation can release a single authorization for Cla
 });
 
 test("refresh preserves the approved grant and ignores caller-selected installation", async () => {
+  const before = Math.floor(Date.now() / 1000);
   const first = await connect("202020");
   const second = await connect("303030");
   const original = (await initialize(first.access_token))._meta;
   const other = (await initialize(second.access_token))._meta;
   assert.ok(original?.installation_id && original?.grant_id);
   assert.notEqual(original.installation_id, other.installation_id);
+  const expiry = await grantExpiry(original.installation_id);
+  const ninetyDays = 90 * 24 * 60 * 60;
+  assert.ok(
+    expiry >= before + ninetyDays &&
+      expiry <= Math.floor(Date.now() / 1000) + ninetyDays,
+  );
+  await new Promise((resolve) => setTimeout(resolve, 1100));
+  const refreshing = Math.floor(Date.now() / 1000);
   const renew = await form("/token", {
     grant_type: "refresh_token",
     refresh_token: first.refresh_token,
@@ -78,6 +88,12 @@ test("refresh preserves the approved grant and ignores caller-selected installat
     renewed.refresh_token && renewed.access_token !== first.access_token,
   );
   assert.deepEqual((await initialize(renewed.access_token))._meta, original);
+  const extended = await grantExpiry(original.installation_id);
+  assert.ok(extended > expiry, "refresh extends the stored grant lifetime");
+  assert.ok(
+    extended >= refreshing + ninetyDays &&
+      extended <= Math.floor(Date.now() / 1000) + ninetyDays,
+  );
 });
 
 test("the phone receives a five-minute deadline", async () => {

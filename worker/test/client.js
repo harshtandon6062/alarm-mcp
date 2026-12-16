@@ -195,3 +195,10 @@ export {
   rpc,
   secret,
 };
+
+export async function grantExpiry(installation) {
+  const kv = await server.getKVNamespace("OAUTH_KV");
+  const { keys } = await kv.list({ prefix: "grant:" + installation + ":" });
+  assert.equal(keys.length, 1);
+  return (await kv.get(keys[0].name, "json")).expiresAt;
+}
