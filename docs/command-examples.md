@@ -37,6 +37,12 @@ The user disables a1. Android advances its revision to 2. Here are list_alarms i
 
 Author IDs are opaque, never credentials. Current alarms are shared across paired assistants on this installation. Request lookups and pending changes require authorization for that request. Never return Recent.
 
+If the person instead snoozes a ringing a1 at 07:00:05 in Kolkata, `snoozed_until` gives its next ring. This field is optional and nullable. Treat null and a missing field alike as not snoozed. `scheduled_at` keeps the original time. A snooze changes neither the revision nor any author or modification field, so requests that expect the current revision stay valid.
+
+```json
+{"alarm_id":"a1","revision":1,"enabled":true,"scheduled_at":"2027-01-15T01:30:00Z","snoozed_until":"2027-01-15T01:40:05Z","label":"Airport","created_by":"g1","last_modified_by":"g1","last_modified_at":"2027-01-14T18:00:12Z","last_time_changed_by":"g1"}
+```
+
 ## 3. Reject a stale update, then accept a fresh one
 
 An update_alarm races with the local toggle. Android checks the revision even if the Worker already checked it. Return a terminal conflict and stop delivery. Read current state before deciding whether to submit a new edit.

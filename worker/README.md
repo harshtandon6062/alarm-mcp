@@ -76,6 +76,8 @@ The phone posts its whole current list to `/phone/sync` as `{"version":3,"alarms
 - It is at least a minute old.
 - The phone has since confirmed a change that the list does not include.
 
+A snoozed alarm carries `snoozed_until`, its next ring, while `scheduled_at` and `revision` stay the same. The field is null or missing for other alarms.
+
 The list never alters a request's outcome. A request stays queued, then expired, until the phone confirms or refuses it, even if a current list lacks its alarm.
 
 On 16 December 2026 `npm run test:expiry` passed all 31 tests. The nine in `list.test.js` cover delayed and malformed copies, sharing between assistants on one phone, isolation between phones and a Worker restart. Two use the wall clock: one waits for a list to become a minute old, the other for a request to expire unconfirmed and then be confirmed by late proof. Wrangler's local dry run bundled the Worker. The phone side is covered by the [Android checks](../android/README.md#current-alarms-13).

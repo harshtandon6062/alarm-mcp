@@ -230,3 +230,36 @@ test("the tool description explains every field and which values are a person's"
   for (const word of [...Object.keys(airport), "synced_at", "warning", "user"])
     assert.ok(description.includes(word), word);
 });
+
+test("a snoozed alarm shows its next ring without a new revision", async () => {
+  const client = await connect("130012");
+  const snoozed = { ...airport, snoozed_until: "2099-01-15T01:40:00Z" };
+  await phone(client.key, "sync", { version: 1, alarms: [airport] });
+  await phone(client.key, "sync", { version: 2, alarms: [snoozed] });
+  const current = await list(client);
+  assert.deepEqual(current.alarms, [snoozed]);
+  assert.ok(!("warning" in current));
+  assert.equal(
+    (
+      await phone(client.key, "sync", {
+        version: 3,
+        alarms: [{ ...airport, snoozed_until: "later" }],
+      })
+    ).status,
+    400,
+  );
+  assert.deepEqual(await list(client), current);
+
+  // An alarm that is not snoozed may leave the field out or send null.
+  await phone(client.key, "sync", {
+    version: 4,
+    alarms: [{ ...airport, snoozed_until: null }, airport],
+  });
+  assert.deepEqual(
+    (await list(client)).alarms.map((alarm) => alarm.snoozed_until ?? null),
+    [null, null],
+  );
+  const { tools } = await rpc(client.access_token, "tools/list");
+  const { description } = tools.find((tool) => tool.name === "list_alarms");
+  assert.match(description, /snoozed_until/);
+});

@@ -10,7 +10,7 @@ data class Alarm(
   val requestId: String? = null,
   val createdBy: String = "user",
   val appliedAt: Instant? = null,
-  /** Goes up by one whenever the person or an assistant changes the alarm. */
+  /** Goes up by one whenever the person or an assistant changes the alarm. A snooze does not count. */
   val revision: Int = 1,
   /** An assistant's grant ID, or "user" for a change made in the app, like the other authors. */
   val lastModifiedBy: String = createdBy,

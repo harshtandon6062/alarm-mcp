@@ -80,4 +80,11 @@ Each alarm now records its revision, who last changed it and when, and who last 
 
 `DeliveryTest` has two more methods for the local driver, each after `pm clear`: `claudeReadsThePhonesCurrentAlarmsAndTheirAuthors` and `anAlarmRemovedWhileTheWorkerIsUnreachableLeavesClaudesListLater`. The second waits through a real 30-second retry. `StoredAlarmsTest` needs no driver.
 
+The phone does not send `snoozed_until` yet because snoozing (#10) is not integrated. Once it is:
+
+1. In `shared()` in `SnapshotWorker.kt`, add `.put("snoozed_until", alarm.snoozedUntil?.toString())`. `JSONObject` leaves the field out when the value is null.
+2. Keep `Alarms.snooze()` from changing `revision`, `lastModifiedBy`, `lastModifiedAt` or `lastTimeChangedBy`. Its `copy(snoozedUntil = until)` already does.
+3. Keep `snoozedUntil` beside the authorship fields in `Alarm` and `AlarmStore`. Nothing else is needed to send it, since a snooze changes the observed list.
+4. Check on a device that `list_alarms` shows the next ring after a snooze, with the same revision, and that dismissing removes the alarm.
+
 These Android checks have not been built or run yet.
