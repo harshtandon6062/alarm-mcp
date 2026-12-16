@@ -12,7 +12,10 @@ import java.net.URL
 import java.time.Instant
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
@@ -91,6 +94,68 @@ class DeliveryTest {
     awaitRecovery("failed")
     assertEquals(0, airportAlarms())
     assertNull(clock.nextAlarmClock)
+  }
+
+  @Test
+  fun claudeReadsThePhonesCurrentAlarmsAndTheirAuthors() {
+    assumeTrue(local)
+    allowExactAlarms()
+    compose.waitUntil(5000) { clock.canScheduleExactAlarms() }
+    val alarms = (context.applicationContext as AgentAlarmApplication).alarms
+    val manual = Instant.parse("2099-01-14T01:30:00Z")
+    val start = Instant.now()
+    alarms.save(manual)
+    pair()
+    wake(driver("set"))
+    assertEquals("confirmed", JSONObject(driver("result")).getString("status"))
+
+    val (first, second) = awaitList(2)
+    val end = Instant.now()
+    assertEquals(manual.toString(), first.getString("scheduled_at"))
+    assertFalse(first.has("label"))
+    assertEquals("2099-01-15T01:30:00Z", second.getString("scheduled_at"))
+    assertEquals("Airport", second.getString("label"))
+    val assistant = second.getString("created_by")
+    assertNotEquals("user", assistant)
+    for ((alarm, author) in listOf(first to "user", second to assistant)) {
+      assertEquals(1, alarm.getInt("revision"))
+      assertTrue(alarm.getBoolean("enabled"))
+      assertEquals(author, alarm.getString("created_by"))
+      assertEquals(author, alarm.getString("last_modified_by"))
+      assertEquals(author, alarm.getString("last_time_changed_by"))
+      assertTrue(Instant.parse(alarm.getString("last_modified_at")) in start..end)
+    }
+  }
+
+  @Test
+  fun anAlarmRemovedWhileTheWorkerIsUnreachableLeavesClaudesListLater() {
+    assumeTrue(local)
+    allowExactAlarms()
+    pair()
+    wake(driver("set"))
+    assertEquals("confirmed", JSONObject(driver("result")).getString("status"))
+    awaitList(1)
+    driver("offline", "true")
+    val alarms = (context.applicationContext as AgentAlarmApplication).alarms
+    alarms.dismiss(alarms.current.value.map { it.id }.toSet())
+    compose.waitUntil(5000) { airportAlarms() == 0 }
+    assertEquals(1, currentList().getJSONArray("alarms").length())
+
+    driver("offline", "false")
+    // No wake-up or app open: the phone sends the change itself once it can.
+    awaitList(0, timeoutMillis = 90_000)
+  }
+
+  private fun currentList() = JSONObject(driver("list"))
+
+  private fun awaitList(size: Int, timeoutMillis: Long = 10_000): List<JSONObject> {
+    var list = JSONObject()
+    compose.waitUntil(timeoutMillis) {
+      list = currentList()
+      list.optJSONArray("alarms")?.length() == size && !list.has("warning")
+    }
+    val alarms = list.getJSONArray("alarms")
+    return (0 until alarms.length()).map(alarms::getJSONObject)
   }
 
   private fun airportAlarms() = compose.onAllNodesWithText("Airport").fetchSemanticsNodes().size

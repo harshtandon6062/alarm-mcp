@@ -8,7 +8,7 @@ npm test
 npm run test:expiry
 ```
 
-The last command includes a five-minute wall-clock check for unused, pending and approved codes. The tests use local workerd, SQLite and KV. They do not contact Claude. The MCP endpoint supports initialization, set_alarm and request lookup with list_alarms. The delivery tests use an ephemeral signing key and intercept both Google OAuth and FCM locally.
+The last command includes a five-minute wall-clock check for unused, pending and approved codes. The tests use local workerd, SQLite and KV. They do not contact Claude. The MCP endpoint supports initialization, set_alarm, and list_alarms for current alarms and request lookup. The delivery tests use an ephemeral signing key and intercept both Google OAuth and FCM locally.
 
 ## Phone smoke test
 
@@ -63,6 +63,19 @@ Pair again when upgrading the development scaffold from #3. Earlier approvals la
 
 ### Request lookup and replay (#5)
 
-Call `list_alarms` with the `request_id` returned by `set_alarm`. The `request` field reports that operation's outcome, including its original revision after confirmation. Unknown IDs and IDs belonging to other grants both return `request.status = "unavailable"`. Until snapshot synchronization (#13), `alarms` and `synced_at` are null and a warning explains that current alarms are unavailable. A confirmed request alone cannot tell you whether the alarm still exists.
+Call `list_alarms` with the `request_id` returned by `set_alarm`. The `request` field reports that operation's outcome, including its original revision after confirmation. Unknown IDs and IDs belonging to other grants both return `request.status = "unavailable"`. A confirmed request alone cannot tell you whether the alarm still exists.
 
 The default suite runs a real workerd restart with temporary SQLite and KV storage, discards an MCP response and retries the original key. It also verifies duplicate acknowledgement, pending and failed outcomes, same-phone grant isolation and cross-installation isolation. On 16 December 2026 `npm run test:expiry` passed all 22 tests, including real-time pairing expiry, and Wrangler bundled the Worker locally with both SQLite bindings. The [Android checks](../android/README.md#lost-replies-5) cover the phone side.
+
+### Current alarms (#13)
+
+The phone posts its whole current list to `/phone/sync` as `{"version":3,"alarms":[…]}`, using the alarm fields in the [command examples](../docs/command-examples.md). It numbers every copy, and the Worker ignores a copy older than the one it has. The Worker keeps only the latest list for an installation and drops fields it does not recognize.
+
+`list_alarms` returns that list to every assistant paired with the phone, with `synced_at` set to the time the Worker received it. `alarms` and `synced_at` are null until the first sync. The phone cannot report changes while it is offline, so the list carries a warning when either applies.
+
+- It is at least a minute old.
+- The phone has since confirmed a change that the list does not include.
+
+The list never alters a request's outcome. A request stays queued, then expired, until the phone confirms or refuses it, even if a current list lacks its alarm.
+
+On 16 December 2026 `npm run test:expiry` passed all 31 tests. The nine in `list.test.js` cover delayed and malformed copies, sharing between assistants on one phone, isolation between phones and a Worker restart. Two use the wall clock: one waits for a list to become a minute old, the other for a request to expire unconfirmed and then be confirmed by late proof. Wrangler's local dry run bundled the Worker. The phone side is covered by the [Android checks](../android/README.md#current-alarms-13).

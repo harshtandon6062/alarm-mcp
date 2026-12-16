@@ -79,7 +79,9 @@ class Alarms internal constructor(
     if (!scheduledAt.isAfter(Instant.now())) return SaveResult.NotInFuture
     if (!scheduler.canScheduleExactAlarms()) return SaveResult.ExactAlarmAccessRequired
     // Schedule first so that a failure can never leave a listed alarm that will not ring.
-    val saved = if (alarm.requestId != null) alarm.copy(appliedAt = Instant.now()) else alarm
+    val now = Instant.now()
+    val saved =
+      if (alarm.requestId != null) alarm.copy(appliedAt = now, lastModifiedAt = now) else alarm
     if (saved.appliedAt?.isBefore(scheduledAt) == false) return SaveResult.NotInFuture
     try {
       scheduler.schedule(saved)

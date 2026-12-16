@@ -1,0 +1,89 @@
+package com.harshtandon.alarmmcp.delivery
+
+import android.content.Context
+import android.os.Build
+import androidx.core.content.edit
+import androidx.work.Constraints
+import androidx.work.ExistingWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.OutOfQuotaPolicy
+import androidx.work.WorkManager
+import androidx.work.Worker
+import androidx.work.WorkerParameters
+import com.harshtandon.alarmmcp.AgentAlarmApplication
+import com.harshtandon.alarmmcp.BuildConfig
+import com.harshtandon.alarmmcp.alarm.Alarm
+import com.harshtandon.alarmmcp.pairing.PairingClient
+import java.io.IOException
+import org.json.JSONArray
+import org.json.JSONObject
+
+private const val WORK_NAME = "snapshot"
+private const val MAX_ATTEMPTS = 5
+
+/** Shares the current alarm list with paired assistants after it changes on this phone. */
+class SnapshotWorker(context: Context, parameters: WorkerParameters) : Worker(context, parameters) {
+  override fun doWork(): Result {
+    val app = applicationContext as AgentAlarmApplication
+    val phone = PairingClient(BuildConfig.WORKER_ORIGIN, app.noBackupFilesDir)
+    if (!phone.paired()) return Result.success()
+    return try {
+      sendSnapshot(app, phone)
+      Result.success()
+    } catch (_: IOException) {
+      // Every later change and contact sends the list too, so there is no need to try forever.
+      if (runAttemptCount < MAX_ATTEMPTS) Result.retry() else Result.failure()
+    }
+  }
+}
+
+/** Sends the list once the phone is online. Waiting work always sends the latest list. */
+internal fun shareAlarms(context: Context) {
+  if (BuildConfig.WORKER_ORIGIN.isEmpty()) return
+  val request =
+    OneTimeWorkRequestBuilder<SnapshotWorker>()
+      .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+  if (Build.VERSION.SDK_INT >= 31) {
+    request.setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
+  }
+  WorkManager.getInstance(context)
+    .enqueueUniqueWork(WORK_NAME, ExistingWorkPolicy.REPLACE, request.build())
+}
+
+/** Blocking. Only for a paired phone. A failure is retried apart from assistants' requests. */
+internal fun shareAlarmsNow(app: AgentAlarmApplication, phone: PairingClient) {
+  try {
+    sendSnapshot(app, phone)
+  } catch (_: IOException) {
+    shareAlarms(app)
+  }
+}
+
+private fun sendSnapshot(app: AgentAlarmApplication, phone: PairingClient) {
+  phone.sync(nextSnapshot(app))
+}
+
+/** Numbers each copy in the order it was taken so a delayed one never replaces a newer one. */
+@Synchronized
+private fun nextSnapshot(app: AgentAlarmApplication): JSONObject {
+  val saved = app.getSharedPreferences("snapshot", Context.MODE_PRIVATE)
+  val version = saved.getLong("version", 0) + 1
+  saved.edit(commit = true) { putLong("version", version) }
+  val alarms = JSONArray()
+  app.alarms.current.value.forEach { alarms.put(shared(it)) }
+  return JSONObject().put("version", version).put("alarms", alarms)
+}
+
+/** Current alarms only. Recent alarms never leave the phone. */
+private fun shared(alarm: Alarm) =
+  JSONObject()
+    .put("alarm_id", alarm.id)
+    .put("revision", alarm.revision)
+    .put("enabled", true)
+    .put("scheduled_at", alarm.scheduledAt.toString())
+    .put("label", alarm.label)
+    .put("created_by", alarm.createdBy)
+    .put("last_modified_by", alarm.lastModifiedBy)
+    .put("last_modified_at", alarm.lastModifiedAt.toString())
+    .put("last_time_changed_by", alarm.lastTimeChangedBy)

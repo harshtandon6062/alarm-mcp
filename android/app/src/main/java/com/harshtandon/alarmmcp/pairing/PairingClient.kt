@@ -67,6 +67,10 @@ internal class PairingClient(private val origin: String, private val directory: 
     post("ack", result)
   }
 
+  fun sync(snapshot: JSONObject) {
+    post("sync", snapshot)
+  }
+
   private class CodeInUse : IOException()
 
   private fun post(action: String, body: JSONObject = JSONObject()): JSONObject {

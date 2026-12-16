@@ -71,3 +71,13 @@ The phone saves a receipt for each request it applies or refuses, separately fro
 In each, the driver drops the phone's acknowledgement, restarts workerd and retries the original idempotency key. It requires the same request ID, an acknowledgement identical to the lost one, and the same outcome from `list_alarms`.
 
 On 16 December 2026 all five `DeliveryTest` methods passed on the API 36 software emulator. Each recovery check failed before its part of the change. Local alarm, pairing screen and connection tests also passed, and `lintDebug` reported no errors. A physical phone, live FCM and a reboot were not tested.
+
+### Current alarms (#13)
+
+Once an assistant is paired, the phone sends its whole current list to the Worker after every change, when the app starts and at the end of each contact for requests. A change made offline waits for a connection. If the Worker cannot be reached, the phone tries up to five more times with growing gaps, then sends the list at the next change or contact. Recent alarms are not part of the list.
+
+Each alarm now records its revision, who last changed it and when, and who last chose its time. Alarms saved by earlier builds load with revision 1 and their creator as the author.
+
+`DeliveryTest` has two more methods for the local driver, each after `pm clear`: `claudeReadsThePhonesCurrentAlarmsAndTheirAuthors` and `anAlarmRemovedWhileTheWorkerIsUnreachableLeavesClaudesListLater`. The second waits through a real 30-second retry. `StoredAlarmsTest` needs no driver.
+
+These Android checks have not been built or run yet.

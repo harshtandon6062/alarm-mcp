@@ -17,6 +17,8 @@ let dropping = false,
   delivery,
   recovering = false,
   withholding = false,
+  offline = false,
+  leaked = false,
   matching = 0;
 const set = () =>
   rpc(token, "tools/call", {
@@ -56,7 +58,7 @@ const server = createServer(async (req, res) => {
     if (req.url === "/test/set") {
       token = (await exchange(client)).access_token;
       dropping = body.toString() === "drop";
-      recovering = withholding = false;
+      recovering = withholding = offline = false;
       dropped = delivery = undefined;
       matching = 0;
       const signal = new Promise((resolve) => {
@@ -69,6 +71,22 @@ const server = createServer(async (req, res) => {
     }
     if (req.url === "/test/result")
       return res.end(JSON.stringify((await result).structuredContent));
+    if (req.url === "/test/list") {
+      if (leaked) throw Error("Alarms left the phone before pairing");
+      const { structuredContent } = await rpc(token, "tools/call", {
+        name: "list_alarms",
+        arguments: {},
+      });
+      return res.end(JSON.stringify(structuredContent));
+    }
+    if (req.url === "/test/offline") {
+      offline = body.toString() === "true";
+      return res.end("ok");
+    }
+    if (offline && req.url.startsWith("/phone/")) {
+      res.writeHead(503);
+      return res.end();
+    }
     if (req.url === "/test/restart") {
       // Lose the original MCP response. The caller only knows the key.
       await result;
@@ -115,6 +133,7 @@ const server = createServer(async (req, res) => {
       body,
     });
     console.log("Phone request", response.status);
+    if (req.url === "/phone/sync" && response.status === 401) leaked = true;
     res.writeHead(response.status);
     const text = await response.text();
     if (
