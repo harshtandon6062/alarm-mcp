@@ -20,10 +20,12 @@ export const mcp = {
       return invalid(-32700, "Parse error");
     }
     const { jsonrpc, id, method, params } = envelope ?? {};
+    const notification =
+      typeof method === "string" && method.startsWith("notifications/");
     if (
       jsonrpc !== "2.0" ||
       typeof method !== "string" ||
-      (method === "notifications/initialized"
+      (notification
         ? id !== undefined
         : typeof id !== "string" && !Number.isInteger(id))
     )
@@ -50,8 +52,7 @@ export const mcp = {
           serverInfo: { name: "Agent Alarm", version: "1" },
         },
       });
-    if (method === "notifications/initialized")
-      return new Response(null, { status: 202 });
+    if (notification) return new Response(null, { status: 202 });
     if (method === "tools/list")
       return Response.json({
         jsonrpc: "2.0",

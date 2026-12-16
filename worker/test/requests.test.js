@@ -69,3 +69,27 @@ test("malformed MCP envelopes return JSON-RPC errors without running a tool", as
     assert.equal(error.error.code, code);
   }
 });
+
+test("MCP accepts notifications without a request ID or response body", async () => {
+  const client = await connect("130003");
+  for (const method of [
+    "notifications/cancelled",
+    "notifications/initialized",
+    "notifications/custom",
+  ]) {
+    const response = await send("/mcp", {
+      method: "POST",
+      headers: {
+        authorization: "Bearer " + client.access_token,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        method,
+        params: method === "notifications/cancelled" ? { requestId: 1 } : {},
+      }),
+    });
+    assert.equal(response.status, 202, method);
+    assert.equal(await response.text(), "");
+  }
+});
