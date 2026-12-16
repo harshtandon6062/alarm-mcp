@@ -4,11 +4,28 @@ import OAuthProvider from "@cloudflare/workers-oauth-provider";
 import { connection } from "./connection.js";
 export { Pairing } from "./pairing.js";
 
+// Bound all parsers, including OAuth and formData, even without Content-Length.
+const maxBodyBytes = 64 * 1024;
+async function boundedRequest(request) {
+  if (!request.body) return request;
+  if (Number(request.headers.get("content-length")) > maxBodyBytes) return null;
+  const bytes = new Uint8Array(maxBodyBytes);
+  let length = 0;
+  for await (const chunk of request.body) {
+    if (length + chunk.byteLength > maxBodyBytes) return null;
+    bytes.set(chunk, length);
+    length += chunk.byteLength;
+  }
+  return new Request(request, { body: bytes.subarray(0, length) });
+}
+
 const missing = { fetch: () => new Response(null, { status: 404 }) };
 export default {
-  fetch(request, env, ctx) {
+  async fetch(request, env, ctx) {
     const origin = env.ORIGIN;
     if (new URL(request.url).origin !== origin) return missing.fetch();
+    request = await boundedRequest(request);
+    if (!request) return new Response(null, { status: 413 });
     return new OAuthProvider({
       apiRoute: "/mcp",
       apiHandler: mcp,

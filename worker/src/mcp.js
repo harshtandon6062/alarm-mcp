@@ -1,11 +1,41 @@
 import { listAlarmsTool, setAlarmTool } from "./commands.js";
 import { insufficientScope } from "@cloudflare/workers-oauth-provider";
+
+function invalid(code, message, id = null) {
+  return Response.json(
+    { jsonrpc: "2.0", id, error: { code, message } },
+    { status: 400 },
+  );
+}
+
 export const mcp = {
   async fetch(request, env, ctx) {
     if (!ctx.auth.scope.includes("alarms"))
       return insufficientScope(ctx.auth, ["alarms"]);
     if (request.method !== "POST") return new Response(null, { status: 405 });
-    const { id, method, params } = await request.json();
+    let envelope;
+    try {
+      envelope = await request.json();
+    } catch {
+      return invalid(-32700, "Parse error");
+    }
+    const { jsonrpc, id, method, params } = envelope ?? {};
+    if (
+      jsonrpc !== "2.0" ||
+      typeof method !== "string" ||
+      (method === "notifications/initialized"
+        ? id !== undefined
+        : typeof id !== "string" && !Number.isInteger(id))
+    )
+      return invalid(-32600, "Invalid Request");
+    if (
+      (params !== undefined &&
+        (!params || typeof params !== "object" || Array.isArray(params))) ||
+      (method === "initialize" &&
+        typeof params?.protocolVersion !== "string") ||
+      (method === "tools/call" && typeof params?.name !== "string")
+    )
+      return invalid(-32602, "Invalid params", id);
     if (method === "initialize")
       return Response.json({
         jsonrpc: "2.0",
