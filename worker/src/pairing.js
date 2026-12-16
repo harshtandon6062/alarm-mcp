@@ -126,7 +126,7 @@ export class Pairing extends DurableObject {
   finish(flow) {
     this.cleanup();
     const [row] = this.sql.exec(
-      "SELECT installation,status,auth FROM phones JOIN flows ON phones.flow=flows.id WHERE flow=?",
+      "SELECT installation,request_id,status,auth FROM phones JOIN flows ON phones.flow=flows.id WHERE flow=?",
       flow,
     );
     if (row?.status === "approved")

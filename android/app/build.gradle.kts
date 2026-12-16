@@ -54,6 +54,8 @@ kotlin {
 }
 
 dependencies {
+  implementation("com.google.firebase:firebase-messaging:24.1.2")
+  implementation("androidx.work:work-runtime:2.10.1")
   val composeBom = platform(libs.androidx.compose.bom)
   implementation(composeBom)
   androidTestImplementation(composeBom)

@@ -18,6 +18,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import com.harshtandon.alarmmcp.delivery.fetchCommands
 import androidx.compose.ui.unit.dp
 import java.io.File
 import kotlinx.coroutines.CancellationException
@@ -45,6 +47,7 @@ internal fun ApprovalPrompt(assistant: String, busy: Boolean, onDecision: (Boole
 fun PairingScreen(origin: String, noBackupFilesDir: File, onDone: () -> Unit) {
   val client = remember(origin, noBackupFilesDir) { PairingClient(origin, noBackupFilesDir) }
   val scope = rememberCoroutineScope()
+  val context = LocalContext.current
   var code by remember(client) { mutableStateOf<String?>(null) }
   var approval by remember(client) { mutableStateOf<Approval?>(null) }
   var message by remember(client) { mutableStateOf("") }
@@ -83,6 +86,7 @@ fun PairingScreen(origin: String, noBackupFilesDir: File, onDone: () -> Unit) {
           approval = null
           code = null
           approved = allow
+          if (allow) fetchCommands(context, register = true)
           if (!allow) message = "Connection cancelled."
         }
       }

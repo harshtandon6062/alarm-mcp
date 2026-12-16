@@ -1,30 +1,21 @@
-import { randomBytes, createHash } from "node:crypto";
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { build } from "esbuild";
-import { Miniflare, convertV4MiniflareOptions } from "miniflare";
+import {
+  dispose,
+  callback,
+  origin,
+  resource,
+  send,
+  phone,
+  form,
+  browser,
+  pending,
+  connect,
+  initialize,
+  secret,
+} from "./client.js";
 
-const origin = "https://alarm.example";
-const resource = origin + "/mcp";
-const bundle = await build({
-  entryPoints: ["src/index.js"],
-  bundle: true,
-  format: "esm",
-  external: ["cloudflare:*"],
-  write: false,
-});
-const options = convertV4MiniflareOptions({
-  modules: true,
-  script: bundle.outputFiles[0].text,
-  compatibilityDate: "2026-06-01",
-  kvNamespaces: ["OAUTH_KV"],
-  durableObjects: { PAIRING: { className: "Pairing", useSQLite: true } },
-  bindings: { ORIGIN: origin },
-});
-const server = new Miniflare(options);
-after(() => server.dispose());
-const send = (path, options = {}) =>
-  server.dispatchFetch(origin + path, { redirect: "manual", ...options });
+after(dispose);
 
 test("MCP challenges an anonymous client and advertises OAuth discovery", async () => {
   const response = await send("/mcp", { method: "POST" });
@@ -45,64 +36,6 @@ test("MCP challenges an anonymous client and advertises OAuth discovery", async 
   assert.deepEqual(auth.code_challenge_methods_supported, ["S256"]);
 });
 
-const callback = "https://claude.ai/api/mcp/auth_callback";
-const secret = () => randomBytes(32).toString("base64url");
-const phone = (key, action, data = {}) =>
-  send("/phone/" + action, {
-    method: "POST",
-    headers: {
-      authorization: "Bearer " + key,
-      "content-type": "application/json",
-    },
-    body: JSON.stringify(data),
-  });
-const form = (path, data) =>
-  send(path, {
-    method: "POST",
-    headers: { origin, "content-type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams(data).toString(),
-  });
-async function browser(
-  redirect_uri = callback,
-  scope = "alarms offline_access",
-) {
-  const reg = await send("/register", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      redirect_uris: [redirect_uri],
-      client_name: "Claude",
-      token_endpoint_auth_method: "none",
-      grant_types: ["authorization_code", "refresh_token"],
-    }),
-  });
-  assert.equal(reg.status, 201);
-  const { client_id } = await reg.json();
-  const code_verifier = secret();
-  const request = new URLSearchParams({
-    client_id,
-    redirect_uri,
-    resource,
-    response_type: "code",
-    scope,
-    state: "returned",
-    code_challenge_method: "S256",
-    code_challenge: createHash("sha256")
-      .update(code_verifier)
-      .digest("base64url"),
-  });
-  const page = await send("/authorize?" + request);
-  if (redirect_uri !== callback || scope === "offline_access") return page;
-  assert.equal(page.status, 200);
-  const flow = (await page.text()).match(/name="flow" value="([^"]+)"/)[1];
-  return {
-    client_id,
-    code_verifier,
-    enter: (code) => form("/pair", { flow, code }),
-    finish: () => form("/finish", { flow }),
-  };
-}
-
 test("entering the phone code requests Claude approval but grants no access", async () => {
   const key = secret();
   assert.equal((await phone(key, "start", { code: "012345" })).status, 200);
@@ -116,58 +49,6 @@ test("entering the phone code requests Claude approval but grants no access", as
   assert.equal((await phone(secret(), "status")).status, 404);
 });
 
-async function pending(code, key = secret()) {
-  const client = await browser();
-  assert.equal((await phone(key, "start", { code })).status, 200);
-  assert.equal((await client.enter(code)).status, 200);
-  const { request_id } = await (await phone(key, "status")).json();
-  return {
-    ...client,
-    key,
-    request_id,
-    decide: (action) => phone(key, action, { request_id }),
-  };
-}
-async function connect(code) {
-  const client = await pending(code);
-  assert.equal((await client.decide("allow")).status, 200);
-  const redirect = await client.finish();
-  assert.equal(redirect.status, 303);
-  const url = new URL(redirect.headers.get("location"));
-  assert.equal(url.searchParams.get("state"), "returned");
-  const token = await form("/token", {
-    client_id: client.client_id,
-    resource,
-    grant_type: "authorization_code",
-    redirect_uri: callback,
-    code_verifier: client.code_verifier,
-    code: url.searchParams.get("code"),
-  });
-  assert.equal(token.status, 200);
-  return { ...client, ...(await token.json()) };
-}
-async function initialize(token) {
-  const response = await send("/mcp", {
-    method: "POST",
-    headers: {
-      authorization: "Bearer " + token,
-      "content-type": "application/json",
-      accept: "application/json, text/event-stream",
-    },
-    body: JSON.stringify({
-      jsonrpc: "2.0",
-      id: 1,
-      method: "initialize",
-      params: {
-        protocolVersion: "2025-06-18",
-        capabilities: {},
-        clientInfo: { name: "Claude", version: "1" },
-      },
-    }),
-  });
-  assert.equal(response.status, 200);
-  return (await response.json()).result;
-}
 test("only the approving installation can release a single authorization for Claude", async () => {
   const client = await connect("101010");
   const result = await initialize(client.access_token);
