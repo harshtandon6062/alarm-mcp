@@ -82,13 +82,14 @@ Run on 16 December 2026 with a physical AI+ Nova 2 Neo (Android 16), a signed re
 | Lost acknowledgement | 2a at 21:23:32, 2b at 21:38:26 | Lost at 21:29:32, accepted at 21:32:22 | 21:41:00 to 21:41:12 |
 | Token renewal | 21:44:35 | `confirmed` at 21:44:45 | 21:50:00 to 21:51:10 |
 
-- The phone was locked and asleep at each fire time. Android reported the default alarm sound playing, the vibrator running and `RingingActivity` on top of the lock screen. The owner heard ring 1 and reported that ring 2 rang. They dismissed all three. Ring 3 has device evidence only.
+- The phone was locked and asleep at each fire time. Android reported the default alarm sound playing, the vibrator running and `RingingActivity` on top of the lock screen. The owner reported that all three rang and dismissed each one.
 - Each request produced one exact system alarm and one ring. None remained after the last dismissal.
 - The only token request during monitoring was a successful renewal at 21:44:37, after the first token expired at 21:42:35. There was no new sign-in.
 - For the lost acknowledgement, [`worker/test/drop-ack.js`](../worker/test/drop-ack.js) answered one confirmation with 503 and recorded nothing. The normal Worker was restored before the phone resent its receipt. Run 2b reused the idempotency key and got the same request and alarm IDs, now `confirmed`.
 
 Limits of this evidence:
 
-- **One push arrived almost ten minutes late.** Google accepted the push for 2a at 21:23:37, but the phone received it at 21:33:17, after its Google connection had dropped and reconnected. Claude correctly reported `queued`. The owner opened the app at 21:29 to collect the request, and again at 21:32 to resend the confirmation. Request 2 therefore does not show unattended delivery or unattended recovery. An alarm due within that gap would have been missed. Delivery retries are tracked in #18.
+- **Request 2 proves recovery from a lost confirmation, not push delivery.** Its push missed the run. The owner opened the app at 21:29 to collect the request, and again at 21:32 to resend the confirmation. Claude correctly reported `queued` in the meantime. An alarm due within that gap would have been missed.
+- The push was late, not lost. The Worker sends only during the ten-second wait, and the phone received that push at 21:33:17, so Google had accepted it from the Worker version with the temporary wrapper. Google Play services had held one connection since 19:43 and logged no traffic on it after 21:21:17. Its 21:33:16 heartbeat closed the connection with an error, and the push arrived one second after it reconnected. Why the connection stopped working is unknown. The Worker does not record FCM's response. Delivery retries are tracked in #18.
 - The phone was on USB power and Wi-Fi throughout. Doze on battery, mobile data and a reboot were not tested.
 - Pairing itself was not recorded, because the traffic recorder had stopped. The stored grant and token, and the later calls, show that it succeeded.
