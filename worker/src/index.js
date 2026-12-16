@@ -37,6 +37,7 @@ export default {
       refreshTokenTTL: refreshLifetime,
       refreshTokenIdleTTL: refreshLifetime,
       clientRegistrationEndpoint: "/register",
+      clientRegistrationTTL: 2 * refreshLifetime,
       scopesSupported: ["alarms", "offline_access"],
       requiredScopes: ["alarms"],
       resourceMetadata: {

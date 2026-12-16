@@ -13,6 +13,7 @@ import {
   connect,
   initialize,
   grantExpiry,
+  clientRegistrationLifetime,
   secret,
 } from "./client.js";
 
@@ -56,6 +57,11 @@ test("only the approving installation can release a single authorization for Cla
   assert.equal(result.serverInfo.name, "Agent Alarm");
   assert.equal((await client.finish()).status, 400);
   assert.equal((await (await browser()).enter("101010")).status, 400);
+});
+
+test("Claude registration covers two full idle refresh windows", async () => {
+  const { client_id } = await browser();
+  assert.equal(await clientRegistrationLifetime(client_id), 180 * 24 * 60 * 60);
 });
 
 test("refresh preserves the approved grant and ignores caller-selected installation", async () => {

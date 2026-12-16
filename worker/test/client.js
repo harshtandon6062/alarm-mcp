@@ -203,3 +203,9 @@ export async function grantExpiry(installation) {
   assert.equal(keys.length, 1);
   return (await kv.get(keys[0].name, "json")).expiresAt;
 }
+
+export async function clientRegistrationLifetime(clientId) {
+  const kv = await server.getKVNamespace("OAUTH_KV");
+  const client = await kv.get("client:" + clientId, "json");
+  return client.registrationExpiresAt - client.registrationDate;
+}
