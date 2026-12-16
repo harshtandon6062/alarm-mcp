@@ -10,7 +10,7 @@ import { Miniflare, convertV4MiniflareOptions } from "miniflare";
 const origin = "https://alarm.example";
 const resource = origin + "/mcp";
 const bundle = await build({
-  entryPoints: ["test/worker.js"],
+  entryPoints: [process.env.WORKER_ENTRY ?? "src/index.js"],
   bundle: true,
   format: "esm",
   external: ["cloudflare:*"],
@@ -38,6 +38,7 @@ const options = convertV4MiniflareOptions({
   },
   bindings: {
     ORIGIN: origin,
+    DROP_ACK_UNTIL: process.env.DROP_ACK_UNTIL ?? "",
     FCM_SERVICE_ACCOUNT: JSON.stringify({
       project_id: "fake",
       client_email: "sender@example.org",
@@ -92,10 +93,13 @@ const phone = (key, action, data = {}) =>
     },
     body: JSON.stringify(data),
   });
-const form = (path, data) =>
+const form = (path, data, from = origin) =>
   send(path, {
     method: "POST",
-    headers: { origin, "content-type": "application/x-www-form-urlencoded" },
+    headers: {
+      origin: from,
+      "content-type": "application/x-www-form-urlencoded",
+    },
     body: new URLSearchParams(data).toString(),
   });
 async function browser(
@@ -130,12 +134,16 @@ async function browser(
   const page = await send("/authorize?" + request);
   if (redirect_uri !== callback || scope === "offline_access") return page;
   assert.equal(page.status, 200);
+  // Browsers post forms with an opaque origin when the page sends no referrer.
+  // https://fetch.spec.whatwg.org/#append-a-request-origin-header
+  const from =
+    page.headers.get("referrer-policy") === "no-referrer" ? "null" : origin;
   const flow = (await page.text()).match(/name="flow" value="([^"]+)"/)[1];
   return {
     client_id,
     code_verifier,
-    enter: (code) => form("/pair", { flow, code }),
-    finish: () => form("/finish", { flow }),
+    enter: (code) => form("/pair", { flow, code }, from),
+    finish: () => form("/finish", { flow }, from),
   };
 }
 

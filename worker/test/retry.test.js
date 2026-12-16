@@ -1,6 +1,8 @@
 import { test, after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import {
+
+process.env.WORKER_ENTRY = "test/worker.js";
+const {
   connect,
   rpc,
   phone,
@@ -11,7 +13,7 @@ import {
   send,
   skip,
   skipToWake,
-} from "./client.js";
+} = await import("./client.js");
 
 after(dispose);
 

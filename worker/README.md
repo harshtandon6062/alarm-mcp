@@ -55,6 +55,19 @@ Use the same Firebase project for the Android registration and the sender. Enabl
 
 Configure both SQLite bindings, OAuth KV and an HTTPS origin before using a hosted connector. The local Android driver runs separately from Wrangler and must only bind to loopback.
 
+### Hosted deployment
+
+Keep account-specific values in the ignored `wrangler.live.jsonc`. Copy `wrangler.jsonc`, then set `ORIGIN` to the public HTTPS address, `workers_dev` to true, `preview_urls` to false and the `OAUTH_KV` ID to the hosted namespace. The committed file stays limited to loopback. Pass `--config wrangler.live.jsonc` to every hosted command and supply the service account on stdin.
+
+```sh
+npx wrangler deploy --config wrangler.live.jsonc
+npx wrangler secret put FCM_SERVICE_ACCOUNT --config wrangler.live.jsonc < path/to/service-account.json
+```
+
+The account needs a `workers.dev` subdomain first. Its name is shared by every Worker in the account and appears in the connector URL.
+
+The [unattended Claude runs](../android/README.md#unattended-claude-runs-6) used this setup. `test/drop-ack.js` is the temporary entry point for the lost-acknowledgement check. It drops one applied confirmation per phone until the `DROP_ACK_UNTIL` instant and adds no routes. Restore `src/index.js` straight after using it.
+
 ### Checks for #4
 
 The 15 December 2026 run of `npm run test:expiry` passed all 19 tests, including real-time pairing expiry. The 16 December rerun of `npm test` passed all 18 default tests. These cover MCP discovery, wall-clock queue timeout, zone conversion, input and deadline rejection, matching phone evidence, duplicate submission, exact alarm access failure and a signed FCM request to a local intercept. The intercept fetched the persisted command before returning an FCM response. Wrangler's local dry run bundled both SQLite classes.
