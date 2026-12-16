@@ -25,10 +25,18 @@ export const google = {
     throw new Error("Unexpected network call");
   },
 };
+export const commandErrors = [];
 const storage = mkdtempSync(join(tmpdir(), "alarm-worker-"));
 const options = (dropAckUntil = process.env.DROP_ACK_UNTIL ?? "") =>
   convertV4MiniflareOptions({
     modules: true,
+    handleStructuredLogs:
+      process.env.WORKER_ENTRY === "test/storage-fault.js"
+        ? ({ message }) => {
+            if (message.includes("Command store call failed"))
+              commandErrors.push(message);
+          }
+        : undefined,
     resourcePersistencePath: storage,
     script: bundle.outputFiles[0].text,
     compatibilityDate: "2026-06-01",

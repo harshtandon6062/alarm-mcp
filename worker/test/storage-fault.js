@@ -4,9 +4,9 @@ export { default, Pairing } from "../src/index.js";
 
 export class Commands extends LiveCommands {
   create() {
-    throw new Error("Storage unavailable");
+    throw new TypeError("Private alarm at 07:30:15");
   }
   list() {
-    throw new Error("Storage unavailable");
+    throw new TypeError("Private alarm at 07:30:15");
   }
 }

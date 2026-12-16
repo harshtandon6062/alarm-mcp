@@ -82,8 +82,10 @@ export const mcp = {
         ].includes(error?.name)
           ? error.name
           : "Error";
+        // Stack headers include the entire (possibly multiline) error message.
         const locations = error?.stack
-          ?.match(/:\d+:\d+(?=\)?$)/gm)
+          ?.replace(error.message, "")
+          .match(/:\d+:\d+(?=\)?$)/gm)
           ?.slice(0, 5);
         console.error(
           "Command store call failed",
