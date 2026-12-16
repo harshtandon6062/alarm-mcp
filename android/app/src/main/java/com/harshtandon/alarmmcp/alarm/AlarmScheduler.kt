@@ -24,7 +24,7 @@ internal class AlarmScheduler(private val context: Context) {
         PendingIntent.FLAG_IMMUTABLE,
       )
     alarmManager.setAlarmClock(
-      AlarmManager.AlarmClockInfo(alarm.scheduledAt.toEpochMilli(), showIntent),
+      AlarmManager.AlarmClockInfo(alarm.nextRing.toEpochMilli(), showIntent),
       ringIntent(alarm.id),
     )
   }

@@ -1,0 +1,216 @@
+package com.harshtandon.alarmmcp.ringing
+
+import android.app.AlarmManager
+import android.graphics.Color
+import android.os.SystemClock
+import android.text.format.DateFormat
+import android.view.KeyEvent
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import com.harshtandon.alarmmcp.AgentAlarmApplication
+import com.harshtandon.alarmmcp.MainActivity
+import com.harshtandon.alarmmcp.alarm.Alarms
+import com.harshtandon.alarmmcp.alarm.Outcome
+import com.harshtandon.alarmmcp.alarm.SaveResult
+import java.time.Instant
+import java.util.Date
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/** What a person sees, hears and can do while alarms ring. Run only on a disposable emulator. */
+@RunWith(AndroidJUnit4::class)
+class RingingTest {
+  @get:Rule val composeRule = createAndroidComposeRule<MainActivity>()
+
+  private val context = InstrumentationRegistry.getInstrumentation().targetContext
+  private val alarms = (context.applicationContext as AgentAlarmApplication).alarms
+  private val phone = TestPhone(context)
+
+  @Before fun allowAccess() = phone.allowAlarmsAndNotifications()
+
+  @After
+  fun restorePhone() {
+    phone.unlock()
+    phone.restoreClock()
+  }
+
+  @Test
+  fun alarmsDueTogetherShareOneSoundAndScreenAndAreDismissedTogether() {
+    phone.lock()
+    ringTogether("Airport", "Take passport")
+
+    phone.waitForText("Airport")
+    phone.waitForText("Take passport")
+    phone.waitUntil("the alarm sound plays") { phone.alarmSoundsPlaying() > 0 }
+    assertEquals("Alarms due together must share one sound", 1, phone.alarmSoundsPlaying())
+
+    phone.waitForText("Dismiss all").click()
+
+    phone.waitUntil("the alarm sound stops") { phone.alarmSoundsPlaying() == 0 }
+    assertTrue("Dismissing must not unlock the phone", phone.isLocked)
+    assertEquals(
+      mapOf("Airport" to Outcome.Completed, "Take passport" to Outcome.Completed),
+      savedOutcomes(),
+    )
+    phone.unlock()
+    composeRule.waitUntil(10_000) {
+      composeRule.onAllNodesWithText("No alarms yet", substring = true).fetchSemanticsNodes().size == 1
+    }
+  }
+
+  @Test
+  fun snoozingPostponesTheWholeGroupByTenMinutesAgainAndAgain() {
+    phone.lock()
+    ringTogether("Airport", "Take passport")
+
+    repeat(3) {
+      val snoozeAll = phone.waitForText("Snooze all", 20_000)
+      phone.waitForText("Airport")
+      phone.waitForText("Take passport")
+      val before = Instant.now()
+      snoozeAll.click()
+      phone.waitUntil("the alarm sound stops") { phone.alarmSoundsPlaying() == 0 }
+
+      val nextRing = nextRing()
+      assertFalse("$nextRing is early", nextRing.isBefore(before.plusSeconds(600)))
+      assertFalse("$nextRing is late", nextRing.isAfter(Instant.now().plusSeconds(600)))
+      phone.moveClockTo(nextRing.minusSeconds(3))
+    }
+  }
+
+  @Test
+  fun snoozedAlarmsStayInTheListWithTheirNextRing() {
+    phone.lock()
+    ringTogether("Airport", "Take passport")
+    phone.waitForText("Snooze all").click()
+    phone.waitUntil("the alarm sound stops") { phone.alarmSoundsPlaying() == 0 }
+
+    phone.unlock()
+
+    val shown = DateFormat.getTimeFormat(context).format(Date.from(nextRing()))
+    composeRule.waitUntil(10_000) {
+      composeRule.onAllNodesWithText("Snoozed", substring = true).fetchSemanticsNodes().size == 2
+    }
+    composeRule.onAllNodesWithText(shown).assertCountEquals(2)
+  }
+
+  @Test
+  fun eitherVolumeButtonSnoozesTheLockedPhone() {
+    phone.lock()
+    ringTogether("Airport")
+
+    for (button in listOf(KeyEvent.KEYCODE_VOLUME_DOWN, KeyEvent.KEYCODE_VOLUME_UP)) {
+      phone.waitForText("Airport", 20_000)
+      phone.waitUntil("the alarm sound plays") { phone.alarmSoundsPlaying() > 0 }
+      val before = Instant.now()
+      phone.device.pressKeyCode(button)
+
+      phone.waitUntil("the alarm sound stops") { phone.alarmSoundsPlaying() == 0 }
+      assertFalse("Snoozed for under ten minutes", nextRing().isBefore(before.plusSeconds(600)))
+      phone.moveClockTo(nextRing().minusSeconds(3))
+    }
+  }
+
+  @Test
+  fun backLeavesTheAlarmRingingWithItsControls() {
+    phone.lock()
+    ringTogether("Airport")
+    phone.waitForText("Airport")
+    phone.waitUntil("the alarm sound plays") { phone.alarmSoundsPlaying() > 0 }
+
+    phone.device.pressBack()
+
+    SystemClock.sleep(3_000)
+    assertEquals(1, phone.alarmSoundsPlaying())
+    phone.waitForText("Snooze")
+    phone.waitForText("Dismiss")
+  }
+
+  @Test
+  fun theNotificationSnoozesAndDismissesWhileAnotherAppIsOpen() {
+    phone.device.pressHome()
+    ringTogether("Airport", "Take passport")
+
+    phone.waitForText("Airport, Take passport")
+    phone.waitUntil("the alarm sound plays") { phone.alarmSoundsPlaying() > 0 }
+    val before = Instant.now()
+    phone.waitForText("Snooze all").click()
+    phone.waitUntil("the alarm sound stops") { phone.alarmSoundsPlaying() == 0 }
+    assertFalse("Snoozed for under ten minutes", nextRing().isBefore(before.plusSeconds(600)))
+
+    phone.moveClockTo(nextRing().minusSeconds(3))
+    phone.waitForText("Airport, Take passport")
+    phone.waitForText("Dismiss all").click()
+    phone.waitUntil("the alarm sound stops") { phone.alarmSoundsPlaying() == 0 }
+    assertNull(context.getSystemService(AlarmManager::class.java).nextAlarmClock)
+  }
+
+  /** Takes ten real minutes, because the ringing time must not depend on the phone's clock. */
+  @Test
+  fun tenUnattendedMinutesStopTheGroupAndReportEachAlarmMissed() {
+    phone.lock()
+    ringTogether("Airport", "Take passport")
+    phone.waitUntil("the alarm sound plays", 20_000) { phone.alarmSoundsPlaying() > 0 }
+    val started = SystemClock.elapsedRealtime()
+
+    SystemClock.sleep(570_000)
+    assertEquals("Stopped before ten minutes", 1, phone.alarmSoundsPlaying())
+    phone.waitUntil("the alarm sound stops", 45_000) { phone.alarmSoundsPlaying() == 0 }
+    val rangFor = SystemClock.elapsedRealtime() - started
+    assertTrue("Rang for only $rangFor ms", rangFor >= 595_000)
+    assertFalse("The phone still vibrates", phone.isVibrating())
+    assertEquals(
+      mapOf("Airport" to Outcome.Missed, "Take passport" to Outcome.Missed),
+      savedOutcomes(),
+    )
+
+    phone.unlock()
+    composeRule.waitUntil(10_000) {
+      composeRule.onAllNodesWithText("No alarms yet", substring = true).fetchSemanticsNodes().size == 1
+    }
+    phone.device.openNotification()
+    phone.waitForText("Missed alarm")
+    phone.waitForTextContaining("Airport")
+    phone.waitForTextContaining("Take passport")
+  }
+
+  @Test
+  fun theRingingScreenIsDarkEvenWhenThePhoneUsesLightAppearance() {
+    phone.shell("cmd uimode night no")
+    phone.lock()
+    ringTogether("Airport")
+    phone.waitForText("Airport")
+
+    val screen = InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot()
+    val background = screen.getPixel(screen.width / 2, screen.height / 8)
+
+    assertTrue("The background is light", Color.luminance(background) < 0.1f)
+  }
+
+  /** Outcomes as the app reads them after a restart. */
+  private fun savedOutcomes() = Alarms(context).recent.value.associate { it.label to it.outcome }
+
+  private fun nextRing(): Instant =
+    Instant.ofEpochMilli(
+      checkNotNull(context.getSystemService(AlarmManager::class.java).nextAlarmClock) {
+          "Nothing is scheduled"
+        }
+        .triggerTime
+    )
+
+  /** Saves alarms due at the same instant a few seconds from now. */
+  private fun ringTogether(vararg labels: String?) {
+    val at = Instant.now().plusSeconds(5)
+    labels.forEach { assertTrue(alarms.save(at, it) is SaveResult.Saved) }
+  }
+}

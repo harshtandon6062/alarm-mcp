@@ -15,14 +15,26 @@ internal class AlarmStore(directory: File) {
     val json = JSONArray(file.readFully().decodeToString())
     return (0 until json.length()).map { index ->
       val item = json.getJSONObject(index)
-      Alarm(id = item.getString("id"), scheduledAt = Instant.ofEpochMilli(item.getLong("scheduledAt")))
+      Alarm(
+        id = item.getString("id"),
+        scheduledAt = Instant.ofEpochMilli(item.getLong("scheduledAt")),
+        label = if (item.has("label")) item.getString("label") else null,
+        snoozedUntil =
+          if (item.has("snoozedUntil")) Instant.ofEpochMilli(item.getLong("snoozedUntil")) else null,
+      )
     }
   }
 
   fun write(alarms: List<Alarm>) {
     val json = JSONArray()
     alarms.forEach {
-      json.put(JSONObject().put("id", it.id).put("scheduledAt", it.scheduledAt.toEpochMilli()))
+      json.put(
+        JSONObject()
+          .put("id", it.id)
+          .put("scheduledAt", it.scheduledAt.toEpochMilli())
+          .putOpt("label", it.label)
+          .putOpt("snoozedUntil", it.snoozedUntil?.toEpochMilli())
+      )
     }
     val stream = file.startWrite()
     try {

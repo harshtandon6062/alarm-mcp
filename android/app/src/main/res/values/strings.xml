@@ -10,7 +10,17 @@
     <string name="allow_exact_alarms">Allow exact alarms</string>
     <string name="time_not_in_future">Choose a time in the future.</string>
     <string name="alarm_ringing">Alarm ringing</string>
+    <string name="missed_alarm">Missed alarm</string>
+    <string name="missed_channel">Missed alarms</string>
     <string name="ringing_channel">Ringing alarms</string>
+    <plurals name="alarms_ringing">
+        <item quantity="one">%d alarm ringing</item>
+        <item quantity="other">%d alarms ringing</item>
+    </plurals>
+    <string name="snooze">Snooze</string>
+    <string name="snooze_all">Snooze all</string>
+    <string name="snoozed">Snoozed</string>
     <string name="dismiss">Dismiss</string>
+    <string name="dismiss_all">Dismiss all</string>
     <string name="connect_assistant">Connect assistant</string>
 </resources>
