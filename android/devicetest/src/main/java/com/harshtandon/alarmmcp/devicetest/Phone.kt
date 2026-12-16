@@ -58,6 +58,17 @@ internal class Phone {
       .click()
   }
 
+  fun allowInNotificationRequest() = answerNotificationRequest("permission_allow_button")
+
+  fun declineInNotificationRequest() = answerNotificationRequest("permission_deny_button")
+
+  private fun answerNotificationRequest(button: String) {
+    val target = By.res("com.android.permissioncontroller", button)
+    checkNotNull(device.wait(Until.findObject(target), TIMEOUT)) { "No notification request" }
+      .click()
+    check(device.wait(Until.gone(target), TIMEOUT)) { "The notification request stayed open" }
+  }
+
   /** Turns on the single switch of an Android special access page, then returns to the app. */
   fun allowInSettings() {
     checkNotNull(device.wait(Until.findObject(By.pkg(SETTINGS).checkable(true)), TIMEOUT)) {
@@ -69,6 +80,23 @@ internal class Phone {
     }
     device.pressBack()
   }
+
+  /** Moves the phone's clock for the duration of [block]. */
+  fun atTime(epochMillis: Long, block: () -> Unit) {
+    val shift = epochMillis - System.currentTimeMillis()
+    shell("settings put global auto_time 0")
+    try {
+      shell("cmd alarm set-time $epochMillis")
+      check(System.currentTimeMillis() >= epochMillis) { "The clock did not move" }
+      block()
+    } finally {
+      shell("cmd alarm set-time ${System.currentTimeMillis() - shift}")
+      shell("settings put global auto_time 1")
+    }
+  }
+
+  fun rings(withinMillis: Long): Boolean =
+    device.wait(Until.hasObject(By.text("Alarm ringing")), withinMillis) ?: false
 
   /** The time Android shows for the next alarm clock, in epoch milliseconds. */
   fun nextAlarm(): Long? = alarmManager.nextAlarmClock?.triggerTime

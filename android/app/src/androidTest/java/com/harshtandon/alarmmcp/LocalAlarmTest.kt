@@ -220,9 +220,14 @@ class LocalAlarmTest {
   }
 
   private fun declineNotifications() {
+    composeRule.onNodeWithText("Continue").performClick()
     val decline = By.res("com.android.permissioncontroller", "permission_deny_button")
     checkNotNull(device.wait(Until.findObject(decline), 10_000)) { "No notification request" }.click()
     device.wait(Until.gone(decline), 5_000)
+    composeRule.waitUntil(5_000) {
+      composeRule.onAllNodesWithText("OK").fetchSemanticsNodes().isNotEmpty()
+    }
+    composeRule.onNodeWithText("OK").performClick()
   }
 
   private fun lockPhone() {

@@ -13,7 +13,7 @@ class ApprovalTest {
 
   @Test fun offersConnectorBeforeGeneratingCode() {
     compose.setContent {
-      PairingScreen("https://alarm.example", java.io.File(".")) {}
+      PairingScreen("https://alarm.example", java.io.File("."), onApproved = {}, onDone = {})
     }
     compose.onNodeWithText("https://alarm.example/mcp").assertIsDisplayed()
     compose.onNodeWithText("Generate code").assertIsDisplayed()

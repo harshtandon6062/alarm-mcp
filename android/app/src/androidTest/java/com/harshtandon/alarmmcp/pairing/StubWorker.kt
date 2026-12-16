@@ -1,0 +1,86 @@
+package com.harshtandon.alarmmcp.pairing
+
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.Socket
+import java.net.SocketException
+import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.concurrent.thread
+import org.json.JSONObject
+
+/**
+ * Answers like worker/src/connection.js at the debug Worker origin. Needs port 8787 free on the
+ * device, so remove any `adb reverse` first.
+ */
+internal class StubWorker : AutoCloseable {
+  /** Every code the phone has reserved, oldest first. */
+  val codes = CopyOnWriteArrayList<String>()
+
+  /** Whether the person has entered the latest code in Claude. */
+  @Volatile var codeEntered = false
+
+  private val server = ServerSocket(8787, 50, InetAddress.getByName("127.0.0.1"))
+
+  init {
+    thread(isDaemon = true) {
+      try {
+        while (true) server.accept().use(::answer)
+      } catch (_: SocketException) {
+        // Closed by the test.
+      }
+    }
+  }
+
+  override fun close() = server.close()
+
+  private fun answer(socket: Socket) {
+    val input = socket.getInputStream().bufferedReader()
+    val path = input.readLine().split(" ")[1]
+    var length = 0
+    while (true) {
+      val header = input.readLine()
+      if (header.isEmpty()) break
+      if (header.startsWith("Content-Length:", ignoreCase = true)) {
+        length = header.substringAfter(":").trim().toInt()
+      }
+    }
+    val body = CharArray(length)
+    var read = 0
+    while (read < length) read += input.read(body, read, length - read)
+    val reply = reply(path, JSONObject(String(body))).toString()
+    socket.getOutputStream().apply {
+      write(
+        ("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\n" +
+            "Content-Length: ${reply.length}\r\n\r\n$reply")
+          .toByteArray()
+      )
+      flush()
+    }
+  }
+
+  private fun reply(path: String, body: JSONObject): JSONObject =
+    when (path) {
+      "/phone/start" -> {
+        codes += body.getString("code")
+        codeEntered = false
+        JSONObject().put("status", "waiting").put("expires_at", System.currentTimeMillis() + 300_000)
+      }
+      "/phone/status" ->
+        JSONObject()
+          .put("status", if (codeEntered) "pending" else "waiting")
+          .put("request_id", if (codeEntered) REQUEST_ID else JSONObject.NULL)
+          .put("assistant", "Claude")
+      "/phone/allow" -> decide(body, "approved")
+      "/phone/cancel" -> decide(body, "cancelled")
+      else -> error("Unexpected request to $path")
+    }
+
+  private fun decide(body: JSONObject, status: String): JSONObject {
+    check(body.getString("request_id") == REQUEST_ID)
+    return JSONObject().put("status", status)
+  }
+
+  private companion object {
+    const val REQUEST_ID = "6f1c2f0e-0d8c-4c54-9a55-2d2f0f7f8f10"
+  }
+}

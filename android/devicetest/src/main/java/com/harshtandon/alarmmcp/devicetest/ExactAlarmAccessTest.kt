@@ -49,6 +49,21 @@ class ExactAlarmAccessTest {
     assertEquals(1, phone.scheduledRings())
   }
 
+  @Test
+  fun anAlarmThatCameDueWithoutAccessDoesNotRingLate() {
+    val ringsAt = saveAlarm()
+    phone.denyExactAlarms()
+
+    phone.atTime(ringsAt + 60_000) {
+      phone.allowExactAlarms()
+      phone.openApp()
+
+      assertFalse("Rang late", phone.rings(withinMillis = 5_000))
+      assertEquals(0, phone.scheduledRings())
+      assertFalse("Nothing is left to fix", phone.shows(BLOCKED))
+    }
+  }
+
   /** Saves the editor's suggested time, about an hour from now. */
   private fun saveAlarm(): Long {
     phone.openApp()
@@ -60,6 +75,6 @@ class ExactAlarmAccessTest {
   }
 
   private companion object {
-    const val BLOCKED = "Your alarms won’t ring"
+    const val BLOCKED = "Alarms won’t ring until"
   }
 }

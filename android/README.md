@@ -7,7 +7,9 @@ Needs JDK 17 and the Android 36 SDK, with `ANDROID_HOME` set or `sdk.dir` in `lo
 ./gradlew connectedDebugAndroidTest
 ```
 
-The instrumented tests use a Google Play API 36 emulator. They change exact alarm access, set and remove a screen lock PIN, and clear the app's data, so do not run them on a phone in use. Uninstall the app first: one test needs exact alarm access to start denied.
+The instrumented tests use a Google Play API 36 emulator. They change exact alarm access, set and remove a screen lock PIN, move the clock, and clear the app's data, so do not run them on a phone in use. Uninstall the app first: one test needs exact alarm access to start denied. Remove any `adb reverse` for port 8787, which the pairing tests use.
+
+Tests that withdraw exact alarm access live in `devicetest`, outside the app's process, because Android kills the app when access is withdrawn.
 
 Debug builds pair with the [local Worker](../worker/README.md) at `http://127.0.0.1:8787` after `adb reverse tcp:8787 tcp:8787`. Release builds take `-PworkerOrigin=https://…` and hide Connect assistant without it.
 

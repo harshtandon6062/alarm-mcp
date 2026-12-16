@@ -1,5 +1,11 @@
 package com.harshtandon.alarmmcp.pairing
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.os.Build
+import android.os.SystemClock
+import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -9,19 +15,25 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -40,16 +52,32 @@ internal fun ApprovalPrompt(assistant: String, busy: Boolean, onDecision: (Boole
   }
 }
 
-/** Pass the configured Worker origin and applicationContext.noBackupFilesDir. */
+private const val CODE_LIFETIME_MILLIS = 300_000L
+
+/**
+ * Pass the configured Worker origin and applicationContext.noBackupFilesDir. [onApproved] runs when
+ * the person allows an assistant. [elapsedMillis] must keep counting while the phone sleeps and
+ * ignore changes to its clock.
+ */
 @Composable
-fun PairingScreen(origin: String, noBackupFilesDir: File, onDone: () -> Unit) {
+fun PairingScreen(
+  origin: String,
+  noBackupFilesDir: File,
+  onApproved: () -> Unit,
+  onDone: () -> Unit,
+  elapsedMillis: () -> Long = SystemClock::elapsedRealtime,
+) {
   val client = remember(origin, noBackupFilesDir) { PairingClient(origin, noBackupFilesDir) }
   val scope = rememberCoroutineScope()
-  var code by remember(client) { mutableStateOf<String?>(null) }
+  val context = LocalContext.current
+  // Saved because the person leaves for Claude while the code is in use.
+  var code by rememberSaveable { mutableStateOf<String?>(null) }
+  var expiresAt by rememberSaveable { mutableLongStateOf(0) }
+  var secondsLeft by remember { mutableLongStateOf(0) }
   var approval by remember(client) { mutableStateOf<Approval?>(null) }
   var message by remember(client) { mutableStateOf("") }
   var busy by remember(client) { mutableStateOf(false) }
-  var approved by remember(client) { mutableStateOf(false) }
+  var approved by rememberSaveable { mutableStateOf(false) }
 
   fun submit(action: suspend () -> Unit) {
     if (busy) return
@@ -70,29 +98,55 @@ fun PairingScreen(origin: String, noBackupFilesDir: File, onDone: () -> Unit) {
     }
   }
 
+  if (code != null) {
+    LaunchedEffect(expiresAt) {
+      while (true) {
+        secondsLeft = (expiresAt - elapsedMillis() + 999) / 1000
+        if (secondsLeft <= 0) break
+        delay(250)
+      }
+      // The Worker drops the code and any request made with it at the same time.
+      code = null
+      approval = null
+      message = "This code has expired. Generate a new one."
+    }
+  }
+
   Column(
     modifier = Modifier.verticalScroll(rememberScrollState()).padding(24.dp),
     verticalArrangement = Arrangement.spacedBy(16.dp)
   ) {
     val pending = approval
     when {
-      approved -> Text("Approved. Return to Claude and select Continue to finish connecting.")
+      approved -> {
+        Text("Claude is approved", style = MaterialTheme.typography.headlineSmall)
+        Text("Return to Claude now and select Continue to finish connecting.")
+        Text("Then try asking Claude:\n“Set an alarm for 7 AM tomorrow.”")
+        Text("If you used Agent Alarm on another phone, alarms saved there may still ring.")
+      }
       pending != null -> ApprovalPrompt(pending.assistant, busy) { allow ->
         submit {
           withContext(Dispatchers.IO) { client.decide(pending, allow) }
           approval = null
           code = null
           approved = allow
-          if (!allow) message = "Connection cancelled."
+          message = if (allow) "" else "Connection cancelled."
+          if (allow) onApproved()
         }
       }
       else -> {
         Text("Connect Claude", style = MaterialTheme.typography.headlineSmall)
-        Text("In Claude, add a custom connector with this URL. Generate a code here and enter it on the Agent Alarm page.")
+        Text("1. In Claude’s connector settings, add a custom connector with this URL.")
         SelectionContainer { Text("$origin/mcp") }
+        OutlinedButton(onClick = { context.copy("Connector URL", "$origin/mcp") }) {
+          Text("Copy URL")
+        }
+        Text("2. Generate a code here and enter it on the Agent Alarm page that Claude opens.")
         code?.let { digits ->
           SelectionContainer { Text(digits, style = MaterialTheme.typography.displaySmall) }
-          Text("Valid for five minutes. After entering the code, check for Claude’s request here.")
+          Text("Expires in %d:%02d".format(secondsLeft / 60, secondsLeft % 60))
+          OutlinedButton(onClick = { context.copy("Pairing code", digits) }) { Text("Copy code") }
+          Text("3. Come back and check for Claude’s request. Nothing is shared until you allow it.")
           Button(enabled = !busy, onClick = {
             submit {
               approval = withContext(Dispatchers.IO) { client.pending() }
@@ -101,12 +155,30 @@ fun PairingScreen(origin: String, noBackupFilesDir: File, onDone: () -> Unit) {
           }) { Text("Check for request") }
         }
         Button(enabled = !busy, onClick = {
-          submit { code = withContext(Dispatchers.IO) { client.start() } }
+          code = null
+          submit {
+            // Counting from before the request never shows a code that has already expired.
+            val requestedAt = elapsedMillis()
+            val digits = withContext(Dispatchers.IO) { client.start() }
+            expiresAt = requestedAt + CODE_LIFETIME_MILLIS
+            secondsLeft = CODE_LIFETIME_MILLIS / 1000
+            code = digits
+          }
         }) { Text(if (code == null) "Generate code" else "Generate new code") }
+        if (code != null) Text("A new code replaces this one.")
       }
     }
     if (message.isNotEmpty()) Text(message)
     if (busy) Text("Contacting Agent Alarm…")
     TextButton(enabled = !busy, onClick = onDone) { Text(if (approved) "Done" else "Back") }
+  }
+}
+
+private fun Context.copy(label: String, text: String) {
+  getSystemService(ClipboardManager::class.java)
+    .setPrimaryClip(ClipData.newPlainText(label, text))
+  // Newer versions confirm the copy themselves.
+  if (Build.VERSION.SDK_INT < 33) {
+    Toast.makeText(this, "$label copied", Toast.LENGTH_SHORT).show()
   }
 }
