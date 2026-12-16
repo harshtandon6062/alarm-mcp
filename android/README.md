@@ -39,12 +39,12 @@ Alarms that ring together share one sound, dark screen and notification. `Ringin
 | Keep snoozed alarms in the list, marked Snoozed with their next ring | Pass |
 | Snooze a locked phone with either volume button | Pass |
 | Keep ringing with the controls available after Back | Pass |
-| Snooze all and Dismiss all from the notification over another app | Rerun pending: failed on label order, since fixed |
+| Snooze all and Dismiss all from the notification over another app | Pass |
 | Keep the ringing screen dark in light appearance | Pass |
-| Stop after ten unattended minutes and post a missed-alarm notification for each | Pass |
+| Stop after ten unattended minutes and post a missed-alarm notification for each | Pass on the build before the label order fix, rerun pending |
 | Leave request receipts unchanged after a snooze, dismissal or miss | Pass |
 
-Run on 16 December 2026 on the API 36 software emulator. These results predate the fix that keeps labels in list order, and the rerun on the current build is pending. The tests for group labels, snoozing, volume buttons and notification snoozing failed before their part of the change. The Back, dark screen and receipt checks never failed, and the timeout test was not run without the timeout.
+Run on 16 December 2026 on the API 36 software emulator. All but the timeout passed on the build that keeps labels in list order. The host crashed before the timeout test was repeated on it. The tests for group labels, snoozing, volume buttons and notification snoozing failed before their part of the change. The Back, dark screen and receipt checks never failed, and the timeout test was not run without the timeout.
 
 A snooze lasts ten minutes from the moment it is chosen. Volume buttons snooze only while the ringing screen is showing. If exact alarm access is withdrawn, Snooze leaves the alarm ringing because it could not ring again on time.
 
