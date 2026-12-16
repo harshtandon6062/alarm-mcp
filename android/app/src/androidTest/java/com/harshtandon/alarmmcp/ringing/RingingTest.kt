@@ -12,11 +12,13 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.harshtandon.alarmmcp.AgentAlarmApplication
 import com.harshtandon.alarmmcp.MainActivity
+import com.harshtandon.alarmmcp.alarm.Alarm
 import com.harshtandon.alarmmcp.alarm.Alarms
 import com.harshtandon.alarmmcp.alarm.Outcome
 import com.harshtandon.alarmmcp.alarm.SaveResult
 import java.time.Instant
 import java.util.Date
+import java.util.UUID
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -211,6 +213,9 @@ class RingingTest {
   /** Saves alarms due at the same instant a few seconds from now. */
   private fun ringTogether(vararg labels: String?) {
     val at = Instant.now().plusSeconds(5)
-    labels.forEach { assertTrue(alarms.save(at, it) is SaveResult.Saved) }
+    labels.forEach {
+      val alarm = Alarm(id = UUID.randomUUID().toString(), scheduledAt = at, label = it)
+      assertTrue(alarms.schedule(alarm) is SaveResult.Saved)
+    }
   }
 }

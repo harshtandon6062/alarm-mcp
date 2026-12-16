@@ -7,6 +7,9 @@ data class Alarm(
   val id: String,
   val scheduledAt: Instant,
   val label: String? = null,
+  val requestId: String? = null,
+  val createdBy: String = "user",
+  val appliedAt: Instant? = null,
   val snoozedUntil: Instant? = null,
 ) {
   /** When the phone rings next, which a snooze postpones past the scheduled time. */

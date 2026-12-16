@@ -27,6 +27,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.harshtandon.alarmmcp.alarm.SaveResult
+import com.harshtandon.alarmmcp.delivery.fetchCommands
 import com.harshtandon.alarmmcp.pairing.PairingScreen
 import com.harshtandon.alarmmcp.ringing.RingingActivity
 import com.harshtandon.alarmmcp.ringing.RingingService
@@ -50,6 +51,7 @@ class MainActivity : ComponentActivity() {
         var editing by rememberSaveable { mutableStateOf(false) }
         var problem by remember { mutableStateOf<SaveResult?>(null) }
         LifecycleResumeEffect(Unit) {
+          fetchCommands(this@MainActivity, register = true)
           if (problem == SaveResult.ExactAlarmAccessRequired && alarms.canScheduleExactAlarms()) {
             problem = null
           }

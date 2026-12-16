@@ -1,0 +1,208 @@
+import { verify } from "node:crypto";
+import { test, after } from "node:test";
+import assert from "node:assert/strict";
+import {
+  connect,
+  rpc,
+  phone,
+  secret,
+  initialize,
+  dispose,
+  google,
+  publicKey,
+} from "./client.js";
+
+after(dispose);
+
+const args = {
+  idempotency_key: "k1",
+  date: "2099-01-15",
+  time: "07:00",
+  time_zone: "Asia/Kolkata",
+  label: "Airport",
+};
+const set = async (client, input = args) =>
+  (
+    await rpc(client.access_token, "tools/call", {
+      name: "set_alarm",
+      arguments: input,
+    })
+  ).structuredContent;
+
+test("Claude discovers set_alarm and an unanswered creation stays queued", async () => {
+  const client = await connect("120001");
+  const { tools } = await rpc(client.access_token, "tools/list");
+  assert.equal(tools[0].name, "set_alarm");
+  const start = Date.now();
+  const result = await set(client);
+  assert.ok(Date.now() - start >= 9500 && Date.now() - start < 13000);
+  assert.ok(result.request_id && result.alarm_id);
+  assert.equal(result.status, "queued");
+  assert.equal(result.next_action, "none");
+  const { commands } = await (await phone(client.key, "fetch")).json();
+  assert.deepEqual(commands, [
+    {
+      operation: "set_alarm",
+      grant_id: (await initialize(client.access_token))._meta.grant_id,
+      request_id: result.request_id,
+      alarm_id: result.alarm_id,
+      sequence: 1,
+      expected_revision: null,
+      deadline: "2099-01-15T01:30:00Z",
+      changes: { scheduled_at: "2099-01-15T01:30:00Z", label: "Airport" },
+    },
+  ]);
+});
+
+async function fetchOne(client) {
+  for (let i = 0; i < 40; i++) {
+    const { commands } = await (await phone(client.key, "fetch")).json();
+    if (commands.length) return commands[0];
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  assert.fail("No command");
+}
+test("only timely matching evidence from the paired phone confirms a creation", async () => {
+  const client = await connect("120002");
+  const pending = set(client);
+  const { request_id, alarm_id } = await fetchOne(client);
+  const ack = {
+    request_id,
+    alarm_id,
+    status: "applied",
+    sequence: 1,
+    revision: 1,
+    applied_at: new Date().toISOString(),
+  };
+  assert.equal((await phone(secret(), "fetch")).status, 401);
+  assert.equal((await phone(secret(), "ack", ack)).status, 401);
+  for (const change of [
+    { sequence: 2 },
+    { alarm_id: "wrong" },
+    { applied_at: "2099-01-15T01:30:00Z" },
+  ])
+    assert.equal(
+      (await phone(client.key, "ack", { ...ack, ...change })).status,
+      400,
+    );
+  assert.equal((await phone(client.key, "ack", ack)).status, 200);
+  assert.deepEqual(await pending, {
+    request_id,
+    alarm_id,
+    status: "confirmed",
+    revision: 1,
+    next_action: "none",
+  });
+  assert.deepEqual(
+    (await (await phone(client.key, "fetch")).json()).commands,
+    [],
+  );
+});
+
+test("invalid, expired and ambiguous creations never reach Android", async () => {
+  const client = await connect("120003");
+  for (const [input, code] of [
+    [{ time_zone: "Mars/Base" }, "invalid_time_zone"],
+    [{ date: "2000-02-01" }, "expired"],
+    [{ date: "2099-02-29" }, "invalid_input"],
+    [{ enabled: false }, "invalid_input"],
+    [{ label: "a".repeat(101) }, "invalid_input"],
+    [
+      { date: "2099-03-08", time: "02:30", time_zone: "America/New_York" },
+      "invalid_input",
+    ],
+  ]) {
+    assert.deepEqual(await set(client, { ...args, ...input }), {
+      status: "failed",
+      code,
+      next_action: "correct_input",
+    });
+  }
+  assert.deepEqual(
+    (await (await phone(client.key, "fetch")).json()).commands,
+    [],
+  );
+});
+
+test("FCM can fetch the saved creation immediately but receives no alarm details", async () => {
+  const client = await connect("120004");
+  assert.equal(
+    (await phone(client.key, "register", { token: "device" })).status,
+    200,
+  );
+  const calls = [];
+  google.fetch = async (request) => {
+    if (request.url === "https://oauth2.googleapis.com/token") {
+      const jwt = new URLSearchParams(await request.text()).get("assertion");
+      const [header, claims, signature] = jwt.split(".");
+      calls.push(
+        verify(
+          "RSA-SHA256",
+          Buffer.from(header + "." + claims),
+          publicKey,
+          Buffer.from(signature, "base64url"),
+        ),
+      );
+      calls.push(JSON.parse(Buffer.from(claims, "base64url")).scope);
+      return Response.json({ access_token: "google", expires_in: 3600 });
+    }
+    const { commands } = await (await phone(client.key, "fetch")).json();
+    calls.push(
+      request.url,
+      request.headers.get("authorization"),
+      await request.json(),
+      commands.length,
+    );
+    const { request_id, alarm_id } = commands[0];
+    await phone(client.key, "ack", {
+      request_id,
+      alarm_id,
+      sequence: 1,
+      status: "failed",
+      code: "exact_alarm_access_required",
+    });
+    return Response.json({ name: "projects/fake/messages/123" });
+  };
+  const result = await set(client);
+  assert.deepEqual(calls, [
+    true,
+    "https://www.googleapis.com/auth/firebase.messaging",
+    "https://fcm.googleapis.com/v1/projects/fake/messages:send",
+    "Bearer google",
+    {
+      message: {
+        token: "device",
+        android: { priority: "HIGH", collapse_key: "sync" },
+        data: { sync: "1" },
+      },
+    },
+    1,
+  ]);
+  assert.equal(result.status, "failed");
+  assert.equal(result.code, "exact_alarm_access_required");
+  assert.equal(result.next_action, "user_intervention");
+});
+
+test("concurrent identical calls share one alarm and a changed key payload is rejected", async () => {
+  const client = await connect("120005");
+  const pending = Promise.all([set(client), set(client)]);
+  const { request_id, alarm_id } = await fetchOne(client);
+  await phone(client.key, "ack", {
+    request_id,
+    alarm_id,
+    status: "applied",
+    sequence: 1,
+    revision: 1,
+    applied_at: new Date().toISOString(),
+  });
+  const results = await pending;
+  assert.ok(
+    results.every(
+      (r) => r.request_id === request_id && r.alarm_id === alarm_id,
+    ),
+  );
+  assert.equal(
+    (await set(client, { ...args, time: "08:00" })).next_action,
+    "correct_input",
+  );
+});

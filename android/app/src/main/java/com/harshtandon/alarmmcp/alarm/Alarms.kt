@@ -33,15 +33,28 @@ class Alarms internal constructor(
 
   fun canScheduleExactAlarms(): Boolean = scheduler.canScheduleExactAlarms()
 
+  fun save(scheduledAt: Instant): SaveResult =
+    schedule(Alarm(id = UUID.randomUUID().toString(), scheduledAt = scheduledAt))
+
   @Synchronized
-  fun save(scheduledAt: Instant, label: String? = null): SaveResult {
+  internal fun schedule(alarm: Alarm): SaveResult {
+    val scheduledAt = alarm.scheduledAt
+    find(alarm.id)?.let { existing ->
+      check(existing.requestId == alarm.requestId && existing.createdBy == alarm.createdBy)
+      return SaveResult.Saved(existing)
+    }
     if (!scheduledAt.isAfter(Instant.now())) return SaveResult.NotInFuture
     if (!scheduler.canScheduleExactAlarms()) return SaveResult.ExactAlarmAccessRequired
-    val alarm = Alarm(UUID.randomUUID().toString(), scheduledAt, label)
     // Schedule first so that a failure can never leave a listed alarm that will not ring.
-    scheduler.schedule(alarm)
-    update(state.value + alarm)
-    return SaveResult.Saved(alarm)
+    val saved = if (alarm.requestId != null) alarm.copy(appliedAt = Instant.now()) else alarm
+    if (saved.appliedAt?.isBefore(scheduledAt) == false) return SaveResult.NotInFuture
+    try {
+      scheduler.schedule(saved)
+    } catch (_: SecurityException) {
+      return SaveResult.ExactAlarmAccessRequired
+    }
+    update(state.value + saved)
+    return SaveResult.Saved(saved)
   }
 
   fun find(id: String): Alarm? = state.value.firstOrNull { it.id == id }

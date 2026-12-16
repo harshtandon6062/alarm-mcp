@@ -18,7 +18,10 @@ internal class AlarmStore(directory: File) {
       Alarm(
         id = item.getString("id"),
         scheduledAt = Instant.ofEpochMilli(item.getLong("scheduledAt")),
-        label = if (item.has("label")) item.getString("label") else null,
+        label = item.optString("label").takeIf { item.has("label") },
+        requestId = item.optString("requestId").takeIf { item.has("requestId") },
+        createdBy = item.optString("createdBy", "user"),
+        appliedAt = item.optString("appliedAt").takeIf { it.isNotEmpty() }?.let(Instant::parse),
         snoozedUntil =
           if (item.has("snoozedUntil")) Instant.ofEpochMilli(item.getLong("snoozedUntil")) else null,
       )
@@ -32,7 +35,10 @@ internal class AlarmStore(directory: File) {
         JSONObject()
           .put("id", it.id)
           .put("scheduledAt", it.scheduledAt.toEpochMilli())
-          .putOpt("label", it.label)
+          .put("label", it.label)
+          .put("requestId", it.requestId)
+          .put("createdBy", it.createdBy)
+          .put("appliedAt", it.appliedAt?.toString())
           .putOpt("snoozedUntil", it.snoozedUntil?.toEpochMilli())
       )
     }
