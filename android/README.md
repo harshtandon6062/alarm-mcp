@@ -47,13 +47,25 @@ From `worker/`, run `npm ci` and `node test/android.js` instead of Wrangler. Thi
 
 ```sh
 adb -s emulator-5554 shell am instrument -w -e localWorker true \
-  -e class com.harshtandon.alarmmcp.DeliveryTest \
+  -e class com.harshtandon.alarmmcp.DeliveryTest#aWakeUpSchedulesOneAlarmAndConfirmsItToClaude \
   com.harshtandon.alarmmcp.test/androidx.test.runner.AndroidJUnitRunner
 ```
 
 The test approves a local OAuth flow, registers a synthetic token and delivers the intercepted wake-up twice through Android's Firebase broadcast receiver. It checks the MCP outcome, the exact system alarm instant and the visible list. Stop the driver when finished. No physical device or Google service is needed for this check.
 
 On 16 December 2026, both debug APKs built with JDK 17 and the API 36 software emulator passed `DeliveryTest` in 7.778 seconds. The Worker returned confirmed and Android showed one labelled alarm at the expected system instant after two wake-ups. Live FCM token issuance, Google transport and the unattended locked-phone run remain unverified.
+
+### Milestone 1 regression checks (#7)
+
+Use the local driver above with one `DeliveryTest` method per invocation. Replace the method after `#` and keep the driver running across each pair. Clear the app's data before starting each independent check.
+
+| Method | What to check |
+| --- | --- |
+| `lostAllowReplyPreservesOnlyTheOwnersDecision` | The driver drops the response after Allow reaches the Worker. A new phone client recognizes just the allowed request and can retry it. |
+| `afterLostAllowAndRestartClaudeCanSetAnAlarm` | Force-stop the app immediately after the preceding method, preserving app data. Run this method within the five-minute pairing window and expect one confirmed alarm. |
+| `aLostFirstReceiptDoesNotBlockTheSecondAlarm` | One wake schedules two alarms although the first acknowledgement fails. A later contact resends it without a second delivery. |
+
+Run `com.harshtandon.alarmmcp.alarm.AlarmDeliveryTest` separately without the driver. It uses private temporary storage and a controlled clock and scheduler to check concurrent delivery, interruption around registration, refusal and the deadline. It simulates process death by reopening persisted state and covers no reboot behaviour.
 
 ### Lost replies (#5)
 
