@@ -28,6 +28,27 @@ Run on 15 December 2026 on an API 36 Google Play emulator with software graphics
 
 Sound and vibration were read from Android's player and vibrator state, not heard or felt. A physical phone has not been tested.
 
+## Creating and editing alarms (#8)
+
+The editor opens on the clock dial. Tests that type a time first select "Switch to text input mode for the time input". `CreateAndEditAlarmTest` sets the emulator's zone so that it is about noon, switches the 12- or 24-hour setting in one test, and restores both.
+
+| Behaviour | Test method |
+| --- | --- |
+| Empty list guidance and add button | `theEmptyListSaysHowToAddAnAlarmOrConnectAnAssistant` |
+| Fixed add button that never hides the last alarm | `theAddButtonStaysPutAndNeverHidesTheLastAlarm` |
+| Order, Today or Tomorrow, and time until the next alarm | `alarmsAreListedBySoonestRingWithTheirDayAndTheTimeUntilTheNextOne` |
+| Dial in 12 hours | `theClockDialSetsTheTimeInThe12HourClock` |
+| Dial and keyboard in 24 hours | `theClockDialAndKeyboardFollowThe24HourClock` |
+| Resolved date, with a passed time set for tomorrow | `aTimeStillAheadIsSetForTodayAndAPassedTimeRollsForwardToTomorrow` |
+| Optional label, kept after a restart | `anOptionalLabelIsShownWithItsAlarm`, `anAlarmIsStillListedWithItsLabelAfterTheAppRestarts` |
+| Label limit of 100 characters | `aLabelOver100CharactersMustBeShortenedBeforeSaving` |
+| Time remaining after saving | `savingConfirmsHowLongUntilTheAlarmRings` |
+| Same ringing instant after a zone change, with the list or editor open | `changingThePhoneZoneMovesTheLocalTimeAndKeepsTheRingingInstant`, `anEditorLeftOpenAcrossAZoneChangeKeepsTheRingingInstant` |
+| Edit, cancel, and recreate the screen mid-edit | `tappingAnAlarmEditsItInPlace`, `cancellingLeavesAnAlarmAsItWas`, `anUnsavedAlarmSurvivesTheScreenBeingRecreated` |
+| A repeated assistant request leaves a manual edit alone | `aRepeatedRequestDoesNotUndoAManualEdit` |
+
+On 16 December 2026 both debug APKs built and `lintDebug` reported no errors. These device tests have not run yet. The other device tests have not been repeated since the editor changed.
+
 ## Remote alarms
 
 The local delivery check needs no Firebase project. For live FCM, register `com.harshtandon.alarmmcp` in the sender's project. Supply the [Firebase Android string resources](https://firebase.google.com/docs/projects/multiprojects) in the ignored `app/src/release/res/values/firebase.xml`. Copy the matching Android client values from the Firebase configuration. The build does not run the Google Services Gradle plugin.
