@@ -87,4 +87,4 @@ The phone does not send `snoozed_until` yet because snoozing (#10) is not integr
 3. Keep `snoozedUntil` beside the authorship fields in `Alarm` and `AlarmStore`. Nothing else is needed to send it, since a snooze changes the observed list.
 4. Check on a device that `list_alarms` shows the next ring after a snooze, with the same revision, and that dismissing removes the alarm.
 
-These Android checks have not been built or run yet.
+On 16 December 2026 both debug APKs built with JDK 17, and `lintDebug` reported 0 errors and 13 warnings, none in Kotlin code. The device tests above have not been run yet.
