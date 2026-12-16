@@ -8,7 +8,8 @@
     "test:expiry": "REAL_TIME=1 node --test test/*.test.js"
   },
   "dependencies": {
-    "@cloudflare/workers-oauth-provider": "^1.4.2"
+    "@cloudflare/workers-oauth-provider": "^1.4.2",
+    "@js-temporal/polyfill": "^0.5.1"
   },
   "devDependencies": {
     "esbuild": "^0.28.2",

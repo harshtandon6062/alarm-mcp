@@ -22,7 +22,6 @@ class PairingScreenTest {
 
   private val worker = StubWorker()
   @Volatile private var elapsedMillis = 1_000_000L
-  private var approvals = 0
 
   @After fun stopWorker() = worker.close()
 
@@ -84,7 +83,7 @@ class PairingScreenTest {
   @Test
   fun allowingClaudeConfirmsTheConnectionWithAnExample() {
     openApprovalPrompt()
-    assertEquals(0, approvals)
+    assertEquals(emptyList<String>(), worker.decisions)
 
     compose.onNodeWithText("Allow").performClick()
 
@@ -92,7 +91,7 @@ class PairingScreenTest {
     compose.onNodeWithText("“Set an alarm for 7 AM tomorrow.”", substring = true).assertExists()
     compose.onNodeWithText("another phone", substring = true).assertExists()
     compose.onNodeWithText("Done").assertExists()
-    assertEquals(1, approvals)
+    assertEquals(listOf("approved"), worker.decisions)
   }
 
   @Test
@@ -103,7 +102,7 @@ class PairingScreenTest {
 
     waitFor("Connection cancelled.")
     compose.onNodeWithText("Generate code").assertExists()
-    assertEquals(0, approvals)
+    assertEquals(listOf("cancelled"), worker.decisions)
   }
 
   private fun open() = compose.setContent { Screen() }
@@ -121,7 +120,6 @@ class PairingScreenTest {
     PairingScreen(
       origin = "http://127.0.0.1:8787",
       noBackupFilesDir = compose.activity.noBackupFilesDir,
-      onApproved = { approvals++ },
       onDone = {},
       elapsedMillis = { elapsedMillis },
     )

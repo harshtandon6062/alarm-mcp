@@ -8,7 +8,7 @@ npm test
 npm run test:expiry
 ```
 
-The last command includes a five-minute wall-clock check for unused, pending and approved codes. The tests use local workerd, SQLite and KV. They do not contact Claude. The MCP endpoint supports initialization and an empty tools list until #4.
+The last command includes a five-minute wall-clock check for unused, pending and approved codes. The tests use local workerd, SQLite and KV. They do not contact Claude. The MCP endpoint supports initialization, set_alarm and request lookup with list_alarms. The delivery tests use an ephemeral signing key and intercept both Google OAuth and FCM locally.
 
 ## Phone smoke test
 
@@ -42,3 +42,27 @@ Use the same origin for the Worker’s `ORIGIN` binding. The committed Wrangler 
 - The phone generates six random decimal digits. A SQLite Durable Object reserves them for five minutes and claims them atomically. Regeneration invalidates the earlier request. Five incorrect suffix guesses for the same three-digit prefix lock matching waiting codes until regeneration or expiry. This can also affect another waiting phone with the same prefix. Code generation, authorization and entry each have a limit of 25 attempts per source per minute.
 - The browser uses dynamic client registration, S256 PKCE and the [Claude connector callback](https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp). The phone checks for a pending request on demand. Allow authorizes one browser completion. Cancel denies it. The browser must return to Claude to complete OAuth.
 - OAuth records live in Workers KV. MCP handlers receive verified `ctx.props.installation_id` and `ctx.props.grant_id`. Use these for authorization on every tool call. Identifiers in initialization metadata are opaque and carry no authority. The pairing code never authenticates a phone or MCP request.
+
+## Remote scheduling
+
+Call `set_alarm` with `idempotency_key`, `date` (YYYY-MM-DD), `time` (HH:mm), an IANA `time_zone` and an optional `label`. Ambiguous and nonexistent local times require correction. External references and metadata are tracked in #14.
+
+The Worker stores one request per grant and key in the installation's SQLite Durable Object. A high-priority FCM data message carries only a constant sync flag. The phone authenticates with its installation key to register a token, fetch pending commands and acknowledge scheduling. An FCM response cannot confirm an alarm. Without evidence the tool returns queued after about ten seconds. Use the original key for an identical replay. Delivery retries are tracked in #18 and grant revocation in #20.
+
+### Live configuration
+
+Use the same Firebase project for the Android registration and the sender. Enable the [FCM HTTP v1 API](https://firebase.google.com/docs/cloud-messaging/send/v1-api) and authorize a service account to send messages. Supply the service account JSON as a Worker secret named `FCM_SERVICE_ACCOUNT` outside the repository. The sender reads `project_id`, `client_email` and the PKCS#8 `private_key`. It never sends these credentials to the app. Without this secret or a registered device token, requests remain available for authenticated fetch.
+
+Configure both SQLite bindings, OAuth KV and an HTTPS origin before using a hosted connector. The local Android driver runs separately from Wrangler and must only bind to loopback.
+
+### Checks for #4
+
+The 15 December 2026 run of `npm run test:expiry` passed all 19 tests, including real-time pairing expiry. The 16 December rerun of `npm test` passed all 18 default tests. These cover MCP discovery, wall-clock queue timeout, zone conversion, input and deadline rejection, matching phone evidence, duplicate submission, exact alarm access failure and a signed FCM request to a local intercept. The intercept fetched the persisted command before returning an FCM response. Wrangler's local dry run bundled both SQLite classes.
+
+Pair again when upgrading the development scaffold from #3. Earlier approvals lack the local approval record used for command authorization.
+
+### Request lookup and replay (#5)
+
+Call `list_alarms` with the `request_id` returned by `set_alarm`. The `request` field reports that operation's outcome, including its original revision after confirmation. Unknown IDs and IDs belonging to other grants both return `request.status = "unavailable"`. Until snapshot synchronization (#13), `alarms` and `synced_at` are null and a warning explains that current alarms are unavailable. A confirmed request alone cannot tell you whether the alarm still exists.
+
+The default suite runs a real workerd restart with temporary SQLite and KV storage, discards an MCP response and retries the original key. It also verifies duplicate acknowledgement, pending and failed outcomes, same-phone grant isolation and cross-installation isolation. On 16 December 2026 `npm run test:expiry` passed all 22 tests, including real-time pairing expiry, and Wrangler bundled the Worker locally with both SQLite bindings. The [Android checks](../android/README.md#lost-replies-5) cover the phone side.

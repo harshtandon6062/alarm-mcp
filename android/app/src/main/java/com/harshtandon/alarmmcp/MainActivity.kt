@@ -24,7 +24,8 @@ import com.harshtandon.alarmmcp.access.AccessGuide
 import com.harshtandon.alarmmcp.access.BlockedBanner
 import com.harshtandon.alarmmcp.access.openExactAlarmSettings
 import com.harshtandon.alarmmcp.alarm.SaveResult
-import com.harshtandon.alarmmcp.pairing.AssistantApproval
+import com.harshtandon.alarmmcp.delivery.fetchCommands
+import com.harshtandon.alarmmcp.pairing.PairingClient
 import com.harshtandon.alarmmcp.pairing.PairingScreen
 import com.harshtandon.alarmmcp.ringing.RingingActivity
 import com.harshtandon.alarmmcp.ringing.RingingService
@@ -39,7 +40,6 @@ class MainActivity : ComponentActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     val alarms = (application as AgentAlarmApplication).alarms
-    val assistantApproval = AssistantApproval(this)
     showRingingScreenWhileAlarmRings()
     setContent {
       AgentAlarmTheme {
@@ -50,10 +50,12 @@ class MainActivity : ComponentActivity() {
         val exactAlarmsAllowed by alarms.canScheduleExactAlarms.collectAsStateWithLifecycle()
         LifecycleResumeEffect(Unit) {
           alarms.refreshExactAlarmAccess()
+          fetchCommands(this@MainActivity, register = true)
           onPauseOrDispose {}
         }
         var guidingBeforePairing by rememberSaveable { mutableStateOf(false) }
         var pairing by rememberSaveable { mutableStateOf(false) }
+        val paired = remember(pairing) { hasPairedAssistant() }
         if (pairing) {
           BackHandler { pairing = false }
           Surface(modifier = Modifier.fillMaxSize()) {
@@ -61,7 +63,6 @@ class MainActivity : ComponentActivity() {
               PairingScreen(
                 origin = BuildConfig.WORKER_ORIGIN,
                 noBackupFilesDir = applicationContext.noBackupFilesDir,
-                onApproved = { assistantApproval.record() },
                 onDone = { pairing = false },
               )
             }
@@ -76,7 +77,7 @@ class MainActivity : ComponentActivity() {
           banner = {
             // With nothing to ring and no assistant to schedule anything, nothing is blocked yet.
             val needed =
-              assistantApproval.given || current.any { it.scheduledAt.isAfter(Instant.now()) }
+              paired || current.any { it.scheduledAt.isAfter(Instant.now()) }
             if (needed && !exactAlarmsAllowed) BlockedBanner { openExactAlarmSettings() }
           },
         )
@@ -115,6 +116,10 @@ class MainActivity : ComponentActivity() {
       }
     }
   }
+
+  private fun hasPairedAssistant(): Boolean =
+    BuildConfig.WORKER_ORIGIN.isNotEmpty() &&
+      PairingClient(BuildConfig.WORKER_ORIGIN, applicationContext.noBackupFilesDir).paired()
 
   /** The notification that opens the ringing screen may be blocked, so the app opens it too. */
   private fun showRingingScreenWhileAlarmRings() {

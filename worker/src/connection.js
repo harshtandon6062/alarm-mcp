@@ -71,6 +71,21 @@ export const connection = {
         ?.match(/^Bearer ([A-Za-z0-9_-]{43})$/)?.[1];
       if (!token) return error(401);
       const installation = await digest(token);
+      const commands = env.COMMANDS.getByName(installation);
+      if (["/phone/fetch", "/phone/ack", "/phone/register"].includes(path)) {
+        if (!(await commands.authorized())) return error(401);
+        if (path === "/phone/register")
+          return (await commands.register(
+            (await request.json().catch(() => null))?.token,
+          ))
+            ? Response.json({ status: "registered" })
+            : error(400);
+        if (path === "/phone/fetch")
+          return Response.json({ commands: await commands.pending() });
+        return (await commands.ack(await request.json().catch(() => null)))
+          ? Response.json({ status: "received" })
+          : error(400);
+      }
       if (path === "/phone/start") {
         const code = (await request.json().catch(() => null))?.code;
         if (!validCode(code)) return error(400);
@@ -87,6 +102,7 @@ export const connection = {
             ? Response.json({ status: "cancelled" })
             : error(400);
         if (!(await db.allow(installation, id))) return error(400);
+        await commands.approve(id);
         return Response.json({ status: "approved" });
       }
       if (path === "/phone/status") {
@@ -120,7 +136,7 @@ export const connection = {
           metadata: { assistant: "Claude" },
           props: {
             installation_id: row.installation,
-            grant_id: crypto.randomUUID(),
+            grant_id: row.request_id,
           },
           revokeExistingGrants: false,
         });

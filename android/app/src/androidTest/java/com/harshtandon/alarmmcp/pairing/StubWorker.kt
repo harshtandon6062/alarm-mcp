@@ -6,6 +6,7 @@ import java.net.Socket
 import java.net.SocketException
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.concurrent.thread
+import org.json.JSONArray
 import org.json.JSONObject
 
 /**
@@ -15,6 +16,9 @@ import org.json.JSONObject
 internal class StubWorker : AutoCloseable {
   /** Every code the phone has reserved, oldest first. */
   val codes = CopyOnWriteArrayList<String>()
+
+  /** What the person decided on the phone. */
+  val decisions = CopyOnWriteArrayList<String>()
 
   /** Whether the person has entered the latest code in Claude. */
   @Volatile var codeEntered = false
@@ -72,11 +76,14 @@ internal class StubWorker : AutoCloseable {
           .put("assistant", "Claude")
       "/phone/allow" -> decide(body, "approved")
       "/phone/cancel" -> decide(body, "cancelled")
+      // Approval makes the app fetch pending requests in the background.
+      "/phone/fetch" -> JSONObject().put("commands", JSONArray())
       else -> error("Unexpected request to $path")
     }
 
   private fun decide(body: JSONObject, status: String): JSONObject {
     check(body.getString("request_id") == REQUEST_ID)
+    decisions += status
     return JSONObject().put("status", status)
   }
 

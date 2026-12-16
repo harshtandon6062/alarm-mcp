@@ -30,6 +30,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import com.harshtandon.alarmmcp.delivery.fetchCommands
 import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -55,15 +56,13 @@ internal fun ApprovalPrompt(assistant: String, busy: Boolean, onDecision: (Boole
 private const val CODE_LIFETIME_MILLIS = 300_000L
 
 /**
- * Pass the configured Worker origin and applicationContext.noBackupFilesDir. [onApproved] runs when
- * the person allows an assistant. [elapsedMillis] must keep counting while the phone sleeps and
- * ignore changes to its clock.
+ * Pass the configured Worker origin and applicationContext.noBackupFilesDir.
+ * [elapsedMillis] must keep counting while the phone sleeps and ignore changes to its clock.
  */
 @Composable
 fun PairingScreen(
   origin: String,
   noBackupFilesDir: File,
-  onApproved: () -> Unit,
   onDone: () -> Unit,
   elapsedMillis: () -> Long = SystemClock::elapsedRealtime,
 ) {
@@ -131,7 +130,7 @@ fun PairingScreen(
           code = null
           approved = allow
           message = if (allow) "" else "Connection cancelled."
-          if (allow) onApproved()
+          if (allow) fetchCommands(context, register = true)
         }
       }
       else -> {

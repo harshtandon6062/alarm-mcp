@@ -41,7 +41,30 @@ internal class PairingClient(private val origin: String, private val directory: 
   }
 
   fun decide(request: Approval, allow: Boolean) {
+    require(request.requestId.matches(Regex("[a-f0-9-]{36}")))
     post(if (allow) "allow" else "cancel", JSONObject().put("request_id", request.requestId))
+    if (allow) {
+      approvals.mkdirs()
+      File(approvals, request.requestId).createNewFile()
+    }
+  }
+
+  private val approvals = File(directory, "approved-" + Base64.getUrlEncoder().withoutPadding()
+    .encodeToString(origin.toByteArray()))
+
+  fun paired() = approvals.list()?.isNotEmpty() == true
+
+  fun approved(grant: String) =
+    grant.matches(Regex("[a-f0-9-]{36}")) && File(approvals, grant).isFile
+
+  fun register(token: String) {
+    post("register", JSONObject().put("token", token))
+  }
+
+  fun fetch() = post("fetch").getJSONArray("commands")
+
+  fun acknowledge(result: JSONObject) {
+    post("ack", result)
   }
 
   private class CodeInUse : IOException()
