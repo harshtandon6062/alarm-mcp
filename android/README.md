@@ -72,6 +72,21 @@ The same suite checks that a failed retry leaves the registration pending and ot
 
 Interrupted registrations can remain in `alarms.json` after their deadline. Only a matching Android broadcast can confirm an interrupted registration once due. Cleanup is tracked in #19.
 
+#### Device run on 17 December 2026
+
+At `9d55dc9`, both debug APKs built and installed on the wiped API 36 emulator with KVM, SwiftShader, Vulkan disabled and host audio disabled. The emulator booted in 26 seconds. The watchdog shut it down during setup for the first method, `AlarmDeliveryTest#receiverSeesAnAlarmThatFiresDuringRegistration`, before instrumentation began.
+
+| Suite | Planned | Passed | Failed | Unverified |
+| --- | ---: | ---: | ---: | ---: |
+| AlarmDeliveryTest | 8 | 0 | 0 | 8 |
+| DeliveryTest | 9 | 0 | 0 | 9 |
+| LocalAlarmTest | 8 | 0 | 0 | 8 |
+| ApprovalTest | 2 | 0 | 0 | 2 |
+| ConnectAssistantTest | 1 | 0 | 0 | 1 |
+| **Total** | **28** | **0** | **0** | **28** |
+
+The session ran from 00:11:51 to 00:12:26 IST. Swap use rose from 324 to 4,364 KiB. Three increases with no decrease over 30 seconds triggered the stop. The lowest available memory was 5,800,220 KiB. Package temperature peaked at 84 °C. The emulator exited on the console shutdown request. Swap stopped growing during the five-minute cooldown. The only kernel message during the run and cooldown was a KVM `Unhandled WRMSR` entry. No method produced a result or logcat, and the stop rule prevented a second launch. All 28 methods still require a device run.
+
 ### Lost replies (#5)
 
 The phone saves a receipt for each request it applies or refuses, separately from the alarm list. A repeated request gets the same receipt, even after the alarm is gone. Every contact sends receipts the Worker has not accepted before fetching new requests. Receipts hold request and alarm IDs, the outcome and the time it was applied, never labels. They are not deleted yet. Expiry is tracked in #19.
