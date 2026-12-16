@@ -74,22 +74,22 @@ Interrupted registrations can remain in `alarms.json` after their deadline. Only
 
 #### Device checks on 17 December 2026
 
-Both attempts used the same Android and Worker code from `9d55dc9`. The second attempt ran at `db33968`, which added only the first attempt’s record.
+All attempts used the Android and Worker sources from `9d55dc9`. The two sessions that reached instrumentation ran at `db33968` and `75aa6a8`. Only this README changed between revisions. The installed app and test APK hashes matched the previously built APKs.
 
 | Suite | Planned | Passed | Failed | Interrupted | Not run |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | AlarmDeliveryTest | 8 | 8 | 0 | 0 | 0 |
-| DeliveryTest | 9 | 5 | 0 | 1 | 3 |
+| DeliveryTest | 9 | 8 | 0 | 1 | 0 |
 | LocalAlarmTest | 8 | 0 | 0 | 0 | 8 |
 | ApprovalTest | 2 | 0 | 0 | 0 | 2 |
 | ConnectAssistantTest | 1 | 0 | 0 | 0 | 1 |
-| **Total** | **28** | **13** | **0** | **1** | **14** |
+| **Total** | **28** | **16** | **0** | **1** | **11** |
 
-The five passing `DeliveryTest` methods covered duplicate wake-ups, cancellation after an unsent Allow, loss of the Allow reply, successful confirmation after a force-stop, and a batch whose first acknowledgement failed. All 13 completed methods have individual instrumentation and logcat records. No tests were changed or retried.
+All 16 completed methods have individual instrumentation and logcat records. No tests changed. The remaining 12 checks are `DeliveryTest#aFailedRequestStaysFailedAfterThePersonAllowsExactAlarms` (start with exact alarm access denied), all eight local alarm tests, both approval tests and the connection screen test.
 
-**Latest attempt, 00:19:46.869 to 00:21:18.332 IST.** The AVD booted without another wipe. The running emulator used KVM and SwiftShader with host audio and Vulkan disabled. Swap use rose from 4,168 to 315,664 KiB, a gain of 304.2 MiB. The revised watchdog stopped the emulator at the first reading above the 256 MiB gain limit. Available memory stayed at or above 5,220,096 KiB. The package reached 95 °C in two isolated samples. The emulator exited on the console shutdown request. The kernel logged one KVM `Unhandled WRMSR(0xc2)` entry at boot and no other messages through the five-minute cooldown. The watchdog stop ruled out another launch.
+**00:19:46.869 to 00:21:18.332 IST.** The AVD booted without another wipe using KVM and SwiftShader with host audio and Vulkan disabled. All eight alarm delivery checks passed. Five end-to-end checks passed for duplicate wake-ups, cancellation after an unsent Allow, loss of the Allow reply, confirmation after a force-stop and a batch whose first acknowledgement failed. The watchdog interrupted `DeliveryTest#anAlarmIsRemovedAfterItsConfirmationIsLost` when swap use rose by 304.2 MiB, exceeding the 256 MiB gain limit.
 
-The stop interrupted `DeliveryTest#anAlarmIsRemovedAfterItsConfirmationIsLost` before it produced a result. The remaining 15 methods need verification. On a future authorized run, clear app data and start that pair from the first method, keeping the local driver running across the force-stop. Continue with the other two #5 checks and the three remaining suites.
+**00:28:39.928 to 00:29:50.376 IST.** The final session used the same emulator settings. The interrupted method passed from a clean app state. Its force-stop follow-up and resending a lost confirmation without redelivery also passed. While the exact-access failure check was running, swap use rose from 187,464 to 551,152 KiB. The same sample exceeded both the 450 MiB total and 256 MiB gain limits. The watchdog shut down the emulator before that method returned a result. No further tests ran.
 
 **Earlier attempt.** At `9d55dc9`, both debug APKs built and installed on the wiped API 36 emulator with KVM, SwiftShader, Vulkan disabled and host audio disabled. The emulator booted in 26 seconds. The watchdog shut it down during setup for the first method, `AlarmDeliveryTest#receiverSeesAnAlarmThatFiresDuringRegistration`, before instrumentation began.
 
