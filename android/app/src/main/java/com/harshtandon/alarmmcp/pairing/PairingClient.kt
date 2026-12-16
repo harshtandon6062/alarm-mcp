@@ -42,12 +42,27 @@ internal class PairingClient(private val origin: String, private val directory: 
 
   fun decide(request: Approval, allow: Boolean) {
     require(request.requestId.matches(Regex("[a-f0-9-]{36}")))
-    post(if (allow) "allow" else "cancel", JSONObject().put("request_id", request.requestId))
-    if (allow) {
-      approvals.mkdirs()
-      File(approvals, request.requestId).createNewFile()
+    val body = JSONObject().put("request_id", request.requestId)
+    if (!allow) {
+      post("cancel", body)
+      return
+    }
+    // Persist the owner's choice before the browser can obtain a grant. A lost
+    // reply or process death must not leave an authorized phone ignoring it.
+    approvals.mkdirs()
+    val decision = File(approvals, request.requestId)
+    val newDecision = decision.createNewFile()
+    try {
+      post("allow", body)
+    } catch (rejected: InvalidRequest) {
+      // A cancelled, expired or superseded request cannot become a new grant.
+      // A rejected late retry must not remove an earlier approval.
+      if (newDecision) decision.delete()
+      throw rejected
     }
   }
+
+  private class InvalidRequest : IOException()
 
   private val approvals = File(directory, "approved-" + Base64.getUrlEncoder().withoutPadding()
     .encodeToString(origin.toByteArray()))
@@ -80,6 +95,7 @@ internal class PairingClient(private val origin: String, private val directory: 
       connection.setRequestProperty("Content-Type", "application/json")
       connection.setRequestProperty("Authorization", "Bearer ${installationKey()}")
       connection.outputStream.use { it.write(body.toString().toByteArray()) }
+      if (connection.responseCode == 400) throw InvalidRequest()
       if (connection.responseCode == 409) throw CodeInUse()
       if (connection.responseCode != 200) throw IOException("Pairing unavailable")
       return connection.inputStream.bufferedReader().use { JSONObject(it.readText()) }

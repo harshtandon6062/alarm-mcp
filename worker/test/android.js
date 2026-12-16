@@ -12,6 +12,7 @@ import {
   dispose,
 } from "./client.js";
 let client, result, wake, token;
+let loseAllow = false;
 let dropping = false,
   dropped,
   delivery,
@@ -48,7 +49,8 @@ const server = createServer(async (req, res) => {
     const parts = [];
     for await (const part of req) parts.push(part);
     const body = Buffer.concat(parts);
-    if (req.url === "/test/enter") {
+    if (req.url === "/test/enter" || req.url === "/test/lose-allow") {
+      loseAllow = req.url === "/test/lose-allow";
       client = await browser();
       await client.enter(body.toString());
       return res.end("ok");
@@ -114,6 +116,11 @@ const server = createServer(async (req, res) => {
       },
       body,
     });
+    if (req.url === "/phone/allow" && loseAllow && response.ok) {
+      loseAllow = false;
+      res.writeHead(503);
+      return res.end();
+    }
     console.log("Phone request", response.status);
     res.writeHead(response.status);
     const text = await response.text();

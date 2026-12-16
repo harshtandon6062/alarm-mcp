@@ -3,6 +3,8 @@ import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import {
   connect,
+  pending,
+  exchange,
   rpc,
   phone,
   secret,
@@ -309,4 +311,35 @@ test("unknown requests and requests from another grant or installation are indis
     });
     assert.equal(forged.structuredContent.code, "invalid_input");
   }
+});
+
+test("a lost Allow reply can be retried by the same phone after exchange and restart", async () => {
+  const request = await pending("120011");
+  await request.decide("allow"); // The phone never receives the response.
+  const client = await exchange(request);
+  await restart();
+  assert.equal((await request.decide("allow")).status, 200);
+  assert.equal(
+    (await phone(secret(), "allow", { request_id: request.request_id })).status,
+    400,
+  );
+  assert.equal((await request.decide("cancel")).status, 400);
+  assert.equal((await request.finish()).status, 400);
+  const result = set(client);
+  const { request_id, alarm_id, grant_id } = await fetchOne(client);
+  assert.equal(grant_id, request.request_id);
+  assert.equal(
+    (
+      await phone(client.key, "ack", {
+        request_id,
+        alarm_id,
+        sequence: 1,
+        status: "applied",
+        revision: 1,
+        applied_at: new Date().toISOString(),
+      })
+    ).status,
+    200,
+  );
+  assert.equal((await result).status, "confirmed");
 });
