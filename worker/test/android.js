@@ -1,6 +1,7 @@
 // Loopback-only test driver. Phone traffic goes through the same workerd as MCP.
 // The test process stands in for Claude's browser and the FCM transport.
 import { createServer } from "node:http";
+import { isDeepStrictEqual } from "node:util";
 import {
   browser,
   exchange,
@@ -15,6 +16,7 @@ let dropping = false,
   dropped,
   delivery,
   recovering = false,
+  withholding = false,
   matching = 0;
 const set = () =>
   rpc(token, "tools/call", {
@@ -54,6 +56,9 @@ const server = createServer(async (req, res) => {
     if (req.url === "/test/set") {
       token = (await exchange(client)).access_token;
       dropping = body.toString() === "drop";
+      recovering = withholding = false;
+      dropped = delivery = undefined;
+      matching = 0;
       const signal = new Promise((resolve) => {
         wake = resolve;
       });
@@ -78,20 +83,19 @@ const server = createServer(async (req, res) => {
         throw Error();
       dropping = false;
       recovering = true;
+      withholding = body.toString() === "withhold";
       return res.end("queued");
     }
     if (req.url === "/test/recovered") {
-      if (matching < 2) return res.end("waiting");
+      if (matching < (withholding ? 1 : 2)) return res.end("waiting");
       const retry = (await set()).structuredContent;
       const request = await lookup();
       if (
         retry.request_id !== dropped.request_id ||
-        retry.alarm_id !== dropped.alarm_id ||
-        retry.status !== "confirmed" ||
-        JSON.stringify(retry) !== JSON.stringify(request)
+        !isDeepStrictEqual(retry, request)
       )
         throw Error();
-      return res.end("confirmed");
+      return res.end(retry.status);
     }
     if (req.url === "/phone/ack" && dropping) {
       dropped = JSON.parse(body);
@@ -123,9 +127,12 @@ const server = createServer(async (req, res) => {
       req.url === "/phone/ack" &&
       recovering &&
       response.ok &&
-      JSON.parse(body).applied_at === dropped.applied_at
+      isDeepStrictEqual(JSON.parse(body), dropped)
     )
       matching++;
+    // As after the deadline, the phone gets no reminder of what it has to confirm.
+    if (req.url === "/phone/fetch" && withholding)
+      return res.end(JSON.stringify({ commands: [] }));
     // After the saved acknowledgement reaches the Worker, simulate a delayed
     // copy of the original fetch. It must get the same evidence again.
     if (req.url === "/phone/fetch" && recovering && matching === 1)
