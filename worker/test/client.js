@@ -10,7 +10,7 @@ import { Miniflare, convertV4MiniflareOptions } from "miniflare";
 const origin = "https://alarm.example";
 const resource = origin + "/mcp";
 const bundle = await build({
-  entryPoints: ["src/index.js"],
+  entryPoints: [process.env.WORKER_ENTRY ?? "src/index.js"],
   bundle: true,
   format: "esm",
   external: ["cloudflare:*"],
@@ -38,6 +38,7 @@ const options = convertV4MiniflareOptions({
   },
   bindings: {
     ORIGIN: origin,
+    DROP_ACK_UNTIL: process.env.DROP_ACK_UNTIL ?? "",
     FCM_SERVICE_ACCOUNT: JSON.stringify({
       project_id: "fake",
       client_email: "sender@example.org",
