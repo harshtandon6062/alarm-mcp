@@ -1,4 +1,5 @@
 import { wakePhone } from "./fcm.js";
+import { nextWakeUp } from "./retry.js";
 import { DurableObject } from "cloudflare:workers";
 import { Temporal } from "@js-temporal/polyfill";
 
@@ -31,6 +32,11 @@ export const listAlarmsTool = {
   },
 };
 
+const unsent = () => ({ attempts: 0, last: Date.now() });
+// Work the phone still has to answer. Takes the current time.
+const waiting =
+  "outcome IS NULL AND grant_id IN (SELECT id FROM grants) AND deadline>?";
+
 // A separate SQLite database for each authenticated installation.
 export class Commands extends DurableObject {
   constructor(ctx, env) {
@@ -51,8 +57,60 @@ export class Commands extends DurableObject {
   register(token) {
     if (typeof token !== "string" || !token || token.length > 4096)
       return false;
-    this.ctx.storage.kv.put("fcm", token);
+    const { kv } = this.ctx.storage;
+    if (kv.get("fcm") === token) return true;
+    kv.put("fcm", token);
+    // The phone fetches whenever it registers, so this contact is an attempt.
+    kv.put("wake", { attempts: 1, last: Date.now() });
+    this.planWakeUp();
     return true;
+  }
+  // One saved wake-up time covers every request waiting for this phone.
+  wakeUpAt() {
+    const { kv } = this.ctx.storage;
+    const [{ deadline }] = this.sql.exec(
+      `SELECT MIN(deadline) AS deadline FROM requests WHERE ${waiting}`,
+      Date.now(),
+    );
+    if (!deadline || !kv.get("fcm") || !this.env.FCM_SERVICE_ACCOUNT)
+      return null;
+    return Math.max(
+      nextWakeUp(kv.get("wake") ?? unsent(), deadline),
+      kv.get("throttled_until") ?? 0,
+    );
+  }
+  planWakeUp() {
+    const at = this.wakeUpAt();
+    if (at === null) this.ctx.storage.deleteAlarm();
+    else this.ctx.storage.setAlarm(at);
+  }
+  countWakeUp() {
+    const { kv } = this.ctx.storage;
+    const { attempts } = kv.get("wake") ?? unsent();
+    kv.put("wake", { attempts: attempts + 1, last: Date.now() });
+    this.planWakeUp();
+  }
+  async alarm() {
+    const at = this.wakeUpAt();
+    if (at === null || at > Date.now()) return this.planWakeUp();
+    // Save the next attempt first, so a restart during this one cannot lose it.
+    this.countWakeUp();
+    const { kv } = this.ctx.storage;
+    const token = kv.get("fcm");
+    const { throttledUntil, tokenRejected } = await wakePhone(
+      this.env.FCM_SERVICE_ACCOUNT,
+      token,
+      () => {
+        if (this.wakeUpAt() === null) return false;
+        // This wake-up also covers requests that arrived while it was prepared.
+        if (!kv.get("wake").attempts) this.countWakeUp();
+        return true;
+      },
+    ).catch(() => ({}));
+    if (throttledUntil) kv.put("throttled_until", throttledUntil);
+    // The phone may have replaced the token while this one was being refused.
+    if (tokenRejected && kv.get("fcm") === token) kv.delete("fcm");
+    this.planWakeUp();
   }
   ack(data) {
     if (
@@ -102,6 +160,7 @@ export class Commands extends DurableObject {
       JSON.stringify(result),
       request_id,
     );
+    this.planWakeUp();
     this.waiters.get(request_id)?.(result);
     return true;
   }
@@ -209,19 +268,9 @@ export class Commands extends DurableObject {
       JSON.stringify({ scheduled_at, label }),
       digest,
     );
-    const token = this.ctx.storage.kv.get("fcm");
-    if (token && this.env.FCM_SERVICE_ACCOUNT) {
-      // Failed pushes leave the durable command available for a later fetch.
-      this.ctx.waitUntil(
-        wakePhone(
-          this.env.FCM_SERVICE_ACCOUNT,
-          token,
-          () =>
-            this.waiters.has(request_id) &&
-            Date.now() < instant.epochMilliseconds,
-        ).catch(() => {}),
-      );
-    }
+    // New work goes out at once and restarts the intervals for everything waiting.
+    this.ctx.storage.kv.put("wake", unsent());
+    this.planWakeUp();
     return new Promise((resolve) => {
       const timeout = setTimeout(
         () => {
@@ -252,7 +301,7 @@ export class Commands extends DurableObject {
   pending() {
     return this.sql
       .exec(
-        "SELECT request_id,alarm_id,grant_id,payload FROM requests WHERE outcome IS NULL AND grant_id IN (SELECT id FROM grants) AND deadline>?",
+        `SELECT request_id,alarm_id,grant_id,payload FROM requests WHERE ${waiting}`,
         Date.now(),
       )
       .toArray()

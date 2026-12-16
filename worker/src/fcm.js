@@ -7,6 +7,29 @@ const encode = (bytes) =>
 const segment = (value) =>
   encode(new TextEncoder().encode(JSON.stringify(value)));
 
+/** When Google will accept another request, if this response asks us to wait. */
+function allowedAgainAt({ status, headers }) {
+  const wait = headers.get("retry-after") ?? "";
+  const at = /^\d{1,9}$/.test(wait)
+    ? Date.now() + Number(wait) * 1000
+    : Date.parse(wait);
+  if (at) return at;
+  // Google's documented default for a quota error without the header.
+  return status === 429 ? Date.now() + 60000 : undefined;
+}
+
+/** Whether Google says this device token will never work again. */
+async function tokenRejected(response) {
+  const body = await response.json().catch(() => null);
+  return !!body?.error?.details?.some?.(({ errorCode }) =>
+    ["UNREGISTERED", "INVALID_ARGUMENT"].includes(errorCode),
+  );
+}
+
+/**
+ * Sends one wake-up. Reports when Google will accept another, if it asks us to
+ * wait, and whether the token is dead. Other failures are left to the next try.
+ */
 export async function wakePhone(credentials, token, stillPending) {
   const { client_email, private_key, project_id } = JSON.parse(credentials);
   const der = atob(private_key.replace(/-----[^-]+-----|\s/g, ""));
@@ -41,9 +64,9 @@ export async function wakePhone(credentials, token, stillPending) {
       assertion: jwt + "." + encode(new Uint8Array(signature)),
     }),
   });
-  if (!auth.ok) return;
+  if (!auth.ok) return { throttledUntil: allowedAgainAt(auth) };
   const { access_token } = await auth.json();
-  if (!access_token || !stillPending()) return;
+  if (!access_token || !stillPending()) return {};
   const response = await fetch(
     "https://fcm.googleapis.com/v1/projects/" +
       encodeURIComponent(project_id) +
@@ -65,5 +88,11 @@ export async function wakePhone(credentials, token, stillPending) {
       }),
     },
   );
+  if (!response.ok)
+    return {
+      throttledUntil: allowedAgainAt(response),
+      tokenRejected: await tokenRejected(response),
+    };
   await response.body?.cancel();
+  return {};
 }

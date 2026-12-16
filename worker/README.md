@@ -47,7 +47,7 @@ Use the same origin for the Worker’s `ORIGIN` binding. The committed Wrangler 
 
 Call `set_alarm` with `idempotency_key`, `date` (YYYY-MM-DD), `time` (HH:mm), an IANA `time_zone` and an optional `label`. Ambiguous and nonexistent local times require correction. External references and metadata are tracked in #14.
 
-The Worker stores one request per grant and key in the installation's SQLite Durable Object. A high-priority FCM data message carries only a constant sync flag. The phone authenticates with its installation key to register a token, fetch pending commands and acknowledge scheduling. An FCM response cannot confirm an alarm. Without evidence the tool returns queued after about ten seconds. Use the original key for an identical replay. Delivery retries are tracked in #18 and grant revocation in #20.
+The Worker stores one request per grant and key in the installation's SQLite Durable Object. A high-priority FCM data message carries only a constant sync flag. The phone authenticates with its installation key to register a token, fetch pending commands and acknowledge scheduling. An FCM response cannot confirm an alarm. Without evidence the tool returns queued after about ten seconds. Use the original key for an identical replay. Grant revocation is tracked in #20.
 
 ### Live configuration
 
@@ -66,3 +66,20 @@ Pair again when upgrading the development scaffold from #3. Earlier approvals la
 Call `list_alarms` with the `request_id` returned by `set_alarm`. The `request` field reports that operation's outcome, including its original revision after confirmation. Unknown IDs and IDs belonging to other grants both return `request.status = "unavailable"`. Until snapshot synchronization (#13), `alarms` and `synced_at` are null and a warning explains that current alarms are unavailable. A confirmed request alone cannot tell you whether the alarm still exists.
 
 The default suite runs a real workerd restart with temporary SQLite and KV storage, discards an MCP response and retries the original key. It also verifies duplicate acknowledgement, pending and failed outcomes, same-phone grant isolation and cross-installation isolation. On 16 December 2026 `npm run test:expiry` passed all 22 tests, including real-time pairing expiry, and Wrangler bundled the Worker locally with both SQLite bindings. The [Android checks](../android/README.md#lost-replies-5) cover the phone side.
+
+### Delivery retries (#18)
+
+Each phone has one saved wake-up time, held in a Durable Object alarm. A wake-up covers every request waiting for that phone. The schedule lives in `src/retry.js`.
+
+- A new request goes out at once, then after 30 seconds, 1, 2, 5 and 15 minutes, repeating at 15. It restarts these intervals for the whole phone. Requests that arrive while a wake-up is being prepared share it.
+- The gap is at most 5 minutes in the last 15 minutes, 1 minute in the last 5 and 30 seconds in the last one. The earliest waiting deadline sets the pace. A longer gap already running is cut short at the boundary.
+- Wake-ups stop when the phone has confirmed or refused every request, or the last deadline passes.
+- `Retry-After` from Google sign-in or FCM holds all wake-ups for that phone, including those for new requests. A 429 without it holds them for 60 seconds, [as Google asks](https://firebase.google.com/docs/cloud-messaging/scale-fcm#errors). This can outlast the 30 second cap or the deadline.
+- If FCM reports the token as `UNREGISTERED` or `INVALID_ARGUMENT`, the Worker deletes it. Requests keep waiting for the phone's next contact. A new token counts as an attempt, because the phone fetches when it registers.
+- Other failures, including rejected credentials, keep to the same intervals, so delivery recovers once the configuration is fixed.
+
+Attempts, the next wake-up time and any hold are saved before each send, so a restart resumes them.
+
+`test/retry.test.js` runs the production Worker on a clock that tests move forward (`test/worker.js`). workerd's own saved alarm still decides when each wake-up fires. One check restarts workerd and waits in real time without contacting the Worker. FCM and Google sign-in are intercepted locally.
+
+On 16 December 2026 `npm run test:expiry` passed all 33 tests, 11 of them for #18. Wrangler bundled the Worker locally. Live FCM was not contacted.

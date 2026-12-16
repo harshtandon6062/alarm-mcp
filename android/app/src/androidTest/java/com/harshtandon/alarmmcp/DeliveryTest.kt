@@ -76,6 +76,31 @@ class DeliveryTest {
     assertEquals(1, airportAlarms())
   }
 
+  @Test
+  fun aConfirmationThatCannotBeSentIsRetriedWithoutAnotherWakeUp() {
+    assumeTrue(local)
+    allowExactAlarms()
+    pair()
+    val signal = driver("set", "drop")
+    wake(signal)
+    compose.waitUntil(10_000) { airportAlarms() == 1 }
+    driver("restart", "withhold and fail once")
+    // This contact fails to send the confirmation, then fetches successfully.
+    wake(signal)
+    // Android waits at least 30 seconds before the second try.
+    awaitRecovery("confirmed", 120_000)
+    assertEquals(1, airportAlarms())
+  }
+
+  @Test
+  fun aLostConfirmationDoesNotHoldUpOtherRequests() {
+    assumeTrue(local)
+    allowExactAlarms()
+    pair()
+    wake(driver("set", "two"))
+    compose.waitUntil(10_000) { airportAlarms() == 1 && alarms("Station") == 1 }
+  }
+
   /** Expects exact alarm access to start denied. Claude was told the request failed. */
   @Test
   fun aFailedRequestStaysFailedAfterThePersonAllowsExactAlarms() {
@@ -93,7 +118,9 @@ class DeliveryTest {
     assertNull(clock.nextAlarmClock)
   }
 
-  private fun airportAlarms() = compose.onAllNodesWithText("Airport").fetchSemanticsNodes().size
+  private fun airportAlarms() = alarms("Airport")
+
+  private fun alarms(label: String) = compose.onAllNodesWithText(label).fetchSemanticsNodes().size
 
   private fun allowExactAlarms() {
     UiDevice.getInstance(instrumentation)
@@ -116,9 +143,9 @@ class DeliveryTest {
   }
 
   /** The driver answers once the phone has sent the lost acknowledgement again, twice. */
-  private fun awaitRecovery(status: String) {
+  private fun awaitRecovery(status: String, timeout: Long = 20_000) {
     var outcome = "waiting"
-    compose.waitUntil(20_000) {
+    compose.waitUntil(timeout) {
       outcome = driver("recovered")
       outcome != "waiting"
     }

@@ -1,0 +1,49 @@
+// The production Worker on a clock that tests can move forward.
+import worker from "../src/index.js";
+import { Commands as Production } from "../src/commands.js";
+export { Pairing } from "../src/pairing.js";
+
+const real = Date.now.bind(Date);
+let skipped = 0;
+Date.now = () => real() + skipped;
+
+export class Commands extends Production {
+  constructor(ctx, env) {
+    super(ctx, env);
+    // workerd keeps its own time, so it gets the real instant to wait for.
+    const { storage } = ctx;
+    const setAlarm = storage.setAlarm.bind(storage);
+    storage.setAlarm = (at) => setAlarm(at - skipped);
+  }
+  async alarm(info) {
+    this.running = true;
+    try {
+      await super.alarm?.(info);
+    } finally {
+      this.running = false;
+    }
+  }
+  // Milliseconds until the saved wake-up, or null without one.
+  async remaining() {
+    const at = await this.ctx.storage.getAlarm();
+    return this.running ? "running" : at === null ? null : at - real();
+  }
+  async skip(ms) {
+    const at = await this.ctx.storage.getAlarm();
+    skipped += ms;
+    if (at !== null) await this.ctx.storage.setAlarm(at - ms + skipped);
+  }
+}
+
+export default {
+  async fetch(request, env, ctx) {
+    const url = new URL(request.url);
+    if (url.pathname !== "/test/clock") return worker.fetch(request, env, ctx);
+    const { installation, skip, total } = await request.json();
+    if (total !== undefined) skipped = total;
+    if (!installation) return Response.json(null);
+    const commands = env.COMMANDS.getByName(installation);
+    if (skip) await commands.skip(skip);
+    return Response.json(await commands.remaining());
+  },
+};

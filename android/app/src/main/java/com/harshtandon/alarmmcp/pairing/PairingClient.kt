@@ -67,6 +67,9 @@ internal class PairingClient(private val origin: String, private val directory: 
     post("ack", result)
   }
 
+  /** The Worker answered and said no. Sending the same thing again would not help. */
+  class Refused : IOException("Pairing unavailable")
+
   private class CodeInUse : IOException()
 
   private fun post(action: String, body: JSONObject = JSONObject()): JSONObject {
@@ -81,6 +84,9 @@ internal class PairingClient(private val origin: String, private val directory: 
       connection.setRequestProperty("Authorization", "Bearer ${installationKey()}")
       connection.outputStream.use { it.write(body.toString().toByteArray()) }
       if (connection.responseCode == 409) throw CodeInUse()
+      if (connection.responseCode in 400..499 && connection.responseCode !in listOf(408, 429)) {
+        throw Refused()
+      }
       if (connection.responseCode != 200) throw IOException("Pairing unavailable")
       return connection.inputStream.bufferedReader().use { JSONObject(it.readText()) }
     } finally {

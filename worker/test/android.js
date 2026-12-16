@@ -17,8 +17,9 @@ let dropping = false,
   delivery,
   recovering = false,
   withholding = false,
+  refusals = 0,
   matching = 0;
-const set = () =>
+const set = (change) =>
   rpc(token, "tools/call", {
     name: "set_alarm",
     arguments: {
@@ -27,6 +28,7 @@ const set = () =>
       time: "07:00",
       time_zone: "Asia/Kolkata",
       label: "Airport",
+      ...change,
     },
   });
 const lookup = async () =>
@@ -55,14 +57,19 @@ const server = createServer(async (req, res) => {
     }
     if (req.url === "/test/set") {
       token = (await exchange(client)).access_token;
-      dropping = body.toString() === "drop";
+      dropping = ["drop", "two"].includes(body.toString());
       recovering = withholding = false;
       dropped = delivery = undefined;
-      matching = 0;
+      matching = refusals = 0;
       const signal = new Promise((resolve) => {
         wake = resolve;
       });
       result = set();
+      if (body.toString() === "two") {
+        // Wait out both queue timeouts so one fetch returns both requests.
+        const second = { idempotency_key: "second", time: "08:00" };
+        await Promise.all([result, set({ ...second, label: "Station" })]);
+      }
       return res.end(
         await Promise.race([signal, result.then(() => "no push")]),
       );
@@ -83,7 +90,9 @@ const server = createServer(async (req, res) => {
         throw Error();
       dropping = false;
       recovering = true;
-      withholding = body.toString() === "withhold";
+      withholding = body.toString().startsWith("withhold");
+      // Fail one more confirmation although the fetch after it succeeds.
+      refusals = body.toString() === "withhold and fail once" ? 1 : 0;
       return res.end("queued");
     }
     if (req.url === "/test/recovered") {
@@ -99,6 +108,11 @@ const server = createServer(async (req, res) => {
     }
     if (req.url === "/phone/ack" && dropping) {
       dropped = JSON.parse(body);
+      res.writeHead(503);
+      return res.end();
+    }
+    if (req.url === "/phone/ack" && refusals) {
+      refusals--;
       res.writeHead(503);
       return res.end();
     }

@@ -71,3 +71,16 @@ The phone saves a receipt for each request it applies or refuses, separately fro
 In each, the driver drops the phone's acknowledgement, restarts workerd and retries the original idempotency key. It requires the same request ID, an acknowledgement identical to the lost one, and the same outcome from `list_alarms`.
 
 On 16 December 2026 all five `DeliveryTest` methods passed on the API 36 software emulator. Each recovery check failed before its part of the change. Local alarm, pairing screen and connection tests also passed, and `lintDebug` reported no errors. A physical phone, live FCM and a reboot were not tested.
+
+### Unfinished contact (#18)
+
+The phone contacts the Worker on a push, when the app opens or resumes, after pairing, when Firebase replaces the token and after a restart. It never polls. Before a deadline the [Worker repeats its wake-ups](../worker/README.md#delivery-retries-18). Afterwards nothing would ask the phone again, so a confirmation that failed to send could wait until someone opened the app.
+
+A contact cut short by an outage therefore leaves one follow-up, which runs when the phone is online. It stops on success or after five tries, using WorkManager's default backoff that starts at 30 seconds. The next contact can start another. A refusal from the Worker (HTTP 4xx other than 408 and 429) is final and leaves no follow-up. One confirmation that cannot be sent no longer stops the phone from applying the other requests it fetched.
+
+| `DeliveryTest` method | Before it |
+| --- | --- |
+| `aConfirmationThatCannotBeSentIsRetriedWithoutAnotherWakeUp` | `pm clear` |
+| `aLostConfirmationDoesNotHoldUpOtherRequests` | `pm clear` |
+
+These tests and the fetch after a restart have not been built or run yet.
