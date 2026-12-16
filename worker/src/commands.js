@@ -1,0 +1,229 @@
+import { wakePhone } from "./fcm.js";
+import { DurableObject } from "cloudflare:workers";
+import { Temporal } from "@js-temporal/polyfill";
+
+export const setAlarmTool = {
+  name: "set_alarm",
+  description:
+    "Create a one-time alarm on the paired phone. Supply a unique idempotency key and reuse it only for an identical retry. Queued means unconfirmed. Report the status without resubmitting.",
+  inputSchema: {
+    type: "object",
+    additionalProperties: false,
+    required: ["idempotency_key", "date", "time", "time_zone"],
+    properties: {
+      idempotency_key: { type: "string", minLength: 1, maxLength: 256 },
+      date: { type: "string", description: "YYYY-MM-DD" },
+      time: { type: "string", description: "HH:mm, 24-hour clock" },
+      time_zone: { type: "string", description: "IANA time zone" },
+      label: { type: "string", maxLength: 100 },
+    },
+  },
+};
+
+// A separate SQLite database for each authenticated installation.
+export class Commands extends DurableObject {
+  constructor(ctx, env) {
+    super(ctx, env);
+    this.sql = ctx.storage.sql;
+    this.waiters = new Map();
+    this.sql.exec("CREATE TABLE IF NOT EXISTS grants (id TEXT PRIMARY KEY)");
+    this.sql.exec(`CREATE TABLE IF NOT EXISTS requests (
+ request_id TEXT PRIMARY KEY, alarm_id TEXT UNIQUE, grant_id TEXT, key TEXT,
+ deadline INTEGER, payload TEXT, digest BLOB, outcome TEXT, UNIQUE(grant_id,key))`);
+  }
+  approve(id) {
+    this.sql.exec("INSERT OR IGNORE INTO grants VALUES (?)", id);
+  }
+  authorized() {
+    return this.sql.exec("SELECT 1 FROM grants LIMIT 1").toArray().length > 0;
+  }
+  register(token) {
+    if (typeof token !== "string" || !token || token.length > 4096)
+      return false;
+    this.ctx.storage.kv.put("fcm", token);
+    return true;
+  }
+  ack(data) {
+    if (
+      !data ||
+      typeof data.request_id !== "string" ||
+      typeof data.alarm_id !== "string" ||
+      data.sequence !== 1
+    )
+      return false;
+    const { request_id, alarm_id } = data;
+    const [row] = this.sql.exec(
+      "SELECT deadline,outcome FROM requests WHERE request_id=? AND alarm_id=?",
+      request_id,
+      alarm_id,
+    );
+    if (!row) return false;
+    let result;
+    if (
+      data.status === "failed" &&
+      data.code === "exact_alarm_access_required"
+    ) {
+      result = {
+        request_id,
+        status: "failed",
+        code: data.code,
+        next_action: "user_intervention",
+      };
+    } else {
+      if (
+        data.status !== "applied" ||
+        data.revision !== 1 ||
+        typeof data.applied_at !== "string" ||
+        !(Date.parse(data.applied_at) < row.deadline)
+      )
+        return false;
+      result = {
+        request_id,
+        alarm_id,
+        status: "confirmed",
+        revision: 1,
+        next_action: "none",
+      };
+    }
+    if (row.outcome) return row.outcome === JSON.stringify(result);
+    this.sql.exec(
+      "UPDATE requests SET outcome=?,payload=NULL WHERE request_id=?",
+      JSON.stringify(result),
+      request_id,
+    );
+    this.waiters.get(request_id)?.(result);
+    return true;
+  }
+  async create(grant_id, input) {
+    const invalid = (code = "invalid_input") => ({
+      status: "failed",
+      code,
+      next_action: "correct_input",
+    });
+    if (
+      !input ||
+      Object.entries(input).some(
+        ([key, value]) =>
+          !Object.hasOwn(setAlarmTool.inputSchema.properties, key) ||
+          typeof value !== "string",
+      )
+    )
+      return invalid();
+    const { idempotency_key, date, time, time_zone, label } = input;
+    if (
+      !idempotency_key?.trim() ||
+      idempotency_key.length > 256 ||
+      !/^\d{4}-\d{2}-\d{2}$/.test(date) ||
+      !/^([01]\d|2[0-3]):[0-5]\d$/.test(time) ||
+      [...(label ?? "")].length > 100
+    )
+      return invalid();
+    if (!time_zone || !/^[a-zA-Z]/.test(time_zone))
+      return invalid("invalid_time_zone");
+    try {
+      new Intl.DateTimeFormat("en", { timeZone: time_zone });
+    } catch {
+      return invalid("invalid_time_zone");
+    }
+    let instant;
+    try {
+      instant = Temporal.PlainDateTime.from(date + "T" + time)
+        .toZonedDateTime(time_zone, { disambiguation: "reject" })
+        .toInstant();
+    } catch {
+      return invalid();
+    }
+    const digest = await crypto.subtle.digest(
+      "SHA-256",
+      new TextEncoder().encode(JSON.stringify([date, time, time_zone, label])),
+    );
+    const [existing] = this.sql.exec(
+      "SELECT request_id,alarm_id,deadline,outcome,digest=? AS matches FROM requests WHERE grant_id=? AND key=?",
+      digest,
+      grant_id,
+      idempotency_key,
+    );
+    if (existing) {
+      if (!existing.matches) return invalid("idempotency_key_reused");
+      return existing.outcome
+        ? JSON.parse(existing.outcome)
+        : this.unconfirmed(
+            existing.request_id,
+            existing.alarm_id,
+            existing.deadline,
+          );
+    }
+    if (instant.epochMilliseconds <= Date.now()) return invalid("expired");
+    const scheduled_at = instant.toString();
+    const request_id = crypto.randomUUID(),
+      alarm_id = crypto.randomUUID();
+    this.sql.exec(
+      "INSERT INTO requests VALUES (?,?,?,?,?,?,?,NULL)",
+      request_id,
+      alarm_id,
+      grant_id,
+      idempotency_key,
+      instant.epochMilliseconds,
+      JSON.stringify({ scheduled_at, label }),
+      digest,
+    );
+    const token = this.ctx.storage.kv.get("fcm");
+    if (token && this.env.FCM_SERVICE_ACCOUNT) {
+      // Failed pushes leave the durable command available for a later fetch.
+      this.ctx.waitUntil(
+        wakePhone(
+          this.env.FCM_SERVICE_ACCOUNT,
+          token,
+          () =>
+            this.waiters.has(request_id) &&
+            Date.now() < instant.epochMilliseconds,
+        ).catch(() => {}),
+      );
+    }
+    return new Promise((resolve) => {
+      const timeout = setTimeout(
+        () => {
+          this.waiters.delete(request_id);
+          resolve(
+            this.unconfirmed(request_id, alarm_id, instant.epochMilliseconds),
+          );
+        },
+        Math.min(10000, instant.epochMilliseconds - Date.now()),
+      );
+      this.waiters.set(request_id, (result) => {
+        clearTimeout(timeout);
+        this.waiters.delete(request_id);
+        resolve(result);
+      });
+    });
+  }
+  unconfirmed(request_id, alarm_id, deadline) {
+    if (deadline <= Date.now())
+      return {
+        request_id,
+        status: "expired",
+        warning: "Application is unconfirmed. The alarm may still ring.",
+        next_action: "none",
+      };
+    return { request_id, alarm_id, status: "queued", next_action: "none" };
+  }
+  pending() {
+    return this.sql
+      .exec(
+        "SELECT request_id,alarm_id,grant_id,payload FROM requests WHERE outcome IS NULL AND grant_id IN (SELECT id FROM grants) AND deadline>?",
+        Date.now(),
+      )
+      .toArray()
+      .map(({ payload, ...ids }) => {
+        const changes = JSON.parse(payload);
+        return {
+          ...ids,
+          operation: "set_alarm",
+          sequence: 1,
+          expected_revision: null,
+          deadline: changes.scheduled_at,
+          changes,
+        };
+      });
+  }
+}

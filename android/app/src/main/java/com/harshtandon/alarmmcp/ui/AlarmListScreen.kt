@@ -82,6 +82,7 @@ private fun AlarmRow(alarm: Alarm) {
         style = MaterialTheme.typography.displaySmall,
       )
     },
+    overlineContent = alarm.label?.let { label -> { Text(label) } },
     supportingContent = { Text(local.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL))) },
   )
 }

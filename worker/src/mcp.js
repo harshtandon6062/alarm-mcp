@@ -1,3 +1,4 @@
+import { setAlarmTool } from "./commands.js";
 import { insufficientScope } from "@cloudflare/workers-oauth-provider";
 export const mcp = {
   async fetch(request, env, ctx) {
@@ -22,7 +23,26 @@ export const mcp = {
     if (method === "notifications/initialized")
       return new Response(null, { status: 202 });
     if (method === "tools/list")
-      return Response.json({ jsonrpc: "2.0", id, result: { tools: [] } });
+      return Response.json({
+        jsonrpc: "2.0",
+        id,
+        result: { tools: [setAlarmTool] },
+      });
+    if (method === "tools/call" && params?.name === setAlarmTool.name) {
+      const { installation_id, grant_id } = ctx.props;
+      const result = await env.COMMANDS.getByName(installation_id).create(
+        grant_id,
+        params.arguments,
+      );
+      return Response.json({
+        jsonrpc: "2.0",
+        id,
+        result: {
+          content: [{ type: "text", text: JSON.stringify(result) }],
+          structuredContent: result,
+        },
+      });
+    }
     return Response.json({
       jsonrpc: "2.0",
       id,

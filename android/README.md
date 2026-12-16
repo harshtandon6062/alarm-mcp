@@ -27,3 +27,30 @@ Run on 15 December 2026 on an API 36 Google Play emulator with software graphics
 | Pair with the local Worker, from code to MCP initialization | Manual script | Pass |
 
 Sound and vibration were read from Android's player and vibrator state, not heard or felt. A physical phone has not been tested.
+
+## Remote alarms
+
+The local delivery check needs no Firebase project. For live FCM, register `com.harshtandon.alarmmcp` in the sender's project. Supply the [Firebase Android string resources](https://firebase.google.com/docs/projects/multiprojects) in the ignored `app/src/release/res/values/firebase.xml`. Copy the matching Android client values from the Firebase configuration. The build does not run the Google Services Gradle plugin.
+
+| Android string name | Firebase configuration field |
+| --- | --- |
+| google_app_id | client_info.mobilesdk_app_id |
+| google_api_key | api_key.current_key |
+| gcm_defaultSenderId | project_info.project_number |
+| project_id | project_info.project_id |
+
+Use a release build with `-PworkerOrigin=https://…` pointing at the [configured Worker](../worker/README.md). Only the Worker uses service account credentials. Allow exact alarms in Android settings before requesting an alarm.
+
+### Local delivery check
+
+From `worker/`, run `npm ci` and `node test/android.js` instead of Wrangler. This loopback driver acts as Claude and intercepts Google OAuth and FCM. Build `assembleDebug assembleDebugAndroidTest` together. Install both APKs on a clean disposable emulator and reverse port 8787. With no other test running, use the following command for that emulator.
+
+```sh
+adb -s emulator-5554 shell am instrument -w -e localWorker true \
+  -e class com.harshtandon.alarmmcp.DeliveryTest \
+  com.harshtandon.alarmmcp.test/androidx.test.runner.AndroidJUnitRunner
+```
+
+The test approves a local OAuth flow, registers a synthetic token and delivers the intercepted wake-up twice through Android's Firebase broadcast receiver. It checks the MCP outcome, the exact system alarm instant and the visible list. Stop the driver when finished. No physical device or Google service is needed for this check.
+
+On 16 December 2026, both debug APKs built with JDK 17 and the API 36 software emulator passed `DeliveryTest` in 7.778 seconds. The Worker returned confirmed and Android showed one labelled alarm at the expected system instant after two wake-ups. Live FCM token issuance, Google transport and the unattended locked-phone run remain unverified.

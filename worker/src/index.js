@@ -1,3 +1,4 @@
+export { Commands } from "./commands.js";
 import { mcp } from "./mcp.js";
 import OAuthProvider from "@cloudflare/workers-oauth-provider";
 import { connection } from "./connection.js";
