@@ -9,7 +9,7 @@ import com.google.firebase.messaging.FirebaseMessaging
 import com.harshtandon.alarmmcp.AgentAlarmApplication
 import com.harshtandon.alarmmcp.BuildConfig
 import com.harshtandon.alarmmcp.alarm.Alarm
-import com.harshtandon.alarmmcp.alarm.SaveResult
+import com.harshtandon.alarmmcp.alarm.Receipt
 import com.harshtandon.alarmmcp.pairing.PairingClient
 import java.io.IOException
 import java.time.Instant
@@ -29,7 +29,19 @@ class DeliveryWorker(context: Context, parameters: WorkerParameters) : Worker(co
         phone.register(Tasks.await(messaging.token, 5, TimeUnit.SECONDS))
       }
     }
+    fun send(receipt: Receipt) {
+      phone.acknowledge(acknowledgement(receipt))
+      app.alarms.markDelivered(receipt)
+    }
     return try {
+      // The Worker stops offering a request at its deadline, so never wait to be asked again.
+      app.alarms.undelivered().forEach { receipt ->
+        try {
+          send(receipt)
+        } catch (_: IOException) {
+          // One refused receipt must not block the others or new requests.
+        }
+      }
       val commands = phone.fetch()
       for (index in 0 until commands.length()) {
         val command = commands.getJSONObject(index)
@@ -46,23 +58,24 @@ class DeliveryWorker(context: Context, parameters: WorkerParameters) : Worker(co
           requestId = command.getString("request_id"),
           createdBy = grant,
         )
-        val ack = JSONObject()
-          .put("request_id", alarm.requestId)
-          .put("alarm_id", alarm.id)
-          .put("sequence", 1)
-        when (val result = app.alarms.schedule(alarm)) {
-          is SaveResult.Saved -> ack.put("status", "applied")
-            .put("revision", 1)
-            .put("applied_at", checkNotNull(result.alarm.appliedAt).toString())
-          SaveResult.ExactAlarmAccessRequired ->
-            ack.put("status", "failed").put("code", "exact_alarm_access_required")
-          SaveResult.NotInFuture -> continue
-        }
-        phone.acknowledge(ack)
+        val receipt = app.alarms.answer(alarm) ?: continue
+        send(receipt)
       }
       Result.success()
     } catch (_: IOException) {
       Result.failure()
     }
+  }
+}
+
+private fun acknowledgement(receipt: Receipt): JSONObject {
+  val json = JSONObject()
+    .put("request_id", receipt.requestId)
+    .put("alarm_id", receipt.alarmId)
+    .put("sequence", 1)
+  return if (receipt.appliedAt == null) {
+    json.put("status", "failed").put("code", "exact_alarm_access_required")
+  } else {
+    json.put("status", "applied").put("revision", 1).put("applied_at", receipt.appliedAt.toString())
   }
 }

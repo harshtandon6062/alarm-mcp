@@ -15,7 +15,7 @@ import com.harshtandon.alarmmcp.MainActivity
 import com.harshtandon.alarmmcp.alarm.Alarm
 import com.harshtandon.alarmmcp.alarm.Alarms
 import com.harshtandon.alarmmcp.alarm.Outcome
-import com.harshtandon.alarmmcp.alarm.SaveResult
+import com.harshtandon.alarmmcp.alarm.Receipt
 import java.time.Instant
 import java.util.Date
 import java.util.UUID
@@ -37,6 +37,7 @@ class RingingTest {
   private val context = InstrumentationRegistry.getInstrumentation().targetContext
   private val alarms = (context.applicationContext as AgentAlarmApplication).alarms
   private val phone = TestPhone(context)
+  private val receipts = mutableMapOf<Alarm, Receipt>()
 
   @Before fun allowAccess() = phone.allowAlarmsAndNotifications()
 
@@ -64,6 +65,7 @@ class RingingTest {
       mapOf("Airport" to Outcome.Completed, "Take passport" to Outcome.Completed),
       savedOutcomes(),
     )
+    assertReceiptsUnchanged()
     phone.unlock()
     composeRule.waitUntil(10_000) {
       composeRule.onAllNodesWithText("No alarms yet", substring = true).fetchSemanticsNodes().size == 1
@@ -86,6 +88,7 @@ class RingingTest {
       val nextRing = nextRing()
       assertFalse("$nextRing is early", nextRing.isBefore(before.plusSeconds(600)))
       assertFalse("$nextRing is late", nextRing.isAfter(Instant.now().plusSeconds(600)))
+      assertReceiptsUnchanged()
       phone.moveClockTo(nextRing.minusSeconds(3))
     }
   }
@@ -175,6 +178,7 @@ class RingingTest {
       mapOf("Airport" to Outcome.Missed, "Take passport" to Outcome.Missed),
       savedOutcomes(),
     )
+    assertReceiptsUnchanged()
 
     phone.unlock()
     composeRule.waitUntil(10_000) {
@@ -210,12 +214,27 @@ class RingingTest {
         .triggerTime
     )
 
-  /** Saves alarms due at the same instant a few seconds from now. */
+  /** What the assistant was told about its requests must survive whatever happens to the alarms. */
+  private fun assertReceiptsUnchanged() {
+    assertEquals(receipts.values.toSet(), Alarms(context).undelivered().toSet())
+    val before = alarms.current.value
+    receipts.forEach { (request, receipt) -> assertEquals(receipt, alarms.answer(request)) }
+    assertEquals("A repeated request changed the list", before, alarms.current.value)
+  }
+
+  /** Requests alarms as an assistant, due at the same instant a few seconds from now. */
   private fun ringTogether(vararg labels: String?) {
     val at = Instant.now().plusSeconds(5)
     labels.forEach {
-      val alarm = Alarm(id = UUID.randomUUID().toString(), scheduledAt = at, label = it)
-      assertTrue(alarms.schedule(alarm) is SaveResult.Saved)
+      val request =
+        Alarm(
+          id = UUID.randomUUID().toString(),
+          scheduledAt = at,
+          label = it,
+          requestId = UUID.randomUUID().toString(),
+          createdBy = "assistant",
+        )
+      receipts[request] = checkNotNull(alarms.answer(request))
     }
   }
 }

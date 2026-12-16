@@ -20,6 +20,17 @@ export const setAlarmTool = {
   },
 };
 
+export const listAlarmsTool = {
+  name: "list_alarms",
+  description:
+    "Look up your set_alarm request by request_id. Its outcome is historical. Current alarm state is unavailable until synced.",
+  inputSchema: {
+    type: "object",
+    additionalProperties: false,
+    properties: { request_id: { type: "string", minLength: 1 } },
+  },
+};
+
 // A separate SQLite database for each authenticated installation.
 export class Commands extends DurableObject {
   constructor(ctx, env) {
@@ -94,6 +105,43 @@ export class Commands extends DurableObject {
     this.waiters.get(request_id)?.(result);
     return true;
   }
+  list(grant_id, input = {}) {
+    if (
+      !input ||
+      typeof input !== "object" ||
+      Array.isArray(input) ||
+      Object.keys(input).some((key) => key !== "request_id") ||
+      ("request_id" in input &&
+        (typeof input.request_id !== "string" || !input.request_id.trim()))
+    )
+      return {
+        status: "failed",
+        code: "invalid_input",
+        next_action: "correct_input",
+      };
+    const result = {
+      alarms: null,
+      synced_at: null,
+      warning: "Current alarms are unavailable.",
+    };
+    if (!input.request_id) return result;
+    const [row] = this.sql.exec(
+      "SELECT request_id,alarm_id,deadline,outcome FROM requests WHERE grant_id=? AND request_id=? AND grant_id IN (SELECT id FROM grants)",
+      grant_id,
+      input.request_id,
+    );
+    return {
+      ...result,
+      request: row
+        ? this.result(row)
+        : { status: "unavailable", next_action: "none" },
+    };
+  }
+  result({ outcome, request_id, alarm_id, deadline }) {
+    return outcome
+      ? JSON.parse(outcome)
+      : this.unconfirmed(request_id, alarm_id, deadline);
+  }
   async create(grant_id, input) {
     const invalid = (code = "invalid_input") => ({
       status: "failed",
@@ -145,13 +193,7 @@ export class Commands extends DurableObject {
     );
     if (existing) {
       if (!existing.matches) return invalid("idempotency_key_reused");
-      return existing.outcome
-        ? JSON.parse(existing.outcome)
-        : this.unconfirmed(
-            existing.request_id,
-            existing.alarm_id,
-            existing.deadline,
-          );
+      return this.result(existing);
     }
     if (instant.epochMilliseconds <= Date.now()) return invalid("expired");
     const scheduled_at = instant.toString();

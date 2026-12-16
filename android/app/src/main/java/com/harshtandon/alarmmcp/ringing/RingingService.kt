@@ -65,7 +65,9 @@ class RingingService : Service() {
     val alreadyRinging = ringing.value.isNotEmpty()
     val alarm = alarms.find(alarmId)
     if (alarm != null && alarm !in ringing.value) {
-      ringingAlarms.value += alarm
+      // Android delivers alarms due together in any order, so keep the order of the alarm list.
+      val order = alarms.current.value.map { it.id }
+      ringingAlarms.value = (ringing.value + alarm).sortedBy { order.indexOf(it.id) }
       // The timeout only counts while the phone is awake, so keep it awake even without a sound.
       wakeLock.acquire(UNATTENDED_MILLIS + 60_000)
       timeouts.postDelayed({ miss(alarm) }, UNATTENDED_MILLIS)

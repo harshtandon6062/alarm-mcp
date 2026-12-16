@@ -8,6 +8,7 @@ import {
   secret,
   initialize,
   dispose,
+  restart,
   google,
   publicKey,
 } from "./client.js";
@@ -205,4 +206,107 @@ test("concurrent identical calls share one alarm and a changed key payload is re
     (await set(client, { ...args, time: "08:00" })).next_action,
     "correct_input",
   );
+});
+
+const lookup = async (client, request_id) =>
+  (
+    await rpc(client.access_token, "tools/call", {
+      name: "list_alarms",
+      arguments: { request_id },
+    })
+  )?.structuredContent;
+
+test("list_alarms reports a queued request separately from unavailable current state", async () => {
+  const client = await connect("120006");
+  const { tools } = await rpc(client.access_token, "tools/list");
+  assert.ok(
+    tools.some(
+      (tool) =>
+        tool.name === "list_alarms" && tool.inputSchema.properties.request_id,
+    ),
+  );
+  const pending = set(client);
+  const { request_id, alarm_id } = await fetchOne(client);
+  const result = await lookup(client, request_id);
+  assert.deepEqual(result.request, {
+    request_id,
+    alarm_id,
+    status: "queued",
+    next_action: "none",
+  });
+  assert.equal(result.alarms, null);
+  assert.equal(result.synced_at, null);
+  assert.match(result.warning, /unavailable/);
+  await phone(client.key, "ack", {
+    request_id,
+    alarm_id,
+    sequence: 1,
+    status: "failed",
+    code: "exact_alarm_access_required",
+  });
+  await pending;
+});
+
+test("a lost response replays the saved confirmation after Worker restart", async () => {
+  const client = await connect("120007");
+  const lost = set(client);
+  const { request_id, alarm_id } = await fetchOne(client);
+  const ack = {
+    request_id,
+    alarm_id,
+    status: "applied",
+    sequence: 1,
+    revision: 1,
+    applied_at: new Date().toISOString(),
+  };
+  assert.equal((await phone(client.key, "ack", ack)).status, 200);
+  await lost;
+  await restart();
+  const confirmed = {
+    request_id,
+    alarm_id,
+    status: "confirmed",
+    revision: 1,
+    next_action: "none",
+  };
+  assert.deepEqual(await set(client), confirmed);
+  assert.deepEqual((await lookup(client, request_id)).request, confirmed);
+  assert.equal((await phone(client.key, "ack", ack)).status, 200);
+  assert.deepEqual(
+    (await (await phone(client.key, "fetch")).json()).commands,
+    [],
+  );
+});
+
+test("unknown requests and requests from another grant or installation are indistinguishable", async () => {
+  const owner = await connect("120008");
+  const pending = set(owner);
+  const { request_id, alarm_id } = await fetchOne(owner);
+  await phone(owner.key, "ack", {
+    request_id,
+    alarm_id,
+    sequence: 1,
+    status: "failed",
+    code: "exact_alarm_access_required",
+  });
+  assert.deepEqual((await lookup(owner, request_id)).request, await pending);
+  const unknown = await lookup(owner, crypto.randomUUID());
+  assert.deepEqual(unknown.request, {
+    status: "unavailable",
+    next_action: "none",
+  });
+  for (const client of [
+    await connect("120009", owner.key),
+    await connect("120010"),
+  ]) {
+    assert.deepEqual(await lookup(client, request_id), unknown);
+    const forged = await rpc(client.access_token, "tools/call", {
+      name: "list_alarms",
+      arguments: {
+        request_id,
+        grant_id: (await initialize(owner.access_token))._meta.grant_id,
+      },
+    });
+    assert.equal(forged.structuredContent.code, "invalid_input");
+  }
 });
