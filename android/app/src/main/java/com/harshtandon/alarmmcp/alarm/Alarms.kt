@@ -22,14 +22,28 @@ class Alarms internal constructor(
   fun canScheduleExactAlarms(): Boolean = scheduler.canScheduleExactAlarms()
 
   @Synchronized
-  fun save(scheduledAt: Instant): SaveResult {
+  fun save(scheduledAt: Instant, label: String? = null): SaveResult {
     if (!scheduledAt.isAfter(Instant.now())) return SaveResult.NotInFuture
     if (!scheduler.canScheduleExactAlarms()) return SaveResult.ExactAlarmAccessRequired
-    val alarm = Alarm(id = UUID.randomUUID().toString(), scheduledAt = scheduledAt)
+    val alarm = Alarm(UUID.randomUUID().toString(), scheduledAt, label)
     // Schedule first so that a failure can never leave a listed alarm that will not ring.
     scheduler.schedule(alarm)
     update(state.value + alarm)
     return SaveResult.Saved(alarm)
+  }
+
+  /** Changes an alarm's time and label and keeps everything else about it. */
+  @Synchronized
+  fun edit(id: String, scheduledAt: Instant, label: String?): SaveResult {
+    // The alarm may have rung and been dismissed while the person was editing it.
+    val existing = find(id) ?: return save(scheduledAt, label)
+    if (!scheduledAt.isAfter(Instant.now())) return SaveResult.NotInFuture
+    if (!scheduler.canScheduleExactAlarms()) return SaveResult.ExactAlarmAccessRequired
+    val edited = existing.copy(scheduledAt = scheduledAt, label = label)
+    // Scheduling the same alarm again replaces its earlier ring.
+    scheduler.schedule(edited)
+    update(state.value.map { if (it.id == id) edited else it })
+    return SaveResult.Saved(edited)
   }
 
   fun find(id: String): Alarm? = state.value.firstOrNull { it.id == id }

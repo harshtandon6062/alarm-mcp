@@ -1,0 +1,354 @@
+package com.harshtandon.alarmmcp
+
+import android.Manifest
+import android.app.AlarmManager
+import android.content.Context
+import android.os.Build
+import android.os.ParcelFileDescriptor
+import android.os.SystemClock
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasScrollToNodeAction
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDisplayed
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import com.harshtandon.alarmmcp.alarm.Alarms
+import com.harshtandon.alarmmcp.alarm.SaveResult
+import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.LocalTime
+import java.time.ZoneId
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
+import java.time.temporal.ChronoUnit
+import java.util.Locale
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/**
+ * Creating and editing alarms from the main screen. Expects an en-US device. The phone's zone is
+ * set so that it is about noon, which keeps "today" and "tomorrow" away from midnight.
+ */
+@RunWith(AndroidJUnit4::class)
+class CreateAndEditAlarmTest {
+  @get:Rule val composeRule = createAndroidComposeRule<MainActivity>()
+
+  private val context: Context = InstrumentationRegistry.getInstrumentation().targetContext
+  private val alarmManager = context.getSystemService(AlarmManager::class.java)
+  private val originalZone = ZoneId.systemDefault()
+  private val noonOffset = 12 - Instant.now().atZone(ZoneOffset.UTC).hour
+
+  @Before
+  fun setUpPhone() {
+    if (Build.VERSION.SDK_INT >= 31) {
+      shell("appops set ${context.packageName} SCHEDULE_EXACT_ALARM allow")
+    }
+    if (Build.VERSION.SDK_INT >= 33) {
+      shell("pm grant ${context.packageName} ${Manifest.permission.POST_NOTIFICATIONS}")
+    }
+    setPhoneZone(zoneAtOffset(noonOffset))
+  }
+
+  @After
+  fun restorePhone() {
+    shell("settings delete system time_12_24")
+    setPhoneZone(originalZone.id)
+  }
+
+  @Test
+  fun aTimeStillAheadIsSetForTodayAndAPassedTimeRollsForwardToTomorrow() {
+    openNewAlarm()
+
+    typeTime("11", "30", "PM")
+    dateButton("Today", LocalDate.now()).assertIsDisplayed()
+
+    enterTime("1", "30", "AM")
+    dateButton("Tomorrow", LocalDate.now().plusDays(1)).assertIsDisplayed()
+
+    save()
+    assertNextAlarm(LocalDate.now().plusDays(1).atTime(1, 30))
+  }
+
+  @Test
+  fun theClockDialSetsTheTimeInThe12HourClock() {
+    openNewAlarm()
+
+    composeRule.onNodeWithContentDescription("7 o'clock").performClick()
+    composeRule.onNodeWithContentDescription("25 minutes").performClick()
+    composeRule.onNodeWithText("PM").performClick()
+
+    save()
+    composeRule.onNodeWithText("7:25 PM").assertIsDisplayed()
+    assertNextAlarm(LocalDate.now().atTime(19, 25))
+  }
+
+  @Test
+  fun theClockDialAndKeyboardFollowThe24HourClock() {
+    shell("settings put system time_12_24 24")
+    openNewAlarm()
+
+    composeRule.onNodeWithContentDescription("19 hours").performClick()
+    composeRule.onNodeWithContentDescription("25 minutes").performClick()
+    dateButton("Today", LocalDate.now()).assertIsDisplayed()
+    typeTime("21", "40", period = null)
+
+    save()
+    composeRule.onNodeWithText("21:40").assertIsDisplayed()
+    assertNextAlarm(LocalDate.now().atTime(21, 40))
+  }
+
+  @Test
+  fun anOptionalLabelIsShownWithItsAlarm() {
+    openNewAlarm()
+    typeTime("7", "25", "PM")
+    labelField().performScrollTo().performTextReplacement("Leave for the airport")
+
+    save()
+
+    composeRule.onNodeWithText("7:25 PM").assertIsDisplayed()
+    composeRule.onNodeWithText("Leave for the airport").assertIsDisplayed()
+  }
+
+  @Test
+  fun aLabelOver100CharactersMustBeShortenedBeforeSaving() {
+    openNewAlarm()
+    typeTime("7", "25", "PM")
+    labelField().performScrollTo().performTextReplacement("a".repeat(101))
+
+    save()
+    composeRule.onNodeWithText("Use 100 characters or fewer.").assertExists()
+    assertNull(alarmManager.nextAlarmClock)
+
+    labelField().performTextReplacement("a".repeat(100))
+    save()
+    assertNextAlarm(LocalDate.now().atTime(19, 25))
+  }
+
+  @Test
+  fun theEmptyListSaysHowToAddAnAlarmOrConnectAnAssistant() {
+    composeRule.onNodeWithText("No alarms yet. Tap + to add one.").assertIsDisplayed()
+    composeRule
+      .onNodeWithText("You can also connect an assistant to set alarms for you.")
+      .assertIsDisplayed()
+    composeRule.onNodeWithContentDescription("Add alarm").assertIsDisplayed()
+  }
+
+  @Test
+  fun alarmsAreListedBySoonestRingWithTheirDayAndTheTimeUntilTheNextOne() {
+    waitForAFreshMinute()
+    val thisMinute = LocalDateTime.now().truncatedTo(ChronoUnit.MINUTES)
+    val today = thisMinute.toLocalDate()
+    haveAlarm(today.plusDays(3).atTime(6, 0), "Flight")
+    haveAlarm(today.plusDays(1).atTime(7, 0), "Breakfast")
+    haveAlarm(thisMinute.plusHours(2).plusMinutes(5), "Standup")
+
+    composeRule.onNodeWithText("Next alarm in 2 hours, 5 minutes").assertIsDisplayed()
+    composeRule.onNodeWithText("Today · ${weekdayAndDate(today)}").assertIsDisplayed()
+    composeRule.onNodeWithText("Tomorrow · ${weekdayAndDate(today.plusDays(1))}").assertIsDisplayed()
+    composeRule.onNodeWithText(weekdayAndDate(today.plusDays(3))).assertIsDisplayed()
+    val tops =
+      listOf("Standup", "Breakfast", "Flight").map {
+        composeRule.onNodeWithText(it).fetchSemanticsNode().boundsInRoot.top
+      }
+    assertEquals(tops.sorted(), tops)
+  }
+
+  @Test
+  fun theAddButtonStaysPutAndNeverHidesTheLastAlarm() {
+    val start = LocalDate.now().plusDays(1).atTime(6, 0)
+    repeat(15) { haveAlarm(start.plusMinutes(it * 10L), "Alarm ${it + 1}") }
+    val add = composeRule.onNodeWithContentDescription("Add alarm")
+    val before = add.fetchSemanticsNode().boundsInRoot
+
+    composeRule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Alarm 15"))
+
+    val after = add.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+    assertEquals(before, after)
+    composeRule.onNode(hasScrollToNodeAction()).performTouchInput { swipeUp() }
+    val lastRow = composeRule.onNodeWithText("Alarm 15").fetchSemanticsNode().boundsInRoot
+    assertTrue("The last alarm is under the add button", lastRow.bottom <= after.top)
+  }
+
+  @Test
+  fun savingConfirmsHowLongUntilTheAlarmRings() {
+    waitForAFreshMinute()
+    openNewAlarm()
+    val at = LocalTime.now().plusHours(3).plusMinutes(20)
+    typeTime(at.format(DateTimeFormatter.ofPattern("h")), "${at.minute}", "PM")
+
+    save()
+
+    composeRule.onNodeWithText("Alarm set for 3 hours, 20 minutes from now").assertIsDisplayed()
+  }
+
+  @Test
+  fun changingThePhoneZoneMovesTheLocalTimeAndKeepsTheRingingInstant() {
+    val at = LocalDate.now().atTime(19, 25)
+    haveAlarm(at)
+    composeRule.onNodeWithText("7:25 PM").assertIsDisplayed()
+    val ringsAt = alarmManager.nextAlarmClock?.triggerTime
+
+    setPhoneZone(zoneAtOffset(noonOffset + 2))
+
+    composeRule.waitUntil(10_000) { composeRule.onNodeWithText("9:25 PM").isDisplayed() }
+    assertEquals(ringsAt, alarmManager.nextAlarmClock?.triggerTime)
+  }
+
+  @Test
+  fun anEditorLeftOpenAcrossAZoneChangeKeepsTheRingingInstant() {
+    haveAlarm(LocalDate.now().atTime(19, 25), "Call home")
+    val ringsAt = alarmManager.nextAlarmClock?.triggerTime
+    composeRule.onNodeWithText("7:25 PM").performClick()
+    useKeyboard()
+
+    setPhoneZone(zoneAtOffset(noonOffset + 2))
+
+    composeRule.waitUntil(10_000) {
+      composeRule.onNode(hasContentDescription("for hour") and hasText("09")).isDisplayed()
+    }
+    save()
+    composeRule.onNodeWithText("9:25 PM").assertIsDisplayed()
+    assertEquals(ringsAt, alarmManager.nextAlarmClock?.triggerTime)
+  }
+
+  @Test
+  fun tappingAnAlarmEditsItInPlace() {
+    val tomorrow = LocalDate.now().plusDays(1)
+    haveAlarm(tomorrow.atTime(6, 30), "Gym")
+
+    composeRule.onNodeWithText("6:30 AM").performClick()
+    composeRule.onNodeWithText("Edit alarm").assertIsDisplayed()
+    dateButton("Tomorrow", tomorrow).assertExists()
+    typeTime("7", "15", "AM")
+    labelField("Gym").performScrollTo().performTextReplacement("Swim")
+    save()
+
+    composeRule.onNodeWithText("7:15 AM").assertIsDisplayed()
+    composeRule.onNodeWithText("Swim").assertIsDisplayed()
+    composeRule.onNodeWithText("6:30 AM").assertDoesNotExist()
+    composeRule.onNodeWithText("Gym").assertDoesNotExist()
+    assertNextAlarm(tomorrow.atTime(7, 15))
+  }
+
+  @Test
+  fun cancellingLeavesAnAlarmAsItWas() {
+    val tomorrow = LocalDate.now().plusDays(1)
+    haveAlarm(tomorrow.atTime(6, 30), "Gym")
+
+    composeRule.onNodeWithText("6:30 AM").performClick()
+    typeTime("7", "15", "AM")
+    composeRule.onNodeWithText("Cancel").performClick()
+
+    composeRule.onNodeWithText("6:30 AM").assertIsDisplayed()
+    assertNextAlarm(tomorrow.atTime(6, 30))
+  }
+
+  @Test
+  fun anUnsavedAlarmSurvivesTheScreenBeingRecreated() {
+    openNewAlarm()
+    typeTime("7", "25", "PM")
+    labelField().performScrollTo().performTextReplacement("Leave for the airport")
+
+    composeRule.activityRule.scenario.recreate()
+
+    save()
+    composeRule.onNodeWithText("7:25 PM").assertIsDisplayed()
+    composeRule.onNodeWithText("Leave for the airport").assertIsDisplayed()
+    assertNextAlarm(LocalDate.now().atTime(19, 25))
+  }
+
+  @Test
+  fun anAlarmIsStillListedWithItsLabelAfterTheAppRestarts() {
+    haveAlarm(LocalDate.now().atTime(19, 25), "Leave for the airport")
+
+    val afterRestart = Alarms(context).current.value.single()
+
+    assertEquals("Leave for the airport", afterRestart.label)
+  }
+
+  /** Adds an alarm through the same list the app shows, to keep setup short. */
+  private fun haveAlarm(local: LocalDateTime, label: String? = null) {
+    val alarms = (context.applicationContext as AgentAlarmApplication).alarms
+    val result = alarms.save(local.atZone(ZoneId.systemDefault()).toInstant(), label)
+    check(result is SaveResult.Saved) { "Could not add an alarm: $result" }
+    composeRule.waitForIdle()
+  }
+
+  /** Leaves time for a check that counts minutes before the clock moves to the next one. */
+  private fun waitForAFreshMinute() {
+    val second = LocalTime.now().second
+    if (second > 40) SystemClock.sleep((61L - second) * 1_000)
+  }
+
+  private fun labelField(text: String = "Label (optional)") =
+    composeRule.onNode(hasSetTextAction() and hasText(text))
+
+  private fun openNewAlarm() {
+    composeRule.onNodeWithContentDescription("Add alarm").performClick()
+  }
+
+  private fun save() {
+    composeRule.onNodeWithText("Save").performClick()
+    composeRule.waitForIdle()
+  }
+
+  private fun typeTime(hour: String, minute: String, period: String?) {
+    useKeyboard()
+    enterTime(hour, minute, period)
+  }
+
+  private fun enterTime(hour: String, minute: String, period: String?) {
+    composeRule.onNodeWithContentDescription("for hour").performTextReplacement(hour)
+    composeRule.onNodeWithContentDescription("for minutes").performTextReplacement(minute)
+    if (period != null) composeRule.onNodeWithText(period).performClick()
+  }
+
+  private fun useKeyboard() {
+    composeRule
+      .onNodeWithContentDescription("Switch to text input mode for the time input")
+      .performClick()
+  }
+
+  private fun dateButton(day: String, date: LocalDate) =
+    composeRule.onNodeWithContentDescription("Choose date, $day · ${weekdayAndDate(date)}")
+
+  private fun weekdayAndDate(date: LocalDate): String =
+    date.format(DateTimeFormatter.ofPattern("EEEE, MMMM d", Locale.US))
+
+  private fun assertNextAlarm(local: LocalDateTime) {
+    val expected = local.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+    assertEquals(expected, alarmManager.nextAlarmClock?.triggerTime)
+  }
+
+  private fun setPhoneZone(id: String) {
+    shell("cmd alarm set-timezone $id")
+    composeRule.waitUntil(10_000) { ZoneId.systemDefault() == ZoneId.of(id) }
+  }
+
+  /** Etc zone names invert the sign, so Etc/GMT-5 is five hours ahead of UTC. */
+  private fun zoneAtOffset(hours: Int): String =
+    if (hours > 0) "Etc/GMT-$hours" else "Etc/GMT+${-hours}"
+
+  private fun shell(command: String): String =
+    InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand(command).let {
+      ParcelFileDescriptor.AutoCloseInputStream(it).bufferedReader().use { reader -> reader.readText() }
+    }
+}

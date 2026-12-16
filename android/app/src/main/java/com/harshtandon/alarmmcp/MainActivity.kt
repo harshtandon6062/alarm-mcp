@@ -26,6 +26,7 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import com.harshtandon.alarmmcp.alarm.Alarm
 import com.harshtandon.alarmmcp.alarm.SaveResult
 import com.harshtandon.alarmmcp.pairing.PairingScreen
 import com.harshtandon.alarmmcp.ringing.RingingActivity
@@ -48,6 +49,8 @@ class MainActivity : ComponentActivity() {
       AgentAlarmTheme {
         val current by alarms.current.collectAsStateWithLifecycle()
         var editing by rememberSaveable { mutableStateOf(false) }
+        var editingId by rememberSaveable { mutableStateOf<String?>(null) }
+        var saved by remember { mutableStateOf<Alarm?>(null) }
         var problem by remember { mutableStateOf<SaveResult?>(null) }
         LifecycleResumeEffect(Unit) {
           if (problem == SaveResult.ExactAlarmAccessRequired && alarms.canScheduleExactAlarms()) {
@@ -69,16 +72,28 @@ class MainActivity : ComponentActivity() {
         }
         AlarmListScreen(
           alarms = current,
-          onAddAlarm = { editing = true },
+          onAddAlarm = {
+            editingId = null
+            editing = true
+          },
+          onEditAlarm = {
+            editingId = it.id
+            editing = true
+          },
           onConnectAssistant = { pairing = true }.takeIf { BuildConfig.WORKER_ORIGIN.isNotEmpty() },
+          saved = saved,
+          onSavedShown = { saved = null },
         )
         if (editing) {
           AlarmEditor(
+            alarm = current.firstOrNull { it.id == editingId },
             problem = problem,
             onAllowExactAlarms = ::openExactAlarmSettings,
-            onSave = { at ->
-              val result = alarms.save(at)
+            onSave = { at, label ->
+              val result =
+                editingId?.let { alarms.edit(it, at, label) } ?: alarms.save(at, label)
               if (result is SaveResult.Saved) {
+                saved = result.alarm
                 editing = false
                 problem = null
                 requestNotificationsOnce()
