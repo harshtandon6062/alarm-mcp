@@ -27,6 +27,14 @@ class Alarms internal constructor(
   /** Whether Android lets alarms be scheduled, as of the last [refreshExactAlarmAccess]. */
   val canScheduleExactAlarms: StateFlow<Boolean> = exactAlarms.asStateFlow()
 
+  private val receipts = receiptStore.read().associateByTo(mutableMapOf()) { it.alarmId }
+
+  init {
+    // The app can stop after saving an alarm but before saving its receipt.
+    val missing = state.value.filter { it.id !in receipts }.mapNotNull(::receiptFor)
+    if (missing.isNotEmpty()) keep(missing)
+  }
+
   /**
    * Call when exact alarm access may have changed. Android drops every scheduled ring when the
    * person withdraws access, so this schedules future alarms again once access returns. Scheduling
@@ -47,14 +55,6 @@ class Alarms internal constructor(
     } catch (_: SecurityException) {
       false
     }
-  }
-
-  private val receipts = receiptStore.read().associateByTo(mutableMapOf()) { it.alarmId }
-
-  init {
-    // The app can stop after saving an alarm but before saving its receipt.
-    val missing = state.value.filter { it.id !in receipts }.mapNotNull(::receiptFor)
-    if (missing.isNotEmpty()) keep(missing)
   }
 
   fun save(scheduledAt: Instant): SaveResult =

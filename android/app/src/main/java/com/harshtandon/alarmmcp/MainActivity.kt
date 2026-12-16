@@ -76,8 +76,7 @@ class MainActivity : ComponentActivity() {
             { guidingBeforePairing = true }.takeIf { BuildConfig.WORKER_ORIGIN.isNotEmpty() },
           banner = {
             // With nothing to ring and no assistant to schedule anything, nothing is blocked yet.
-            val needed =
-              paired || current.any { it.scheduledAt.isAfter(Instant.now()) }
+            val needed = paired || current.any { it.scheduledAt.isAfter(Instant.now()) }
             if (needed && !exactAlarmsAllowed) BlockedBanner { openExactAlarmSettings() }
           },
         )
