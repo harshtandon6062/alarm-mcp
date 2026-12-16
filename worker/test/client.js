@@ -26,31 +26,32 @@ export const google = {
   },
 };
 const storage = mkdtempSync(join(tmpdir(), "alarm-worker-"));
-const options = convertV4MiniflareOptions({
-  modules: true,
-  resourcePersistencePath: storage,
-  script: bundle.outputFiles[0].text,
-  compatibilityDate: "2026-06-01",
-  kvNamespaces: ["OAUTH_KV"],
-  durableObjects: {
-    COMMANDS: { className: "Commands", useSQLite: true },
-    PAIRING: { className: "Pairing", useSQLite: true },
-  },
-  bindings: {
-    ORIGIN: origin,
-    DROP_ACK_UNTIL: process.env.DROP_ACK_UNTIL ?? "",
-    FCM_SERVICE_ACCOUNT: JSON.stringify({
-      project_id: "fake",
-      client_email: "sender@example.org",
-      private_key: privateKey.export({ format: "pem", type: "pkcs8" }),
-    }),
-  },
-  outboundService: (request) => google.fetch(request),
-});
-let server = new Miniflare(options);
-export async function restart() {
+const options = (dropAckUntil = process.env.DROP_ACK_UNTIL ?? "") =>
+  convertV4MiniflareOptions({
+    modules: true,
+    resourcePersistencePath: storage,
+    script: bundle.outputFiles[0].text,
+    compatibilityDate: "2026-06-01",
+    kvNamespaces: ["OAUTH_KV"],
+    durableObjects: {
+      COMMANDS: { className: "Commands", useSQLite: true },
+      PAIRING: { className: "Pairing", useSQLite: true },
+    },
+    bindings: {
+      ORIGIN: origin,
+      DROP_ACK_UNTIL: dropAckUntil,
+      FCM_SERVICE_ACCOUNT: JSON.stringify({
+        project_id: "fake",
+        client_email: "sender@example.org",
+        private_key: privateKey.export({ format: "pem", type: "pkcs8" }),
+      }),
+    },
+    outboundService: (request) => google.fetch(request),
+  });
+let server = new Miniflare(options());
+export async function restart({ dropAckUntil } = {}) {
   await server.dispose();
-  server = new Miniflare(options);
+  server = new Miniflare(options(dropAckUntil));
 }
 export async function dispose() {
   await server.dispose();
