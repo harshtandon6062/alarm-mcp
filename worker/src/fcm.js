@@ -88,6 +88,7 @@ export async function wakePhone(credentials, token, stillPending) {
       }),
     },
   );
+  console.log({ fcm_status: response.status });
   if (!response.ok)
     return {
       throttledUntil: allowedAgainAt(response),

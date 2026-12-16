@@ -6,6 +6,8 @@ export { Pairing } from "../src/pairing.js";
 const real = Date.now.bind(Date);
 let skipped = 0;
 Date.now = () => real() + skipped;
+const logs = [];
+console.log = (...args) => logs.push(args);
 
 export class Commands extends Production {
   constructor(ctx, env) {
@@ -38,6 +40,7 @@ export class Commands extends Production {
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
+    if (url.pathname === "/test/logs") return Response.json(logs.splice(0));
     if (url.pathname !== "/test/clock") return worker.fetch(request, env, ctx);
     const { installation, skip, total } = await request.json();
     if (total !== undefined) skipped = total;

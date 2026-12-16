@@ -8,6 +8,7 @@ import {
   google,
   now,
   restart,
+  send,
   skip,
   skipToWake,
 } from "./client.js";
@@ -62,6 +63,128 @@ async function runUntil(client, end) {
   while (now() < end && (await skipToWake(client.key)))
     await new Promise((resolve) => setTimeout(resolve, 20));
 }
+
+// Let set_alarm return before the phone makes any contact. Only the retry
+// reaches the phone, with no app open or assistant resubmission to trigger it.
+async function confirmOnRetry(client, initialSends) {
+  const start = now();
+  const deadline = start + 2 * minute;
+  const queued = await request(client, deadline);
+  assert.equal(queued.status, "queued");
+  assert.equal(sent.length, initialSends);
+  assert.equal(await skipToWake(client.key), true);
+  await waitForPush(initialSends + 1);
+  assert.equal(seconds(start).at(-1), 30);
+
+  const waiting = await commands(client);
+  assert.equal(waiting.length, 1);
+  assert.equal(waiting[0].request_id, queued.request_id);
+  assert.equal(waiting[0].alarm_id, queued.alarm_id);
+  assert.equal((await acknowledge(client, waiting[0])).status, 200);
+  assert.equal(await skipToWake(client.key), false);
+  assert.deepEqual(await request(client, deadline), {
+    ...queued,
+    status: "confirmed",
+    revision: 1,
+  });
+}
+
+test("a queued request recovers when FCM accepted the first push but the phone missed it", async () => {
+  await confirmOnRetry(await paired("130015"), 1);
+});
+
+test("a queued request recovers when the first FCM send fails", async () => {
+  const accepted = answer;
+  answer = (count) =>
+    count === 1 ? new Response(null, { status: 503 }) : accepted();
+  await confirmOnRetry(await paired("130016"), 1);
+});
+
+test("a queued request recovers when sign-in fails before the first FCM send", async () => {
+  const signedIn = authorize;
+  authorize = () => {
+    authorize = signedIn;
+    return new Response(null, { status: 503 });
+  };
+  await confirmOnRetry(await paired("130017"), 0);
+});
+
+test("without a token no send is possible until the phone registers", async () => {
+  const client = await connect("130020");
+  const queued = await request(client, now() + 20 * minute);
+  assert.equal(queued.status, "queued");
+  assert.equal(await skipToWake(client.key), false);
+  assert.deepEqual(sent, []);
+
+  // Registration succeeded but its accompanying fetch was interrupted.
+  const registered = now();
+  await phone(client.key, "register", { token: "new-device" });
+  assert.equal(await skipToWake(client.key), true);
+  await waitForPush(1);
+  assert.deepEqual(seconds(registered), [30]);
+  const [command] = await commands(client);
+  assert.equal(command.request_id, queued.request_id);
+  assert.equal((await acknowledge(client, command)).status, 200);
+});
+
+test("each FCM reply logs only its HTTP status, including errors", async () => {
+  const client = await paired("130018");
+  const logs = async () => (await send("/test/logs")).json();
+  await logs();
+  const accepted = answer;
+  answer = (count) =>
+    count === 1
+      ? Response.json(
+          { error: { message: "private details" } },
+          { status: 503 },
+        )
+      : accepted();
+  const pending = request(client, now() + 2 * minute);
+  await waitForPush(1);
+  await skipToWake(client.key);
+  await waitForPush(2);
+  await acknowledge(client, (await commands(client))[0]);
+  await pending;
+  assert.equal(await skipToWake(client.key), false);
+  assert.deepEqual(await logs(), [
+    [{ fcm_status: 503 }],
+    [{ fcm_status: 200 }],
+  ]);
+});
+
+test("wake-ups arriving together after ten minutes fetch only the still-valid alarm", async () => {
+  const client = await paired("130019");
+  const start = now();
+  const early = start + 5 * minute;
+  const later = start + 15 * minute;
+  const [expired, pending] = await Promise.all([
+    request(client, early),
+    request(client, later, "k2"),
+  ]);
+  assert.equal(expired.status, "queued");
+  assert.equal(pending.status, "queued");
+  // Google accepts the pushes, but none reach the phone until it reconnects.
+  await runUntil(client, start + 10 * minute);
+  assert.ok(sent.length >= 3);
+  const burst = await Promise.all([
+    commands(client),
+    commands(client),
+    commands(client),
+  ]);
+  for (const batch of burst) {
+    assert.equal(batch.length, 1);
+    assert.equal(batch[0].request_id, pending.request_id);
+    assert.equal(batch[0].alarm_id, pending.alarm_id);
+  }
+  const replies = await Promise.all(
+    burst.map(([command]) => acknowledge(client, command)),
+  );
+  assert.ok(replies.every((response) => response.ok));
+  assert.deepEqual(await commands(client), []);
+  assert.equal(await skipToWake(client.key), false);
+  assert.equal((await request(client, early)).status, "expired");
+  assert.equal((await request(client, later, "k2")).status, "confirmed");
+});
 
 test("an unanswered request wakes the phone at the agreed intervals", async () => {
   const client = await paired("130001");
