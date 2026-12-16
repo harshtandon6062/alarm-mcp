@@ -72,20 +72,28 @@ The same suite checks that a failed retry leaves the registration pending and ot
 
 Interrupted registrations can remain in `alarms.json` after their deadline. Only a matching Android broadcast can confirm an interrupted registration once due. Cleanup is tracked in #19.
 
-#### Device run on 17 December 2026
+#### Device checks on 17 December 2026
 
-At `9d55dc9`, both debug APKs built and installed on the wiped API 36 emulator with KVM, SwiftShader, Vulkan disabled and host audio disabled. The emulator booted in 26 seconds. The watchdog shut it down during setup for the first method, `AlarmDeliveryTest#receiverSeesAnAlarmThatFiresDuringRegistration`, before instrumentation began.
+Both attempts used the same Android and Worker code from `9d55dc9`. The second attempt ran at `db33968`, which added only the first attempt’s record.
 
-| Suite | Planned | Passed | Failed | Unverified |
-| --- | ---: | ---: | ---: | ---: |
-| AlarmDeliveryTest | 8 | 0 | 0 | 8 |
-| DeliveryTest | 9 | 0 | 0 | 9 |
-| LocalAlarmTest | 8 | 0 | 0 | 8 |
-| ApprovalTest | 2 | 0 | 0 | 2 |
-| ConnectAssistantTest | 1 | 0 | 0 | 1 |
-| **Total** | **28** | **0** | **0** | **28** |
+| Suite | Planned | Passed | Failed | Interrupted | Not run |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| AlarmDeliveryTest | 8 | 8 | 0 | 0 | 0 |
+| DeliveryTest | 9 | 5 | 0 | 1 | 3 |
+| LocalAlarmTest | 8 | 0 | 0 | 0 | 8 |
+| ApprovalTest | 2 | 0 | 0 | 0 | 2 |
+| ConnectAssistantTest | 1 | 0 | 0 | 0 | 1 |
+| **Total** | **28** | **13** | **0** | **1** | **14** |
 
-The session ran from 00:11:51 to 00:12:26 IST. Swap use rose from 324 to 4,364 KiB. Three increases with no decrease over 30 seconds triggered the stop. The lowest available memory was 5,800,220 KiB. Package temperature peaked at 84 °C. The emulator exited on the console shutdown request. Swap stopped growing during the five-minute cooldown. The only kernel message during the run and cooldown was a KVM `Unhandled WRMSR` entry. No method produced a result or logcat, and the stop rule prevented a second launch. All 28 methods still require a device run.
+The five passing `DeliveryTest` methods covered duplicate wake-ups, cancellation after an unsent Allow, loss of the Allow reply, successful confirmation after a force-stop, and a batch whose first acknowledgement failed. All 13 completed methods have individual instrumentation and logcat records. No tests were changed or retried.
+
+**Latest attempt, 00:19:46.869 to 00:21:18.332 IST.** The AVD booted without another wipe. The running emulator used KVM and SwiftShader with host audio and Vulkan disabled. Swap use rose from 4,168 to 315,664 KiB, a gain of 304.2 MiB. The revised watchdog stopped the emulator at the first reading above the 256 MiB gain limit. Available memory stayed at or above 5,220,096 KiB. The package reached 95 °C in two isolated samples. The emulator exited on the console shutdown request. The kernel logged one KVM `Unhandled WRMSR(0xc2)` entry at boot and no other messages through the five-minute cooldown. The watchdog stop ruled out another launch.
+
+The stop interrupted `DeliveryTest#anAlarmIsRemovedAfterItsConfirmationIsLost` before it produced a result. The remaining 15 methods need verification. On a future authorized run, clear app data and start that pair from the first method, keeping the local driver running across the force-stop. Continue with the other two #5 checks and the three remaining suites.
+
+**Earlier attempt.** At `9d55dc9`, both debug APKs built and installed on the wiped API 36 emulator with KVM, SwiftShader, Vulkan disabled and host audio disabled. The emulator booted in 26 seconds. The watchdog shut it down during setup for the first method, `AlarmDeliveryTest#receiverSeesAnAlarmThatFiresDuringRegistration`, before instrumentation began.
+
+The session ran from 00:11:51 to 00:12:26 IST. Swap use rose from 324 to 4,364 KiB. Three increases with no decrease over 30 seconds triggered the stop. The lowest available memory was 5,800,220 KiB. Package temperature peaked at 84 °C. The emulator exited on the console shutdown request. Swap stopped growing during the five-minute cooldown. The only kernel message during the run and cooldown was a KVM `Unhandled WRMSR` entry. No method produced a result or logcat, and the stop rule prevented a second launch. All 28 methods remained unverified after that attempt.
 
 ### Lost replies (#5)
 
