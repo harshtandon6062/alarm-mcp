@@ -63,11 +63,39 @@ export const mcp = {
       [setAlarmTool.name, listAlarmsTool.name].includes(params?.name)
     ) {
       const { installation_id, grant_id } = ctx.props;
-      const commands = env.COMMANDS.getByName(installation_id);
-      const result =
-        params.name === setAlarmTool.name
-          ? await commands.create(grant_id, params.arguments)
-          : await commands.list(grant_id, params.arguments);
+      let result;
+      try {
+        const commands = env.COMMANDS.getByName(installation_id);
+        result =
+          params.name === setAlarmTool.name
+            ? await commands.create(grant_id, params.arguments)
+            : await commands.list(grant_id, params.arguments);
+      } catch (error) {
+        // RPC errors can include private arguments. Keep the error class and
+        // source locations for debugging without logging messages or values.
+        const kind = [
+          "TypeError",
+          "ReferenceError",
+          "RangeError",
+          "SyntaxError",
+        ].includes(error?.name)
+          ? error.name
+          : "Error";
+        const locations = error?.stack
+          ?.match(/:\d+:\d+(?=\)?$)/gm)
+          ?.slice(0, 5);
+        console.error(
+          "Command store call failed",
+          params.name,
+          kind,
+          locations,
+        );
+        result = {
+          status: "failed",
+          code: "temporarily_unavailable",
+          next_action: "retry",
+        };
+      }
       return Response.json({
         jsonrpc: "2.0",
         id,
