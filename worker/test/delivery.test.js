@@ -36,6 +36,14 @@ test("Claude discovers set_alarm and an unanswered creation stays queued", async
   const client = await connect("120001");
   const { tools } = await rpc(client.access_token, "tools/list");
   assert.equal(tools[0].name, "set_alarm");
+  for (const term of [
+    "next_action",
+    "expired",
+    "retry",
+    "correct_input",
+    "user_intervention",
+  ])
+    assert.ok(tools[0].description.includes(term), term);
   const start = Date.now();
   const result = await set(client);
   assert.ok(Date.now() - start >= 9500 && Date.now() - start < 13000);
