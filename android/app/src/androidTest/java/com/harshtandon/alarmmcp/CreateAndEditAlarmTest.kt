@@ -23,6 +23,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.harshtandon.alarmmcp.alarm.Alarm
 import com.harshtandon.alarmmcp.alarm.Alarms
 import com.harshtandon.alarmmcp.alarm.SaveResult
 import java.time.Instant
@@ -246,6 +247,32 @@ class CreateAndEditAlarmTest {
     composeRule.onNodeWithText("6:30 AM").assertDoesNotExist()
     composeRule.onNodeWithText("Gym").assertDoesNotExist()
     assertNextAlarm(tomorrow.atTime(7, 15))
+  }
+
+  @Test
+  fun aRepeatedRequestDoesNotUndoAManualEdit() {
+    val tomorrow = LocalDate.now().plusDays(1)
+    val alarms = (context.applicationContext as AgentAlarmApplication).alarms
+    val request =
+      Alarm(
+        id = "a1",
+        scheduledAt = tomorrow.atTime(6, 30).atZone(ZoneId.systemDefault()).toInstant(),
+        label = "Airport",
+        requestId = "r1",
+        createdBy = "g1",
+      )
+    val receipt = alarms.answer(request)
+
+    composeRule.onNodeWithText("6:30 AM").performClick()
+    typeTime("7", "15", "AM")
+    save()
+
+    assertEquals(receipt, alarms.answer(request))
+    composeRule.onNodeWithText("6:30 AM").assertDoesNotExist()
+    composeRule.onNodeWithText("7:15 AM").assertIsDisplayed()
+    composeRule.onNodeWithText("Airport").assertIsDisplayed()
+    assertNextAlarm(tomorrow.atTime(7, 15))
+    assertEquals(listOf("g1"), alarms.current.value.map { it.createdBy })
   }
 
   @Test

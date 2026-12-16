@@ -4,8 +4,14 @@
   "compatibility_date": "2026-06-01",
   "vars": { "ORIGIN": "http://127.0.0.1:8787" },
   "durable_objects": {
-    "bindings": [{ "name": "PAIRING", "class_name": "Pairing" }],
+    "bindings": [
+      { "name": "COMMANDS", "class_name": "Commands" },
+      { "name": "PAIRING", "class_name": "Pairing" },
+    ],
   },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Pairing"] }],
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["Pairing"] },
+    { "tag": "v2", "new_sqlite_classes": ["Commands"] },
+  ],
   "kv_namespaces": [{ "binding": "OAUTH_KV", "id": "local-only" }],
 }

@@ -8,6 +8,9 @@ data class Alarm(
   val scheduledAt: Instant,
   /** An optional short name of up to [MAX_LABEL_LENGTH] characters. */
   val label: String? = null,
+  val requestId: String? = null,
+  val createdBy: String = "user",
+  val appliedAt: Instant? = null,
 ) {
   companion object {
     const val MAX_LABEL_LENGTH = 100
