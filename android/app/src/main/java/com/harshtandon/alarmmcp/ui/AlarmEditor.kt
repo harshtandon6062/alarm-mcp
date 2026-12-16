@@ -78,6 +78,9 @@ fun AlarmEditor(
         if (problem == SaveResult.NotInFuture) {
           Text(stringResource(R.string.time_not_in_future), color = MaterialTheme.colorScheme.error)
         }
+        if (problem == SaveResult.SchedulingUnavailable) {
+          Text(stringResource(R.string.scheduling_unavailable), color = MaterialTheme.colorScheme.error)
+        }
         if (problem == SaveResult.ExactAlarmAccessRequired) {
           Text(
             stringResource(R.string.exact_alarm_access_required),

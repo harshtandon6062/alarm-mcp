@@ -57,7 +57,8 @@ class AlarmDeliveryTest {
     assertEquals(receipt, alarms.undelivered().single())
   }
 
-  private class ProcessStopped : RuntimeException()
+  // Process death must bypass ordinary exception handling.
+  private class ProcessStopped : Error()
 
   private fun interruptRegistration() {
     try {
@@ -85,6 +86,36 @@ class AlarmDeliveryTest {
   }
 
   @Test
+  fun aFailedRetryDoesNotBlockOtherAlarmsAfterRestart() {
+    val due = Alarm("due", now.plusMillis(100), requestId = "r2")
+    val next = Alarm("next", now.plusSeconds(2), requestId = "r3")
+    val original = open { if (it.id != due.id) throw ProcessStopped() }
+    val receipt = checkNotNull(original.answer(due))
+    // Both registrations reached Android without a recorded result.
+    for (alarm in listOf(request, next)) {
+      try {
+        original.answer(alarm)
+        fail("Expected an interrupted registration")
+      } catch (_: ProcessStopped) {
+        // Leave the registration in the same state as a stopped process.
+      }
+    }
+
+    now = due.scheduledAt
+    val restarted = open { if (it.id == request.id) throw IllegalStateException("Limit reached") }
+    assertEquals(due.id, restarted.receive(due.id)?.id)
+    assertEquals(receipt, restarted.answer(due))
+    assertEquals(next.id, restarted.find(next.id)?.id)
+    assertNull(restarted.find(request.id))
+    assertTrue(restarted.undelivered().none { it.requestId == request.requestId })
+
+    val retried = mutableListOf<String>()
+    val recovered = open { retried.add(it.id) }
+    assertEquals(listOf(request.id), retried)
+    assertEquals(request.id, recovered.find(request.id)?.id)
+  }
+
+  @Test
   fun interruptedFutureRegistrationRetriesWithTheSameAlarmIdentity() {
     interruptRegistration()
     val registrations = mutableListOf<String>()
@@ -92,6 +123,31 @@ class AlarmDeliveryTest {
     assertEquals(request.id, restarted.current.value.single().id)
     assertEquals(restarted.undelivered().single(), restarted.answer(request))
     assertEquals(listOf(request.id), registrations)
+  }
+
+  @Test
+  fun aTemporaryRegistrationFailureGivesNoReceiptAndDoesNotStopTheBatch() {
+    val alarms = open { if (it.id == request.id) throw IllegalStateException("Limit reached") }
+    assertNull(alarms.answer(request))
+    assertNull(alarms.find(request.id))
+    assertTrue(alarms.undelivered().isEmpty())
+    val next = Alarm("next", now.plusSeconds(2), requestId = "r2")
+    assertEquals(now, alarms.answer(next)?.appliedAt)
+
+    val restarted = open { fail("A failed first attempt must wait for redelivery") }
+    assertEquals(next.id, restarted.current.value.single().id)
+    assertEquals(next.requestId, restarted.undelivered().single().requestId)
+    assertEquals(now, open {}.answer(request)?.appliedAt)
+  }
+
+  @Test
+  fun aFailedManualSaveDoesNotCreateAnAlarmOnRestart() {
+    val alarms = open { throw IllegalStateException("Limit reached") }
+    assertEquals(SaveResult.SchedulingUnavailable, alarms.save(request.scheduledAt))
+    assertTrue(alarms.current.value.isEmpty())
+    val restarted = open { fail("A failed manual save cannot silently schedule later") }
+    assertTrue(restarted.current.value.isEmpty())
+    assertTrue(restarted.undelivered().isEmpty())
   }
 
   @Test
