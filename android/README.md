@@ -87,9 +87,13 @@ Run on 16 December 2026 with a physical AI+ Nova 2 Neo (Android 16), a signed re
 - The only token request during monitoring was a successful renewal at 21:44:37, after the first token expired at 21:42:35. There was no new sign-in.
 - For the lost acknowledgement, [`worker/test/drop-ack.js`](../worker/test/drop-ack.js) answered one confirmation with 503 and recorded nothing. The normal Worker was restored before the phone resent its receipt. Run 2b reused the idempotency key and got the same request and alarm IDs, now `confirmed`.
 
-Limits of this evidence:
+Requests 1 and 3 were delivered by push between phone readings that showed it locked with the screen off (20:59:52 and 21:00:53; 21:44:28 and 21:45:29); no reading was taken at the exact second of delivery. Request 2 was collected at 21:29:32 with the phone awake and unlocked, because the owner had opened the app.
 
-- **Request 2 proves recovery from a lost confirmation, not push delivery.** Its push missed the run. The owner opened the app at 21:29 to collect the request, and again at 21:32 to resend the confirmation. Claude correctly reported `queued` in the meantime. An alarm due within that gap would have been missed.
-- The push was late, not lost. The Worker sends only during the ten-second wait, and the phone received that push at 21:33:17, so Google had accepted it from the Worker version with the temporary wrapper. Google Play services had held one connection since 19:43 and logged no traffic on it after 21:21:17. Its 21:33:16 heartbeat closed the connection with an error, and the push arrived one second after it reconnected. Why the connection stopped working is unknown. The Worker does not record FCM's response. Delivery retries are tracked in #18.
-- The phone was on USB power and Wi-Fi throughout. Doze on battery, mobile data and a reboot were not tested.
-- Pairing itself was not recorded, because the traffic recorder had stopped. The stored grant and token, and the later calls, show that it succeeded.
+### Evidence gaps and proposed follow-up
+
+- **Request 2 demonstrates recovery from a lost confirmation.** Its push missed the run. The owner opened the app at 21:29 to collect the request, and again at 21:32 to resend the confirmation. Claude correctly reported `queued` in the meantime. An alarm due within that gap would have been missed.
+- The push arrived about ten minutes late. The Worker sends only during the ten-second wait, and the phone received that push at 21:33:17, so Google had accepted it from the Worker version with the temporary wrapper. Google Play services had held one connection since 19:43 and logged no traffic on it after 21:21:17. Its 21:33:16 heartbeat closed the connection with an error, and the push arrived one second after it reconnected. Why the connection stopped working is unknown. The Worker does not record FCM's response. The retries planned in #18 use the same Google connection, so they probably would not have prevented this delay.
+- **Deep sleep on battery** remains unproven because the phone was on USB power throughout. #6 does not require this condition. We propose covering it in #26. The owner has yet to decide whether a battery run is required before milestone 1 closes.
+- **Mobile data** remains unproven because the phone used Wi-Fi throughout. #6 does not require a mobile data run. We propose covering it in #26.
+- **Phone reboot** was not tested. Recovery after reboot belongs to #11.
+- **Pairing** was not recorded because the traffic recorder had stopped. The stored grant and token and the later calls establish that it succeeded. Use that evidence for #6.
