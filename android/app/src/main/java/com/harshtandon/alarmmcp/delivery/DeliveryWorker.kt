@@ -30,18 +30,17 @@ class DeliveryWorker(context: Context, parameters: WorkerParameters) : Worker(co
       }
     }
     fun send(receipt: Receipt) {
-      phone.acknowledge(acknowledgement(receipt))
+      try {
+        phone.acknowledge(acknowledgement(receipt))
+      } catch (_: IOException) {
+        // Keep this receipt for the next contact and finish the rest of the batch.
+        return
+      }
       app.alarms.markDelivered(receipt)
     }
     return try {
       // The Worker stops offering a request at its deadline, so never wait to be asked again.
-      app.alarms.undelivered().forEach { receipt ->
-        try {
-          send(receipt)
-        } catch (_: IOException) {
-          // One refused receipt must not block the others or new requests.
-        }
-      }
+      app.alarms.undelivered().forEach(::send)
       val commands = phone.fetch()
       for (index in 0 until commands.length()) {
         val command = commands.getJSONObject(index)

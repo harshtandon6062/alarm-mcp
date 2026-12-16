@@ -66,6 +66,20 @@ class DeliveryTest {
     reopened.register("local-test")
   }
 
+  @Test
+  fun aLostFirstReceiptDoesNotBlockTheSecondAlarm() {
+    assumeTrue(local)
+    allowExactAlarms()
+    pair()
+    val signal = driver("set", "batch")
+    wake(signal)
+    compose.waitUntil(8000) { airportAlarms() == 2 }
+    assertEquals("queued", driver("batch"))
+    wake(signal)
+    awaitRecovery("confirmed")
+    assertEquals(2, airportAlarms())
+  }
+
   /** Force-stop after [lostAllowReplyPreservesOnlyTheOwnersDecision], leaving the driver running. */
   @Test
   fun afterLostAllowAndRestartClaudeCanSetAnAlarm() {
