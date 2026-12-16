@@ -61,11 +61,16 @@ Use the local driver above with one `DeliveryTest` method per invocation. Replac
 
 | Method | What to check |
 | --- | --- |
+| `cancellingAfterAllowNeverReachedTheWorkerClearsLocalApproval` | Drop Allow before it reaches the Worker. After a successful Cancel, reopen the client and check that the local approval is gone. |
 | `lostAllowReplyPreservesOnlyTheOwnersDecision` | The driver drops the response after Allow reaches the Worker. A new phone client recognizes just the allowed request and can retry it. |
 | `afterLostAllowAndRestartClaudeCanSetAnAlarm` | Force-stop the app immediately after the preceding method, preserving app data. Run this method within the five-minute pairing window and expect one confirmed alarm. |
 | `aLostFirstReceiptDoesNotBlockTheSecondAlarm` | One wake schedules two alarms although the first acknowledgement fails. A later contact resends it without a second delivery. |
 
 Run `com.harshtandon.alarmmcp.alarm.AlarmDeliveryTest` separately without the driver. It uses private temporary storage and a controlled clock and scheduler to check concurrent delivery, interruption around registration, refusal and the deadline. It simulates process death by reopening persisted state and covers no reboot behaviour.
+
+The same suite checks that a failed retry leaves the registration pending and other alarms usable. A failed first attempt returns no successful receipt. A manual save shows an error and must not create an alarm on restart. Run `LocalAlarmTest#anAlarmStillRingsWhenAnotherRegistrationFailsOnRestart` on the disposable emulator to check the receiver and actual alarm player when Android rejects another registration.
+
+Interrupted registrations can remain in `alarms.json` after their deadline. Only a matching Android broadcast can confirm an interrupted registration once due. Cleanup is tracked in #19.
 
 ### Lost replies (#5)
 
