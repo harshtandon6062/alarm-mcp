@@ -11,26 +11,71 @@ import kotlinx.coroutines.flow.asStateFlow
 class Alarms internal constructor(
   private val store: AlarmStore,
   private val scheduler: AlarmScheduler,
+  private val receiptStore: ReceiptStore,
 ) {
-  constructor(context: Context) : this(AlarmStore(context.filesDir), AlarmScheduler(context))
+  constructor(
+    context: Context
+  ) : this(AlarmStore(context.filesDir), AlarmScheduler(context), ReceiptStore(context.filesDir))
 
   private val state = MutableStateFlow(store.read().sortedBy { it.scheduledAt })
 
   /** Current alarms, soonest first. */
   val current: StateFlow<List<Alarm>> = state.asStateFlow()
 
+  private val receipts = receiptStore.read().associateByTo(mutableMapOf()) { it.alarmId }
+
+  init {
+    // The app can stop after saving an alarm but before saving its receipt.
+    val missing = state.value.filter { it.id !in receipts }.mapNotNull(::receiptFor)
+    if (missing.isNotEmpty()) keep(missing)
+  }
+
   fun canScheduleExactAlarms(): Boolean = scheduler.canScheduleExactAlarms()
 
   fun save(scheduledAt: Instant): SaveResult =
     schedule(Alarm(id = UUID.randomUUID().toString(), scheduledAt = scheduledAt))
 
+  /**
+   * Applies an assistant's request once. A repeat gets the first receipt, even after the alarm is
+   * gone. Returns null when the alarm's time has passed.
+   */
   @Synchronized
-  internal fun schedule(alarm: Alarm): SaveResult {
-    val scheduledAt = alarm.scheduledAt
-    find(alarm.id)?.let { existing ->
-      check(existing.requestId == alarm.requestId && existing.createdBy == alarm.createdBy)
-      return SaveResult.Saved(existing)
+  internal fun answer(request: Alarm): Receipt? {
+    val requestId = checkNotNull(request.requestId)
+    receipts[request.id]?.let {
+      check(it.requestId == requestId)
+      return it
     }
+    val receipt =
+      when (val result = schedule(request)) {
+        is SaveResult.Saved -> Receipt(requestId, request.id, result.alarm.appliedAt)
+        SaveResult.ExactAlarmAccessRequired -> Receipt(requestId, request.id, appliedAt = null)
+        SaveResult.NotInFuture -> return null
+      }
+    keep(listOf(receipt))
+    return receipt
+  }
+
+  /** Receipts the Worker may not have, including those for alarms that are gone. */
+  @Synchronized
+  internal fun undelivered(): List<Receipt> = receipts.values.filterNot { it.delivered }
+
+  @Synchronized
+  internal fun markDelivered(receipt: Receipt) {
+    if (receipts[receipt.alarmId]?.delivered == false) keep(listOf(receipt.copy(delivered = true)))
+  }
+
+  private fun receiptFor(alarm: Alarm): Receipt? =
+    alarm.requestId?.let { Receipt(it, alarm.id, alarm.appliedAt) }
+
+  private fun keep(added: List<Receipt>) {
+    added.associateByTo(receipts) { it.alarmId }
+    receiptStore.write(receipts.values)
+  }
+
+  @Synchronized
+  private fun schedule(alarm: Alarm): SaveResult {
+    val scheduledAt = alarm.scheduledAt
     if (!scheduledAt.isAfter(Instant.now())) return SaveResult.NotInFuture
     if (!scheduler.canScheduleExactAlarms()) return SaveResult.ExactAlarmAccessRequired
     // Schedule first so that a failure can never leave a listed alarm that will not ring.

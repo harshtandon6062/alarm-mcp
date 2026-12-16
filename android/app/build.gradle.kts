@@ -56,6 +56,11 @@ kotlin {
 dependencies {
   implementation("com.google.firebase:firebase-messaging:24.1.2")
   implementation("androidx.work:work-runtime:2.10.1")
+  constraints {
+    implementation("androidx.fragment:fragment:1.3.0") {
+      because("Play services under Firebase brings in 1.1.0, which breaks activity result requests")
+    }
+  }
   val composeBom = platform(libs.androidx.compose.bom)
   implementation(composeBom)
   androidTestImplementation(composeBom)

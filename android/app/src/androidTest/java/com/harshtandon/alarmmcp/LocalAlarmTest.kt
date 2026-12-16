@@ -150,6 +150,8 @@ class LocalAlarmTest {
     checkNotNull(device.findObject(By.text("Dismiss"))) { "No Dismiss button" }.click()
 
     waitUntil("the alarm sound stops") { !alarmSoundIsPlaying() }
+    // The app stops the sound just before the vibration.
+    waitUntil("the vibration stops") { !phoneIsVibrating() }
     // The pattern pauses for 800 ms, so silence must last longer than one pause.
     repeat(15) {
       assertFalse("The phone still vibrates", phoneIsVibrating())
