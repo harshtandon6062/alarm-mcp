@@ -26,7 +26,8 @@ function page(flow, waiting = false, status = 200) {
       headers: {
         "content-type": "text/html; charset=utf-8",
         "cache-control": "no-store",
-        "referrer-policy": "no-referrer",
+        // no-referrer would make browsers post these forms with Origin: null.
+        "referrer-policy": "same-origin",
         "content-security-policy":
           "default-src 'none'; frame-ancestors 'none'; base-uri 'none'",
       },
