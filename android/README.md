@@ -105,4 +105,6 @@ A contact cut short by an outage therefore leaves one follow-up, which runs when
 | `aConfirmationThatCannotBeSentIsRetriedWithoutAnotherWakeUp` | `pm clear` |
 | `aLostConfirmationDoesNotHoldUpOtherRequests` | `pm clear` |
 
-These tests and the fetch after a restart have not been built or run yet.
+Several delayed wake-ups can start overlapping fetches. Each goes through the same synchronized `Alarms.answer()`. It returns the saved receipt for a repeat, even after dismissal, and rejects a first application at or after the deadline.
+
+On 16 December 2026, `assembleDebug assembleDebugAndroidTest` passed with JDK 17. `lintDebug` reported 0 errors and 11 warnings. `testDebugUnitTest` found no JVM test sources. The seven `DeliveryTest` methods and a reboot with a request waiting still need a device run on this branch. The [live evidence](#unattended-claude-runs-6) predates the retries.

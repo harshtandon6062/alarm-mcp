@@ -89,10 +89,19 @@ Each phone has one saved wake-up time, held in a Durable Object alarm. A wake-up
 - Wake-ups stop when the phone has confirmed or refused every request, or the last deadline passes.
 - `Retry-After` from Google sign-in or FCM holds all wake-ups for that phone, including those for new requests. A 429 without it holds them for 60 seconds, [as Google asks](https://firebase.google.com/docs/cloud-messaging/scale-fcm#errors). This can outlast the 30 second cap or the deadline.
 - If FCM reports the token as `UNREGISTERED` or `INVALID_ARGUMENT`, the Worker deletes it. Requests keep waiting for the phone's next contact. A new token counts as an attempt, because the phone fetches when it registers.
-- Other failures, including rejected credentials, keep to the same intervals, so delivery recovers once the configuration is fixed.
+- If the service account is absent or the phone has no registered token, the Worker cannot plan a send. Restoring the service account alone does not create a missing wake-up. The next phone fetch can still collect pending commands.
+- With both present, temporary failures during sign-in or sending keep to the same intervals.
 
-Attempts, the next wake-up time and any hold are saved before each send, so a restart resumes them.
+The Worker saves the next retry before contacting Google. It saves a provider hold when Google replies. Each FCM reply logs only its HTTP status in `fcm_status`. A 200 means Google accepted the wake-up. Only the phone can confirm the alarm. A sign-in failure before sending gives no FCM status.
+
+### Delayed wake-ups
+
+The [late push in the unattended run](../android/README.md#unattended-claude-runs-6) reached the phone after its Google connection recovered. Every retry uses that same connection. While it is down, [FCM can replace a waiting message with another using the same collapse key](https://firebase.google.com/docs/cloud-messaging/customize-messages/setting-message-lifespan). More sends cannot force a reconnect.
+
+Once a wake-up reaches the phone, it fetches all still-valid commands. A late wake-up carries no alarm details and cannot revive an expired request. Concurrent fetches can return the same IDs. The phone reuses the original receipt and the Worker accepts repeated confirmations. If the connection stays down until the deadline and the phone makes no other contact, delivery can expire.
 
 `test/retry.test.js` runs the production Worker on a clock that tests move forward (`test/worker.js`). workerd's own saved alarm still decides when each wake-up fires. One check restarts workerd and waits in real time without contacting the Worker. FCM and Google sign-in are intercepted locally.
 
-On 16 December 2026 `npm run test:expiry` passed all 33 tests, 11 of them for #18. Wrangler bundled the Worker locally. Live FCM was not contacted.
+The tests let `set_alarm` return queued before simulating delivery. They cover sign-in failure before a send, a rejected send, an accepted push that never arrives, and registration after a request was queued without a token. A ten-minute delay followed by three simultaneous fetches exercises one expired request and one still valid.
+
+On 16 December 2026, `npm run test:expiry` passed all 40 tests, including 17 for #18. A separate local check rejected first application at the deadline and accepted duplicate receipts for earlier application after expiry. The production bundle includes the status log and excludes the test clock and log capture. These checks used no live services.
