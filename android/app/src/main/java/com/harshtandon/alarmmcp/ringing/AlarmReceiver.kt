@@ -10,7 +10,7 @@ class AlarmReceiver : BroadcastReceiver() {
   override fun onReceive(context: Context, intent: Intent) {
     val alarmId = intent.getStringExtra(EXTRA_ALARM_ID) ?: return
     val alarms = (context.applicationContext as AgentAlarmApplication).alarms
-    if (alarms.find(alarmId) != null) RingingService.ring(context, alarmId)
+    if (alarms.receive(alarmId) != null) RingingService.ring(context, alarmId)
   }
 
   companion object {
