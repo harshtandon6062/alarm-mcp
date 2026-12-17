@@ -17,6 +17,16 @@ RESTARTS = {
 }
 
 
+def selection(title):
+    markers = re.findall(r'\[emulator-([^\]]*)\]', title)
+    if len(markers) != 1 or title.count('[emulator-') != 1:
+        raise ValueError('Expected one emulator marker')
+    suite = markers[0]
+    if suite not in ('full', 'editor') and not re.fullmatch(r'class:[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*', suite):
+        raise ValueError('Invalid emulator marker')
+    return suite
+
+
 def plan(suite):
     groups = {}
     for folder in ('app/src/androidTest', 'devicetest/src/main'):
@@ -34,6 +44,12 @@ def plan(suite):
             groups[name] = methods
     if suite == 'editor':
         return [('CreateAndEditAlarmTest', m) for m in groups['CreateAndEditAlarmTest']]
+    if suite.startswith('class:'):
+        name = suite.removeprefix('class:')
+        if name not in groups:
+            raise ValueError('Unknown test class')
+        if name == ASSISTANT:
+            return [(DELIVERY, LAST)] + [(name, m) for m in groups[name]]
     # Restart tests reuse the previous operation. The external permission test
     # needs the alarm created in the final delivery case, with the driver offline.
     delivery = groups[DELIVERY]
@@ -53,6 +69,8 @@ def plan(suite):
     local = groups['LocalAlarmTest']
     local.sort()
     local.insert(0, local.pop(local.index('anAlarmStillRingsWhenAnotherRegistrationFailsOnRestart')))
+    if suite.startswith('class:'):
+        order = [suite.removeprefix('class:')]
     return [(name, method) for name in order for method in groups[name]]
 
 
@@ -89,8 +107,61 @@ def run_case(name, method, zone):
                  timeout=780 if method.startswith('tenUnattended') else 240)
     if not all(marker in output for marker in (
             'OK (1 test)', 'INSTRUMENTATION_STATUS_CODE: 0', 'INSTRUMENTATION_CODE: -1')):
-        print(output[-3000:])
+        print(filtered(output))
         raise RuntimeError('Failed or skipped ' + key)
+
+
+def filtered(raw):
+    # Keep only source coordinates and known failure categories, never messages.
+    frames = re.findall(r'\(([A-Za-z_]\w{0,80}\.(?:kt|java):\d{1,6})\)', raw)
+    categories = ['AssertionError', 'SecurityException', 'TimeoutException', 'FATAL EXCEPTION',
+                  'ANR in', 'OutOfMemoryError', 'PANIC', 'KVM', 'Segmentation fault']
+    return '\n'.join([c for c in categories if c in raw] + list(dict.fromkeys(frames))[:60])
+
+
+def diagnostics():
+    directory = Path(os.environ['RUNNER_TEMP'])
+    log = directory / 'emulator.log'
+    with (directory / 'filtered-android.txt').open('a') as out:
+        if log.exists():
+            print('Emulator', filtered(log.read_text(errors='replace')), file=out)
+        try:
+            print('Logcat', filtered(adb('logcat', '-d', '-t', '500', timeout=10)), file=out)
+        except (OSError, sp.SubprocessError):
+            print('Logcat unavailable', file=out)
+
+
+def exercise(cases, execute):
+    passed = set()
+    failures = []
+    try:
+        for index, (name, method) in enumerate(cases, 1):
+            key = name + '#' + method
+            print(f'[{index}/{len(cases)}] {key}')
+            prerequisite = LAST if name == ASSISTANT else RESTARTS.get(method) if name == DELIVERY else None
+            if prerequisite and (DELIVERY, prerequisite) not in passed:
+                failures.append('BLOCKED ' + key)
+                print(failures[-1])
+                continue
+            try:
+                execute(name, method)
+            except (RuntimeError, sp.SubprocessError) as error:
+                failures.append('FAIL ' + key + ' ' + type(error).__name__)
+                print(failures[-1])
+                diagnostics()
+                if adb('get-state') != 'device' or adb('shell', 'cmd', 'user', 'is-user-unlocked', '0') != 'true':
+                    raise RuntimeError('Device offline or locked') from None
+                continue
+            passed.add((name, method))
+            print('PASS', key)
+    finally:
+        report = f'{len(passed)}/{len(cases)} passed\n' + '\n'.join(failures)
+        print(report)
+        if os.getenv('GITHUB_STEP_SUMMARY'):
+            with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as out:
+                print('\n```\n' + report + '\n```', file=out)
+    if failures or not cases:
+        raise RuntimeError('Incomplete instrumentation suite')
 
 
 def main(cases):
@@ -116,29 +187,32 @@ def main(cases):
     driver = None
     with tempfile.TemporaryDirectory() as tmp:
         log = Path(tmp, 'worker.log')
+        def execute(name, method):
+            nonlocal driver
+            if name == DELIVERY and driver is None:
+                with log.open('w') as out:
+                    driver = sp.Popen(['node', 'test/android.js'], cwd='worker',
+                                      stdout=out, stderr=sp.STDOUT)
+                for _ in range(120):
+                    if 'Local Android delivery test ready' in log.read_text():
+                        break
+                    if driver.poll() is not None:
+                        raise RuntimeError('Worker driver exited')
+                    time.sleep(.5)
+                else:
+                    raise RuntimeError('Worker driver startup timed out')
+                adb('reverse', 'tcp:8787', 'tcp:8787')
+            if name == ASSISTANT and driver is not None:
+                adb('reverse', '--remove', 'tcp:8787')
+                driver.terminate()
+                driver.wait(timeout=15)
+                driver = None
+            run_case(name, method, zone)
+            if name == DELIVERY and driver.poll() is not None:
+                raise RuntimeError('Worker driver exited')
+
         try:
-            for index, (name, method) in enumerate(cases, 1):
-                print(f'[{index}/{len(cases)}] {name}#{method}')
-                if name == DELIVERY and driver is None:
-                    with log.open('w') as out:
-                        driver = sp.Popen(['node', 'test/android.js'], cwd='worker',
-                                          stdout=out, stderr=sp.STDOUT)
-                    for _ in range(120):
-                        if 'Local Android delivery test ready' in log.read_text():
-                            break
-                        if driver.poll() is not None:
-                            raise RuntimeError('Worker driver exited')
-                        time.sleep(.5)
-                    else:
-                        raise RuntimeError('Worker driver startup timed out')
-                    adb('reverse', 'tcp:8787', 'tcp:8787')
-                if name == ASSISTANT:
-                    adb('reverse', '--remove', 'tcp:8787')
-                    driver.terminate()
-                    driver.wait(timeout=15)
-                    driver = None
-                run_case(name, method, zone)
-                print('PASS', name + '#' + method)
+            exercise(cases, execute)
         finally:
             if driver is not None:
                 driver.kill()
@@ -146,11 +220,17 @@ def main(cases):
 
 
 if __name__ == '__main__':
-    if sys.argv[1:] not in (['full'], ['editor'], ['list']):
-        raise SystemExit('Expected full, editor or list')
-    cases = plan(sys.argv[1])
-    if sys.argv[1] == 'list':
+    mode, = sys.argv[1:]
+    if mode not in ('full', 'editor', 'list', 'select', 'selected'):
+        raise SystemExit('Expected full, editor, list, select or selected')
+    cases = plan(selection(os.environ['PR_TITLE']) if mode in ('select', 'selected') else mode)
+    if mode in ('list', 'select'):
         for name, method in cases:
             print(name + '#' + method)
     else:
-        main(cases)
+        try:
+            main(cases)
+        except Exception:
+            if os.getenv('RUNNER_ENVIRONMENT') == 'github-hosted':
+                diagnostics()
+            raise

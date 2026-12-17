@@ -10,4 +10,4 @@ Track specifications and tickets in `harshtandon6062/alarm-mcp`. Before filing t
 - Update labels with `gh issue edit <number> --add-label <label> --remove-label <old-label>`.
 - Record the outcome with `gh issue comment <number> --body "..."` before closing with `gh issue close <number>`.
 
-**PRs as a request surface: no.**
+GitHub Issues define scope and ownership. Use draft PRs to `integration/agent-alarm` for checks and subscriptions. Link the issue without auto-closing it. Only the dedicated integration task may advance integration.

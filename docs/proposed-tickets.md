@@ -31,7 +31,7 @@ Use GitHub issue numbers for assignments. The original numbered plan and A/O ass
 20. [#22](https://github.com/harshtandon6062/alarm-mcp/issues/22) **Finish permissions and pairing guidance** (O). Needs M1. Guide first save or first connection, handle denied permissions, clear resolved banners and show copyable setup details, countdown and approval disclosures.
 21. [#23](https://github.com/harshtandon6062/alarm-mcp/issues/23) **Finish appearance and Settings** (O). Needs 18, 20. Offer system, light and dark themes, connection activity, permissions links, help, reporting and policy links.
 
-[Additional ticket #29](https://github.com/harshtandon6062/alarm-mcp/issues/29) **Share minimal alarm outcomes with the creating assistant**. Needs GitHub #9, #14, #16 and #20. Keep Recent private. Apply grant isolation and due-time-based expiry.
+[Additional ticket #29](https://github.com/harshtandon6062/alarm-mcp/issues/29) **Share minimal alarm outcomes with the creating assistant**. Needs GitHub #9, #12, #14, #16 and #20. Keep Recent private. Apply grant isolation and due-time-based expiry.
 
 **Gate M2** [#24](https://github.com/harshtandon6062/alarm-mcp/issues/24) requires plan items 10, 19 and 21, GitHub #29 and their prerequisites. Verify the complete product and resolve both reviews.
 
