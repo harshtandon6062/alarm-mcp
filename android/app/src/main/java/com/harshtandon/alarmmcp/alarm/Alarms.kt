@@ -2,7 +2,9 @@ package com.harshtandon.alarmmcp.alarm
 
 import android.content.Context
 import android.util.Log
+import java.time.Duration
 import java.time.Instant
+import java.time.temporal.ChronoUnit
 import java.util.UUID
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -11,18 +13,24 @@ import kotlinx.coroutines.flow.asStateFlow
 /** The phone's single local alarm list. It works offline and without an account. */
 class Alarms internal constructor(
   private val store: AlarmStore,
+  private val recentStore: RecentStore,
   private val scheduler: AlarmScheduler,
   private val receiptStore: ReceiptStore,
   private val now: () -> Instant = Instant::now,
 ) {
   constructor(
     context: Context
-  ) : this(AlarmStore(context.filesDir), AndroidAlarmScheduler(context), ReceiptStore(context.filesDir))
+  ) : this(
+    AlarmStore(context.filesDir),
+    RecentStore(context.filesDir),
+    AndroidAlarmScheduler(context),
+    ReceiptStore(context.filesDir),
+  )
 
   private val state = MutableStateFlow<List<Alarm>>(emptyList())
   private val registering = mutableMapOf<String, Alarm>()
 
-  /** Current alarms, soonest first. */
+  /** Current alarms, including snoozed ones, soonest ring first. */
   val current: StateFlow<List<Alarm>> = state.asStateFlow()
 
   // A permission grant can start the process after Android has discarded every alarm.
@@ -33,11 +41,16 @@ class Alarms internal constructor(
   /** Whether Android lets alarms be scheduled, as of the last [refreshExactAlarmAccess]. */
   val canScheduleExactAlarms: StateFlow<Boolean> = exactAlarms.asStateFlow()
 
+  private val recentState = MutableStateFlow(recentStore.read())
+
+  /** Alarms that ended in the last seven days, latest first. Older ones go when the next one ends. */
+  val recent: StateFlow<List<RecentAlarm>> = recentState.asStateFlow()
+
   private val receipts = receiptStore.read().associateByTo(mutableMapOf()) { it.alarmId }
 
   init {
     val contents = store.read()
-    state.value = contents.saved.sortedBy { it.scheduledAt }
+    state.value = contents.saved.sortedBy { it.nextRing }
     contents.saved.mapTo(restore) { it.id }
     contents.registering.associateByTo(registering) { it.id }
     // The app can stop after saving an alarm but before saving its receipt.
@@ -198,16 +211,60 @@ class Alarms internal constructor(
 
   fun find(id: String): Alarm? = state.value.firstOrNull { it.id == id }
 
-  /** Removes alarms the person silenced while they were ringing. */
+  /**
+   * Postpones ringing alarms together by ten minutes and returns the IDs it postponed. An alarm
+   * that Android would not ring again on time stays unchanged and must keep ringing.
+   */
   @Synchronized
-  fun dismiss(ids: Set<String>) {
-    update(state.value.filterNot { it.id in ids })
+  fun snooze(ids: Set<String>): Set<String> {
+    val until = now().plus(SNOOZE).truncatedTo(ChronoUnit.MILLIS)
+    val snoozed =
+      state.value
+        .filter { it.id in ids }
+        .map { it.copy(snoozedUntil = until) }
+        .filter(::reschedule)
+        .associateBy { it.id }
+    if (snoozed.isNotEmpty()) update(state.value.map { snoozed[it.id] ?: it })
+    return snoozed.keys
+  }
+
+  /** Moves a saved alarm to its next ring. One failure must not stop the others. */
+  private fun reschedule(alarm: Alarm): Boolean =
+    try {
+      scheduler.canScheduleExactAlarms().also { if (it) scheduler.schedule(alarm) }
+    } catch (failure: Exception) {
+      logRegistrationFailure(failure)
+      false
+    }
+
+  /** Moves alarms the person silenced while they were ringing to Recent. */
+  fun dismiss(ids: Set<String>) = finish(ids, Outcome.Completed)
+
+  /** Moves alarms that rang unattended to Recent. */
+  fun miss(ids: Set<String>) = finish(ids, Outcome.Missed)
+
+  @Synchronized
+  private fun finish(ids: Set<String>, outcome: Outcome) {
+    val endedAt = now()
+    val (finished, remaining) = state.value.partition { it.id in ids }
+    val kept =
+      recentState.value.filter { it.id !in ids && it.endedAt.isAfter(endedAt.minus(KEEP_RECENT)) }
+    val recent = finished.map { RecentAlarm(it.id, it.scheduledAt, it.label, outcome, endedAt) } + kept
+    // Record the outcome first so that a failure can never lose the alarm from both lists.
+    recentStore.write(recent)
+    recentState.value = recent
+    update(remaining)
   }
 
   private fun update(alarms: List<Alarm>, pending: Collection<Alarm> = registering.values) {
-    val sorted = alarms.sortedBy { it.scheduledAt }
+    val sorted = alarms.sortedBy { it.nextRing }
     store.write(sorted, pending)
     state.value = sorted
+  }
+
+  private companion object {
+    val SNOOZE: Duration = Duration.ofMinutes(10)
+    val KEEP_RECENT: Duration = Duration.ofDays(7)
   }
 }
 

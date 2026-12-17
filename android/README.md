@@ -52,6 +52,44 @@ Run on 15 December 2026 on an API 36 Google Play emulator with software graphics
 
 Sound and vibration were read from Android's player and vibrator state, not heard or felt. A physical phone has not been tested.
 
+## Ringing, snooze and missed alarms (#10)
+
+Alarms that ring together share one sound, dark screen and notification. `RingingTest` creates them as assistant requests, which is the only way to add a label until #8. It moves the emulator's clock to reach each snooze. The timeout test waits ten real minutes.
+
+| Behaviour | Result |
+| --- | --- |
+| Show every label on one screen with one sound, and dismiss all without unlocking | Pass |
+| Postpone the whole group by ten minutes, three times in a row, and ring again together | Pass |
+| Keep snoozed alarms in the list, marked Snoozed with their next ring | Pass |
+| Snooze a locked phone with either volume button | Pass |
+| Keep ringing with the controls available after Back | Pass |
+| Snooze all and Dismiss all from the notification over another app | Pass |
+| Keep the ringing screen dark in light appearance | Pass |
+| Stop after ten unattended minutes and post a missed-alarm notification for each | Pass |
+| Leave request receipts unchanged after a snooze, dismissal or miss | Pass |
+| Keep a snooze and its receipt after a restart, without registering the alarm again | Pass |
+| Snooze an alarm whose registration was interrupted before it rang | Pass |
+| Keep an alarm unsnoozed when Android rejects its next ring, and still snooze the others | Pass |
+
+Run on 17 December 2026 at `d11100a`, which includes milestone 1, on the API 36 software emulator. `SnoozeTest` covers the last three rows with private storage and a controlled clock and scheduler. It simulates a restart by reopening the saved state.
+
+| Suite | Passed |
+| --- | ---: |
+| SnoozeTest | 3 of 3 |
+| RingingTest, including ten real minutes unattended | 8 of 8 |
+| AlarmDeliveryTest | 8 of 8 |
+| DeliveryTest | 9 of 9 |
+| LocalAlarmTest | 8 of 8 |
+| ApprovalTest and ConnectAssistantTest | 3 of 3 |
+
+All 39 ran in one session from 10:36:43 to 10:54:34 IST, with host audio disabled and the charger connected. Package temperature peaked at 98 °C and available memory fell to 7.23 GiB. The only kernel message was a single KVM `Unhandled WRMSR` at boot. `lintDebug` reported no errors.
+
+The tests for group labels, snoozing, volume buttons, notification snoozing and a rejected snooze failed before their part of the change. `LocalAlarmTest#anAlarmStillRingsWhenAnotherRegistrationFailsOnRestart` failed after the plain merge with milestone 1 and passed once the service rang every alarm the receiver confirmed. The Back, dark screen, receipt, restart and interrupted registration checks never failed, and the timeout test was not run without the timeout.
+
+A snooze lasts ten minutes from the moment it is chosen. Volume buttons snooze only while the ringing screen is showing. If exact alarm access is withdrawn or Android rejects the next ring, Snooze leaves that alarm ringing because it could not ring again on time. The ringing service handling a partly snoozed group has not been tested.
+
+Completed and missed alarms are saved on the phone with only their ID, time, label and outcome. Entries older than seven days are removed when the next alarm ends. Nothing shows them until #12. Restoring snoozes after a reboot is tracked in #11. A physical phone has not been tested.
+
 ## Remote alarms
 
 The local delivery check needs no Firebase project. For live FCM, register `com.harshtandon.alarmmcp` in the sender's project. Supply the [Firebase Android string resources](https://firebase.google.com/docs/projects/multiprojects) in the ignored `app/src/release/res/values/firebase.xml`. Copy the matching Android client values from the Firebase configuration. The build does not run the Google Services Gradle plugin.

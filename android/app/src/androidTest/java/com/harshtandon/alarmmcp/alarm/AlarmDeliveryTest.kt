@@ -30,7 +30,7 @@ class AlarmDeliveryTest {
       override fun canScheduleExactAlarms() = true
       override fun schedule(alarm: Alarm) = register(alarm)
     }
-    return Alarms(AlarmStore(directory), scheduler, ReceiptStore(directory)) { now }
+    return Alarms(AlarmStore(directory), RecentStore(directory), scheduler, ReceiptStore(directory)) { now }
   }
 
   @Test
