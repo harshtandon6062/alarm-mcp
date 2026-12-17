@@ -51,7 +51,9 @@ class ControlAlarmsTest {
     get() = (context.applicationContext as AgentAlarmApplication).alarms
 
   private val phone = TestPhone(context)
-  private val soon = Instant.now().plus(2, ChronoUnit.HOURS).truncatedTo(ChronoUnit.MINUTES)
+  // A minute past two hours, so the list still says "2 hours" (or "2 hours, 1 minute") when the
+  // phone's clock turns to the next minute while a slow phone sets the test up.
+  private val soon = Instant.now().plus(121, ChronoUnit.MINUTES).truncatedTo(ChronoUnit.MINUTES)
   private val later = soon.plus(3, ChronoUnit.HOURS)
 
   @Before
