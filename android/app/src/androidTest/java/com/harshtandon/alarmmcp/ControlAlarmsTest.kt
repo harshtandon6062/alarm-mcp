@@ -5,11 +5,9 @@ import android.app.NotificationManager
 import android.content.Context
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsNodeInteraction
-import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
-import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
@@ -25,7 +23,6 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeRight
-import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -203,7 +200,7 @@ class ControlAlarmsTest {
     listOf("Airport", "Station").forEach { switch(it).performClick() }
     try {
       phone.moveClockTo(soon)
-      phone.waitUntil("the open app skips the alarm") { alarms.recent.value.size == 1 }
+      composeRule.waitUntil(10_000) { alarms.recent.value.size == 1 }
       composeRule.onNodeWithText("Airport").assertDoesNotExist()
 
       composeRule.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
@@ -227,14 +224,11 @@ class ControlAlarmsTest {
     haveAlarm(soon, "Leave for the airport")
     try {
       phone.shell("settings put system font_scale 2.0")
-      phone.waitUntil("text is large") {
+      composeRule.waitUntil(10_000) {
         context.resources.configuration.fontScale == 2f &&
           composeRule.onNodeWithText("Leave for the airport").isDisplayed()
       }
-      switch("Leave for the airport")
-        .assertIsDisplayed()
-        .assertWidthIsAtLeast(48.dp)
-        .assertHeightIsAtLeast(48.dp)
+      switch("Leave for the airport").assertIsDisplayed().assertRoomToTap()
 
       val row = composeRule.onNodeWithText("Leave for the airport").fetchSemanticsNode()
       val delete = row.config[SemanticsActions.CustomActions].single { it.label == "Delete alarm" }
@@ -242,13 +236,12 @@ class ControlAlarmsTest {
 
       composeRule.waitUntil(5_000) { composeRule.onNodeWithText("Undo").isDisplayed() }
       assertNextRing(null)
-      composeRule.onNodeWithText("Undo").assertHeightIsAtLeast(48.dp).performClick()
+      composeRule.onNodeWithText("Undo").assertRoomToTap().performClick()
       composeRule.onNodeWithText("Leave for the airport").assertIsDisplayed().performClick()
       composeRule
         .onNodeWithContentDescription("Delete alarm")
         .assertIsDisplayed()
-        .assertWidthIsAtLeast(48.dp)
-        .assertHeightIsAtLeast(48.dp)
+        .assertRoomToTap()
     } finally {
       phone.shell("settings put system font_scale 1.0")
     }
@@ -262,6 +255,13 @@ class ControlAlarmsTest {
 
   private fun switch(label: String) =
     composeRule.onNode(hasContentDescription(label, substring = true) and isToggleable())
+
+  /** The area that takes a tap, which can be larger than what is drawn. */
+  private fun SemanticsNodeInteraction.assertRoomToTap() = apply {
+    val bounds = fetchSemanticsNode().touchBoundsInRoot
+    val least = 48 * context.resources.displayMetrics.density - 1
+    assertTrue("Only $bounds takes a tap", bounds.width >= least && bounds.height >= least)
+  }
 
   private fun assertListed(vararg labels: String) {
     val tops = labels.map { composeRule.onNodeWithText(it).fetchSemanticsNode().boundsInRoot.top }
