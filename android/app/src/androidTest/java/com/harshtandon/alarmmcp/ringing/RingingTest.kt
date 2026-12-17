@@ -77,7 +77,9 @@ class RingingTest {
     phone.lock()
     ringTogether("Airport", "Take passport")
 
-    repeat(3) {
+    repeat(3) { round ->
+      // Moved here, not after the last snooze, so no alarm is about to ring over the PIN entry at the end.
+      if (round > 0) phone.moveClockTo(nextRing().minusSeconds(3))
       val snoozeAll = phone.waitForText("Snooze all", 20_000)
       phone.waitForText("Airport")
       phone.waitForText("Take passport")
@@ -89,7 +91,6 @@ class RingingTest {
       assertFalse("$nextRing is early", nextRing.isBefore(before.plusSeconds(600)))
       assertFalse("$nextRing is late", nextRing.isAfter(Instant.now().plusSeconds(600)))
       assertReceiptsUnchanged()
-      phone.moveClockTo(nextRing.minusSeconds(3))
     }
   }
 
