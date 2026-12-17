@@ -2,4 +2,7 @@
 <resources>
 
     <style name="Theme.AgentAlarm" parent="android:Theme.Material.Light.NoActionBar" />
+
+    <!-- Dark from the first frame, whatever the phone's appearance. -->
+    <style name="Theme.AgentAlarm.Ringing" parent="android:Theme.Material.NoActionBar" />
 </resources>

@@ -26,6 +26,7 @@ import com.harshtandon.alarmmcp.alarm.AlarmScheduler
 import com.harshtandon.alarmmcp.alarm.AlarmStore
 import com.harshtandon.alarmmcp.alarm.Alarms
 import com.harshtandon.alarmmcp.alarm.ReceiptStore
+import com.harshtandon.alarmmcp.alarm.RecentStore
 import com.harshtandon.alarmmcp.ringing.AlarmReceiver
 import com.harshtandon.alarmmcp.ringing.RingingService
 import java.nio.file.Files
@@ -145,7 +146,7 @@ class LocalAlarmTest {
       }
       // Android can start a fresh process directly in the broadcast receiver.
       val receiver = AlarmReceiver {
-        Alarms(AlarmStore(directory), scheduler, ReceiptStore(directory))
+        Alarms(AlarmStore(directory), RecentStore(directory), scheduler, ReceiptStore(directory))
       }
       receiver.onReceive(context, Intent().putExtra(AlarmReceiver.EXTRA_ALARM_ID, due.id))
       waitUntil("the saved alarm plays despite the failed retry") { alarmSoundIsPlaying() }
