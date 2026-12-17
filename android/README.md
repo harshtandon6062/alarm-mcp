@@ -13,6 +13,28 @@ Tests that withdraw exact alarm access live in `devicetest`, outside the app's p
 
 Debug builds pair with the [local Worker](../worker/README.md) at `http://127.0.0.1:8787` after `adb reverse tcp:8787 tcp:8787`. Release builds take `-PworkerOrigin=https://…` and hide Connect assistant without it.
 
+## Checking permissions and pairing (#22)
+
+Install the debug APKs for the app, its instrumentation tests and `devicetest`. Run
+`pairing.ApprovalTest` and `pairing.PairingScreenTest` without forwarding port 8787.
+Run `devicetest.ExactAlarmAccessTest` and `devicetest.PermissionGuidanceTest` with the
+`com.harshtandon.alarmmcp.devicetest/androidx.test.runner.AndroidJUnitRunner` runner.
+
+For assistant alarm recovery, first run the [local delivery check](#local-delivery-check).
+After it confirms the Airport alarm, stop the driver and remove port forwarding. Keep
+the app data and alarm intact. Run the following on the same disposable emulator.
+
+```sh
+adb -s emulator-5554 shell am instrument -w -e assistantAlarm true \
+  -e class com.harshtandon.alarmmcp.devicetest.AssistantAlarmAccessTest \
+  com.harshtandon.alarmmcp.devicetest/androidx.test.runner.AndroidJUnitRunner
+```
+
+The check withdraws access and verifies that Android removes the ring. Allowing access
+again must restore one ring at the confirmed time, even after reopening the app offline.
+`alarm.AlarmDeliveryTest` separately checks that an interrupted registration and a
+confirmed alarm each reach Android once and retain their own receipts.
+
 ## Checks for #2
 
 Run on 15 December 2026 on an API 36 Google Play emulator with software graphics and the en-US 12-hour clock.
