@@ -30,7 +30,7 @@ Sound and vibration were read from Android's player and vibrator state, not hear
 
 ## Ringing, snooze and missed alarms (#10)
 
-Alarms that ring together share one sound, dark screen and notification. `RingingTest` creates them as assistant requests, which is the only way to add a label until #8. It moves the emulator's clock to reach each snooze. The timeout test waits ten real minutes.
+Alarms that ring together share one sound, dark screen and notification. `RingingTest` creates them as assistant requests to check that their receipts never change. It moves the emulator's clock to reach each snooze. The timeout test waits ten real minutes.
 
 | Behaviour | Result |
 | --- | --- |
@@ -65,6 +65,49 @@ The tests for group labels, snoozing, volume buttons, notification snoozing and 
 A snooze lasts ten minutes from the moment it is chosen. Volume buttons snooze only while the ringing screen is showing. If exact alarm access is withdrawn or Android rejects the next ring, Snooze leaves that alarm ringing because it could not ring again on time. The ringing service handling a partly snoozed group has not been tested.
 
 Completed and missed alarms are saved on the phone with only their ID, time, label and outcome. Entries older than seven days are removed when the next alarm ends. Nothing shows them until #12. Restoring snoozes after a reboot is tracked in #11. A physical phone has not been tested.
+
+## Creating and editing alarms (#8)
+
+The editor opens on the clock dial. Tests that type a time first select "Switch to text input mode for the time input". `CreateAndEditAlarmTest` sets the emulator's zone so that it is about noon, switches the 12- or 24-hour setting in one test, and restores both.
+
+| Behaviour | Test method |
+| --- | --- |
+| Empty list guidance and add button | `theEmptyListSaysHowToAddAnAlarmOrConnectAnAssistant` |
+| Fixed add button that never hides the last alarm | `theAddButtonStaysPutAndNeverHidesTheLastAlarm` |
+| Order, Today or Tomorrow, and time until the next alarm | `alarmsAreListedBySoonestRingWithTheirDayAndTheTimeUntilTheNextOne` |
+| Dial in 12 hours | `theClockDialSetsTheTimeInThe12HourClock` |
+| Dial and keyboard in 24 hours | `theClockDialAndKeyboardFollowThe24HourClock` |
+| Resolved date, with a passed time set for tomorrow | `aTimeStillAheadIsSetForTodayAndAPassedTimeRollsForwardToTomorrow` |
+| Optional label, kept after a restart | `anOptionalLabelIsShownWithItsAlarm`, `anAlarmIsStillListedWithItsLabelAfterTheAppRestarts` |
+| Label limit of 100 characters | `aLabelOver100CharactersMustBeShortenedBeforeSaving` |
+| Time remaining after saving | `savingConfirmsHowLongUntilTheAlarmRings` |
+| Same ringing instant after a zone change, with the list or editor open | `changingThePhoneZoneMovesTheLocalTimeAndKeepsTheRingingInstant`, `anEditorLeftOpenAcrossAZoneChangeKeepsTheRingingInstant` |
+| Edit, cancel, and recreate the screen mid-edit | `tappingAnAlarmEditsItInPlace`, `cancellingLeavesAnAlarmAsItWas`, `anUnsavedAlarmSurvivesTheScreenBeingRecreated` |
+| A repeated assistant request leaves a manual edit alone | `aRepeatedRequestDoesNotUndoAManualEdit` |
+| Order, time and countdown of a snoozed alarm use its next ring | `aSnoozedAlarmIsListedAndCountedDownByItsNextRing` |
+| Editing a snoozed alarm starts at its next ring and ends the snooze | `renamingASnoozedAlarmKeepsItsNextRingAndEndsTheSnooze`, `aNewTimeForASnoozedAlarmReplacesTheSnooze`, `EditTest#editingEndsTheSnoozeAndKeepsTheRequestThatCreatedTheAlarm` |
+| An open, untouched editor follows an alarm that rings and is snoozed | `anUntouchedEditorFollowsAnAlarmThatRingsAndIsSnoozed` |
+| An edit Android refuses says so and leaves the alarm and its snooze as they were | `anEditAndroidRefusesSaysSoAndLeavesTheAlarmSet`, `EditTest#anEditAndroidRefusesLeavesTheAlarmAndItsSnoozeAsTheyWere` |
+
+`EditTest` uses private storage and a controlled clock and scheduler, like `SnoozeTest`. `anEditAndroidRefusesSaysSoAndLeavesTheAlarmSet` instead fills Android's limit on registered alarms, then cancels the extra ones.
+
+Run on 17 December 2026 on the API 36 software emulator with the en-US locale. The app was the same in both runs: `79ea644` changes only tests.
+
+| Suite | Commit | Passed |
+| --- | --- | ---: |
+| CreateAndEditAlarmTest | `79ea644` | 21 of 21 |
+| EditTest | `b507c12` | 2 of 2 |
+| LocalAlarmTest | `b507c12` | 8 of 8 |
+| SnoozeTest and AlarmDeliveryTest | `b507c12` | 11 of 11 |
+| DeliveryTest | `b507c12` | 9 of 9 |
+| RingingTest, without the ten-minute timeout test | `b507c12` | 7 of 7 |
+| ApprovalTest and ConnectAssistantTest | `b507c12` | 3 of 3 |
+
+`lintDebug` reported no errors. The seven tests about snoozed alarms and refused edits failed on a build without that behaviour. `aTimeStillAheadIsSetForTodayAndAPassedTimeRollsForwardToTomorrow` failed before the editor was written. The other tests in `CreateAndEditAlarmTest` were not run without their behaviour.
+
+The first run found two problems that are now fixed: Material 3 1.4.0's keyboard toggle announced the mode already in use, so the editor has its own, and the status bar icons were white on the light background. It also found checks that could not pass. The dial tests did not wait for the dial to move on to minutes, and two editor tests looked at a text field that the time picker hides. The 24-hour test missed that changing the setting from the shell does not notify the app.
+
+Screenshots of the list, editor, calendar and snoozed alarms were checked in light appearance, and the list and editor also in dark appearance and at 200% text. Text stayed readable, and Cancel and Save stayed above the keyboard. In landscape the dial, date and label need scrolling. TalkBack and a physical phone have not been tested.
 
 ## Remote alarms
 

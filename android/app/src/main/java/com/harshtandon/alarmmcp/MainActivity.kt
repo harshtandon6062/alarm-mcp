@@ -9,6 +9,7 @@ import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts.RequestPermission
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -26,6 +27,7 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import com.harshtandon.alarmmcp.alarm.Alarm
 import com.harshtandon.alarmmcp.alarm.SaveResult
 import com.harshtandon.alarmmcp.delivery.fetchCommands
 import com.harshtandon.alarmmcp.pairing.PairingScreen
@@ -42,6 +44,8 @@ class MainActivity : ComponentActivity() {
   private val notificationRequest = registerForActivityResult(RequestPermission()) {}
 
   override fun onCreate(savedInstanceState: Bundle?) {
+    // Keeps the status bar icons readable in light and dark appearance.
+    enableEdgeToEdge()
     super.onCreate(savedInstanceState)
     val alarms = (application as AgentAlarmApplication).alarms
     showRingingScreenWhileAlarmRings()
@@ -49,6 +53,8 @@ class MainActivity : ComponentActivity() {
       AgentAlarmTheme {
         val current by alarms.current.collectAsStateWithLifecycle()
         var editing by rememberSaveable { mutableStateOf(false) }
+        var editingId by rememberSaveable { mutableStateOf<String?>(null) }
+        var saved by remember { mutableStateOf<Alarm?>(null) }
         var problem by remember { mutableStateOf<SaveResult?>(null) }
         LifecycleResumeEffect(Unit) {
           fetchCommands(this@MainActivity, register = true)
@@ -71,16 +77,28 @@ class MainActivity : ComponentActivity() {
         }
         AlarmListScreen(
           alarms = current,
-          onAddAlarm = { editing = true },
+          onAddAlarm = {
+            editingId = null
+            editing = true
+          },
+          onEditAlarm = {
+            editingId = it.id
+            editing = true
+          },
           onConnectAssistant = { pairing = true }.takeIf { BuildConfig.WORKER_ORIGIN.isNotEmpty() },
+          saved = saved,
+          onSavedShown = { saved = null },
         )
         if (editing) {
           AlarmEditor(
+            alarm = current.firstOrNull { it.id == editingId },
             problem = problem,
             onAllowExactAlarms = ::openExactAlarmSettings,
-            onSave = { at ->
-              val result = alarms.save(at)
+            onSave = { at, label ->
+              val result =
+                editingId?.let { alarms.edit(it, at, label) } ?: alarms.save(at, label)
               if (result is SaveResult.Saved) {
+                saved = result.alarm
                 editing = false
                 problem = null
                 requestNotificationsOnce()

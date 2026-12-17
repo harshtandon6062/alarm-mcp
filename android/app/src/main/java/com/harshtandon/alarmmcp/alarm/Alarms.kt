@@ -67,8 +67,8 @@ class Alarms internal constructor(
 
   fun canScheduleExactAlarms(): Boolean = scheduler.canScheduleExactAlarms()
 
-  fun save(scheduledAt: Instant): SaveResult =
-    schedule(Alarm(id = UUID.randomUUID().toString(), scheduledAt = scheduledAt))
+  fun save(scheduledAt: Instant, label: String? = null): SaveResult =
+    schedule(Alarm(id = UUID.randomUUID().toString(), scheduledAt = scheduledAt, label = label))
 
   /**
    * Applies an assistant's request once. A repeat gets the first receipt, even after the alarm is
@@ -168,6 +168,31 @@ class Alarms internal constructor(
     registered(interrupted)
     receiptFor(interrupted)?.let { keep(listOf(it)) }
     return interrupted
+  }
+
+  /**
+   * Changes an alarm's time and label and ends its snooze. Everything else stays, including the
+   * request that created it and that request's receipt, so a repeat cannot undo the edit. An edit
+   * that Android refuses changes nothing, and the alarm still rings as it was set.
+   */
+  @Synchronized
+  fun edit(id: String, scheduledAt: Instant, label: String?): SaveResult {
+    // The alarm may have rung and been dismissed while the person was editing it.
+    val existing = find(id) ?: return save(scheduledAt, label)
+    if (!scheduledAt.isAfter(now())) return SaveResult.NotInFuture
+    val edited = existing.copy(scheduledAt = scheduledAt, label = label, snoozedUntil = null)
+    try {
+      if (!scheduler.canScheduleExactAlarms()) return SaveResult.ExactAlarmAccessRequired
+      // This replaces the alarm's earlier ring, which Android keeps if it refuses the new one.
+      scheduler.schedule(edited)
+    } catch (_: SecurityException) {
+      return SaveResult.ExactAlarmAccessRequired
+    } catch (failure: Exception) {
+      logRegistrationFailure(failure)
+      return SaveResult.SchedulingUnavailable
+    }
+    update(state.value.map { if (it.id == id) edited else it })
+    return SaveResult.Saved(edited)
   }
 
   fun find(id: String): Alarm? = state.value.firstOrNull { it.id == id }

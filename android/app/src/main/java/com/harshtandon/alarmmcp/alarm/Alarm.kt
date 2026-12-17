@@ -6,6 +6,7 @@ import java.time.Instant
 data class Alarm(
   val id: String,
   val scheduledAt: Instant,
+  /** An optional short name of up to [MAX_LABEL_LENGTH] characters. */
   val label: String? = null,
   val requestId: String? = null,
   val createdBy: String = "user",
@@ -15,4 +16,8 @@ data class Alarm(
   /** When the phone rings next, which a snooze postpones past the scheduled time. */
   val nextRing: Instant
     get() = snoozedUntil ?: scheduledAt
+
+  companion object {
+    const val MAX_LABEL_LENGTH = 100
+  }
 }
