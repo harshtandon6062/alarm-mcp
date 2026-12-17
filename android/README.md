@@ -235,6 +235,10 @@ The debug, instrumentation and release APKs built, the release APK unsigned. Bot
 
 The list, swipe, Undo and blocked list were checked in light appearance, dark appearance and at 200% text. The editor was checked in light appearance and in dark appearance at 200% text. TalkBack and a physical phone have not been tested.
 
+### Cloud checks on the merged tree
+
+On 17 December 2026 `cloud/9-controls` merged `integration/agent-alarm` at `8803082` into the work above without conflicts. On a disposable cloud machine with JDK 17 and Android SDK 36, the debug, instrumentation and `devicetest` APKs built, both unit tests passed and `lintDebug` reported no errors. The Worker's `npm test` passed with three tests skipped, and `npm run test:expiry` passed all 76. `ci/android-tests.py list` finds 127 instrumentation methods. The full emulator run on the GitHub-hosted runner is recorded on #9.
+
 ## Remote alarms
 
 The local delivery check needs no Firebase project. For live FCM, register `com.harshtandon.alarmmcp` in the sender's project. Supply the [Firebase Android string resources](https://firebase.google.com/docs/projects/multiprojects) in the ignored `app/src/release/res/values/firebase.xml`. Copy the matching Android client values from the Firebase configuration. The build does not run the Google Services Gradle plugin.
