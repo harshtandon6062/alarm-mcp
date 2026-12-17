@@ -170,12 +170,20 @@ def exercise(cases, execute):
         raise RuntimeError('Incomplete instrumentation suite')
 
 
+def booted():
+    # Right after adb first sees the emulator its shell can still refuse commands.
+    try:
+        return adb('shell', 'getprop', 'sys.boot_completed') == '1'
+    except sp.CalledProcessError:
+        return False
+
+
 def main(cases):
     if os.getenv('GITHUB_ACTIONS') != 'true' or os.getenv('RUNNER_ENVIRONMENT') != 'github-hosted':
         raise SystemExit('Only for a disposable GitHub-hosted runner')
     adb('wait-for-device', timeout=180)
     for _ in range(150):
-        if adb('shell', 'getprop', 'sys.boot_completed') == '1':
+        if booted():
             break
         time.sleep(2)
     else:

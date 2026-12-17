@@ -57,6 +57,11 @@ class RunnerTest(unittest.TestCase):
         self.assertEqual(runner.filtered(startup).splitlines(),
                          ['FATAL', 'ERROR |', 'requires hardware acceleration', 'Permission denied'])
 
+    def test_a_shell_that_is_not_ready_yet_means_still_booting(self):
+        not_ready = runner.sp.CalledProcessError(1, 'adb')
+        with patch.object(runner, 'adb', side_effect=[not_ready, '', '1']):
+            self.assertEqual([runner.booted(), runner.booted(), runner.booted()], [False, False, True])
+
     def test_diagnostics_reach_the_job_log(self):
         with tempfile.TemporaryDirectory() as tmp:
             Path(tmp, 'emulator.log').write_text('FATAL | /dev/kvm: Permission denied secret')
