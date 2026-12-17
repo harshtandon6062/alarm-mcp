@@ -29,7 +29,16 @@ internal class Phone {
   // Android settings change this for the whole UID. Withdrawing it that way kills the app.
   fun allowExactAlarms() = shell("appops set --uid $APP SCHEDULE_EXACT_ALARM allow")
 
-  fun denyExactAlarms() = shell("appops set --uid $APP SCHEDULE_EXACT_ALARM deny")
+  fun denyExactAlarms() {
+    val running = process()
+    val allowed = "allow" in shell("appops get --uid $APP SCHEDULE_EXACT_ALARM")
+    shell("appops set --uid $APP SCHEDULE_EXACT_ALARM deny")
+    // Android stops the app a moment later. Reopening it before then races that stop.
+    if (allowed && running != null) waitUntil("Android stops the app") { process() != running }
+  }
+
+  /** The app's process id, or null while it is not running. */
+  private fun process(): String? = shell("pidof $APP").trim().ifEmpty { null }
 
   fun allowNotifications() = shell("pm grant $APP android.permission.POST_NOTIFICATIONS")
 
