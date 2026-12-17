@@ -7,12 +7,16 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.UiDevice
 import com.harshtandon.alarmmcp.pairing.PairingClient
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.time.Instant
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
@@ -34,6 +38,73 @@ class DeliveryTest {
     repeat(2) { wake(signal) }
     assertEquals("confirmed", JSONObject(driver("result")).getString("status"))
     assertEquals(Instant.parse("2099-01-15T01:30:00Z").toEpochMilli(), clock.nextAlarmClock?.triggerTime)
+    compose.waitUntil(5000) { airportAlarms() == 1 }
+  }
+
+  @Test
+  fun cancellingAfterAllowNeverReachedTheWorkerClearsLocalApproval() {
+    assumeTrue(local)
+    val phone = PairingClient(BuildConfig.WORKER_ORIGIN, context.noBackupFilesDir)
+    driver("drop-allow-request", phone.start())
+    val request = checkNotNull(phone.pending())
+    try {
+      phone.decide(request, true)
+      fail("Expected Allow to fail before reaching the Worker")
+    } catch (_: IOException) {
+      assertTrue(phone.approved(request.requestId))
+    }
+    phone.decide(request, false)
+    val reopened = PairingClient(BuildConfig.WORKER_ORIGIN, context.noBackupFilesDir)
+    assertFalse(reopened.approved(request.requestId))
+    assertFalse(reopened.paired())
+  }
+
+  @Test
+  fun lostAllowReplyPreservesOnlyTheOwnersDecision() {
+    assumeTrue(local)
+    val phone = PairingClient(BuildConfig.WORKER_ORIGIN, context.noBackupFilesDir)
+    driver("enter", phone.start())
+    val cancelled = checkNotNull(phone.pending())
+    phone.decide(cancelled, false)
+    assertFalse(phone.paired())
+
+    driver("lose-allow", phone.start())
+    val request = checkNotNull(phone.pending())
+    assertFalse(phone.approved(request.requestId))
+    try {
+      phone.decide(request, true)
+      fail("Expected Allow reply to be lost")
+    } catch (_: IOException) {
+      // The browser can finish OAuth even though the phone got no confirmation.
+    }
+    val reopened = PairingClient(BuildConfig.WORKER_ORIGIN, context.noBackupFilesDir)
+    assertTrue(reopened.approved(request.requestId))
+    assertFalse(reopened.approved(cancelled.requestId))
+    reopened.decide(request, true)
+    reopened.register("local-test")
+  }
+
+  @Test
+  fun aLostFirstReceiptDoesNotBlockTheSecondAlarm() {
+    assumeTrue(local)
+    allowExactAlarms()
+    pair()
+    val signal = driver("set", "batch")
+    wake(signal)
+    compose.waitUntil(8000) { airportAlarms() == 2 }
+    assertEquals("queued", driver("batch"))
+    wake(signal)
+    awaitRecovery("confirmed")
+    assertEquals(2, airportAlarms())
+  }
+
+  /** Force-stop after [lostAllowReplyPreservesOnlyTheOwnersDecision], leaving the driver running. */
+  @Test
+  fun afterLostAllowAndRestartClaudeCanSetAnAlarm() {
+    assumeTrue(local)
+    allowExactAlarms()
+    wake(driver("set"))
+    assertEquals("confirmed", JSONObject(driver("result")).getString("status"))
     compose.waitUntil(5000) { airportAlarms() == 1 }
   }
 

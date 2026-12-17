@@ -1,11 +1,43 @@
 import { listAlarmsTool, setAlarmTool } from "./commands.js";
 import { insufficientScope } from "@cloudflare/workers-oauth-provider";
+
+function invalid(code, message, id = null) {
+  return Response.json(
+    { jsonrpc: "2.0", id, error: { code, message } },
+    { status: 400 },
+  );
+}
+
 export const mcp = {
   async fetch(request, env, ctx) {
     if (!ctx.auth.scope.includes("alarms"))
       return insufficientScope(ctx.auth, ["alarms"]);
     if (request.method !== "POST") return new Response(null, { status: 405 });
-    const { id, method, params } = await request.json();
+    let envelope;
+    try {
+      envelope = await request.json();
+    } catch {
+      return invalid(-32700, "Parse error");
+    }
+    const { jsonrpc, id, method, params } = envelope ?? {};
+    const notification =
+      typeof method === "string" && method.startsWith("notifications/");
+    if (
+      jsonrpc !== "2.0" ||
+      typeof method !== "string" ||
+      (notification
+        ? id !== undefined
+        : typeof id !== "string" && !Number.isInteger(id))
+    )
+      return invalid(-32600, "Invalid Request");
+    if (
+      (params !== undefined &&
+        (!params || typeof params !== "object" || Array.isArray(params))) ||
+      (method === "initialize" &&
+        typeof params?.protocolVersion !== "string") ||
+      (method === "tools/call" && typeof params?.name !== "string")
+    )
+      return invalid(-32602, "Invalid params", id);
     if (method === "initialize")
       return Response.json({
         jsonrpc: "2.0",
@@ -20,8 +52,7 @@ export const mcp = {
           serverInfo: { name: "Agent Alarm", version: "1" },
         },
       });
-    if (method === "notifications/initialized")
-      return new Response(null, { status: 202 });
+    if (notification) return new Response(null, { status: 202 });
     if (method === "tools/list")
       return Response.json({
         jsonrpc: "2.0",
@@ -33,11 +64,41 @@ export const mcp = {
       [setAlarmTool.name, listAlarmsTool.name].includes(params?.name)
     ) {
       const { installation_id, grant_id } = ctx.props;
-      const commands = env.COMMANDS.getByName(installation_id);
-      const result =
-        params.name === setAlarmTool.name
-          ? await commands.create(grant_id, params.arguments)
-          : await commands.list(grant_id, params.arguments);
+      let result;
+      try {
+        const commands = env.COMMANDS.getByName(installation_id);
+        result =
+          params.name === setAlarmTool.name
+            ? await commands.create(grant_id, params.arguments)
+            : await commands.list(grant_id, params.arguments);
+      } catch (error) {
+        // RPC errors can include private arguments. Keep the error class and
+        // source locations for debugging without logging messages or values.
+        const kind = [
+          "TypeError",
+          "ReferenceError",
+          "RangeError",
+          "SyntaxError",
+        ].includes(error?.name)
+          ? error.name
+          : "Error";
+        // Stack headers include the entire (possibly multiline) error message.
+        const locations = error?.stack
+          ?.replace(error.message, "")
+          .match(/:\d+:\d+(?=\)?$)/gm)
+          ?.slice(0, 5);
+        console.error(
+          "Command store call failed",
+          params.name,
+          kind,
+          locations,
+        );
+        result = {
+          status: "failed",
+          code: "temporarily_unavailable",
+          next_action: "retry",
+        };
+      }
       return Response.json({
         jsonrpc: "2.0",
         id,

@@ -12,6 +12,9 @@ import {
   dispose,
 } from "./client.js";
 let client, result, wake, token;
+let dropAllowRequest = false,
+  loseAllow = false,
+  batch = false;
 let dropping = false,
   dropped,
   delivery,
@@ -50,21 +53,31 @@ const server = createServer(async (req, res) => {
     const parts = [];
     for await (const part of req) parts.push(part);
     const body = Buffer.concat(parts);
-    if (req.url === "/test/enter") {
+    if (
+      ["/test/enter", "/test/lose-allow", "/test/drop-allow-request"].includes(
+        req.url,
+      )
+    ) {
+      dropAllowRequest = req.url === "/test/drop-allow-request";
+      loseAllow = req.url === "/test/lose-allow";
       client = await browser();
       await client.enter(body.toString());
       return res.end("ok");
     }
     if (req.url === "/test/set") {
       token = (await exchange(client)).access_token;
-      dropping = ["drop", "two"].includes(body.toString());
+      batch = body.toString() === "batch";
+      dropping = batch || ["drop", "two"].includes(body.toString());
       recovering = withholding = false;
       dropped = delivery = undefined;
       matching = refusals = 0;
       const signal = new Promise((resolve) => {
+        // A single intercepted wake-up can cover both pending requests.
         wake = resolve;
       });
-      result = set();
+      result = batch
+        ? Promise.all([set(), set({ idempotency_key: "second" })])
+        : set();
       if (body.toString() === "two") {
         // Wait out both queue timeouts so one fetch returns both requests.
         const second = { idempotency_key: "second", time: "08:00" };
@@ -73,6 +86,25 @@ const server = createServer(async (req, res) => {
       return res.end(
         await Promise.race([signal, result.then(() => "no push")]),
       );
+    }
+    if (req.url === "/test/batch") {
+      const outcomes = (await result).map((reply) => reply.structuredContent);
+      if (
+        !outcomes.some(
+          (outcome) =>
+            outcome.status === "confirmed" &&
+            outcome.request_id !== dropped.request_id,
+        ) ||
+        !outcomes.some(
+          (outcome) =>
+            outcome.status === "queued" &&
+            outcome.request_id === dropped.request_id,
+        )
+      )
+        throw Error();
+      // On the next wake, require the saved receipt without redelivery.
+      recovering = withholding = true;
+      return res.end((await lookup()).status);
     }
     if (req.url === "/test/result")
       return res.end(JSON.stringify((await result).structuredContent));
@@ -97,8 +129,9 @@ const server = createServer(async (req, res) => {
     }
     if (req.url === "/test/recovered") {
       if (matching < (withholding ? 1 : 2)) return res.end("waiting");
-      const retry = (await set()).structuredContent;
       const request = await lookup();
+      if (batch) return res.end(request.status);
+      const retry = (await set()).structuredContent;
       if (
         retry.request_id !== dropped.request_id ||
         !isDeepStrictEqual(retry, request)
@@ -108,6 +141,11 @@ const server = createServer(async (req, res) => {
     }
     if (req.url === "/phone/ack" && dropping) {
       dropped = JSON.parse(body);
+      if (batch) {
+        dropping = false;
+        // From the first lost receipt onwards, never redeliver either command.
+        withholding = true;
+      }
       res.writeHead(503);
       return res.end();
     }
@@ -120,6 +158,11 @@ const server = createServer(async (req, res) => {
       res.writeHead(404);
       return res.end();
     }
+    if (req.url === "/phone/allow" && dropAllowRequest) {
+      dropAllowRequest = false;
+      res.writeHead(503);
+      return res.end();
+    }
     const response = await send(req.url, {
       method: "POST",
       headers: {
@@ -128,6 +171,11 @@ const server = createServer(async (req, res) => {
       },
       body,
     });
+    if (req.url === "/phone/allow" && loseAllow && response.ok) {
+      loseAllow = false;
+      res.writeHead(503);
+      return res.end();
+    }
     console.log("Phone request", response.status);
     res.writeHead(response.status);
     const text = await response.text();
@@ -135,8 +183,10 @@ const server = createServer(async (req, res) => {
       req.url === "/phone/fetch" &&
       dropping &&
       JSON.parse(text).commands.length
-    )
+    ) {
+      if (batch && JSON.parse(text).commands.length !== 2) throw Error();
       delivery = text;
+    }
     if (
       req.url === "/phone/ack" &&
       recovering &&

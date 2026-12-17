@@ -47,13 +47,57 @@ From `worker/`, run `npm ci` and `node test/android.js` instead of Wrangler. Thi
 
 ```sh
 adb -s emulator-5554 shell am instrument -w -e localWorker true \
-  -e class com.harshtandon.alarmmcp.DeliveryTest \
+  -e class com.harshtandon.alarmmcp.DeliveryTest#aWakeUpSchedulesOneAlarmAndConfirmsItToClaude \
   com.harshtandon.alarmmcp.test/androidx.test.runner.AndroidJUnitRunner
 ```
 
 The test approves a local OAuth flow, registers a synthetic token and delivers the intercepted wake-up twice through Android's Firebase broadcast receiver. It checks the MCP outcome, the exact system alarm instant and the visible list. Stop the driver when finished. No physical device or Google service is needed for this check.
 
 On 16 December 2026, both debug APKs built with JDK 17 and the API 36 software emulator passed `DeliveryTest` in 7.778 seconds. The Worker returned confirmed and Android showed one labelled alarm at the expected system instant after two wake-ups. Live FCM token issuance, Google transport and the unattended locked-phone run remain unverified.
+
+### Milestone 1 regression checks (#7)
+
+Use the local driver above with one `DeliveryTest` method per invocation. Replace the method after `#` and keep the driver running across each pair. Clear the app's data before starting each independent check.
+
+| Method | What to check |
+| --- | --- |
+| `cancellingAfterAllowNeverReachedTheWorkerClearsLocalApproval` | Drop Allow before it reaches the Worker. After a successful Cancel, reopen the client and check that the local approval is gone. |
+| `lostAllowReplyPreservesOnlyTheOwnersDecision` | The driver drops the response after Allow reaches the Worker. A new phone client recognizes just the allowed request and can retry it. |
+| `afterLostAllowAndRestartClaudeCanSetAnAlarm` | Force-stop the app immediately after the preceding method, preserving app data. Run this method within the five-minute pairing window and expect one confirmed alarm. |
+| `aLostFirstReceiptDoesNotBlockTheSecondAlarm` | One wake schedules two alarms although the first acknowledgement fails. A later contact resends it without a second delivery. |
+
+Run `com.harshtandon.alarmmcp.alarm.AlarmDeliveryTest` separately without the driver. It uses private temporary storage and a controlled clock and scheduler to check concurrent delivery, interruption around registration, refusal and the deadline. It simulates process death by reopening persisted state and covers no reboot behaviour.
+
+The same suite checks that a failed retry leaves the registration pending and other alarms usable. A failed first attempt returns no successful receipt. A manual save shows an error and must not create an alarm on restart. Run `LocalAlarmTest#anAlarmStillRingsWhenAnotherRegistrationFailsOnRestart` on the disposable emulator to check the receiver and actual alarm player when Android rejects another registration.
+
+Interrupted registrations can remain in `alarms.json` after their deadline. Only a matching Android broadcast can confirm an interrupted registration once due. Cleanup is tracked in #19.
+
+#### Device checks on 17 December 2026
+
+All 28 methods passed on the API 36 emulator. The three sessions that reached instrumentation ran at `db33968`, `75aa6a8` and `57b4494`. Only this README changed since the build at `9d55dc9`. The installed app and test APK hashes matched that build.
+
+| Suite | Passed | Planned |
+| --- | ---: | ---: |
+| AlarmDeliveryTest | 8 | 8 |
+| DeliveryTest | 9 | 9 |
+| LocalAlarmTest | 8 | 8 |
+| ApprovalTest | 2 | 2 |
+| ConnectAssistantTest | 1 | 1 |
+| **Total** | **28** | **28** |
+
+Each method has a passing instrumentation result and a logcat record. No tests changed or failed. Only methods interrupted before a verdict were restarted.
+
+**10:12:35.222 to 10:17:16.750 IST.** All 12 remaining methods passed. `DeliveryTest#aFailedRequestStaysFailedAfterThePersonAllowsExactAlarms` started with exact alarm access denied. Granting access later left the request failed and scheduled no alarm. All eight local checks passed, including ringing despite a failed registration on restart, ringing and dismissing while locked, and dismissing in the open app without notification access. Both approval checks and the connection screen check passed.
+
+The emulator ran with host audio disabled and shut down normally. The charger stayed connected. Available memory fell to 7.51 GiB, memory PSI `some avg10` stayed at 0%, and swap use rose from 135.8 to 363.1 MiB. Package temperature briefly reached 97 °C. The only kernel message during the run and five-minute cooldown was a single KVM `Unhandled WRMSR` at boot.
+
+**00:19:46.869 to 00:21:18.332 IST.** The AVD booted without another wipe using KVM and SwiftShader with host audio and Vulkan disabled. All eight alarm delivery checks passed. Five end-to-end checks passed for duplicate wake-ups, cancellation after an unsent Allow, loss of the Allow reply, confirmation after a force-stop and a batch whose first acknowledgement failed. The watchdog interrupted `DeliveryTest#anAlarmIsRemovedAfterItsConfirmationIsLost` when swap use rose by 304.2 MiB, exceeding the 256 MiB gain limit.
+
+**00:28:39.928 to 00:29:50.376 IST.** The second overnight instrumentation session used the same emulator settings. The interrupted method passed from a clean app state. Its force-stop follow-up and resending a lost confirmation without redelivery also passed. While the exact-access failure check was running, swap use rose from 187,464 to 551,152 KiB. The same sample exceeded both the 450 MiB total and 256 MiB gain limits. The watchdog shut down the emulator before that method returned a result. No further tests ran overnight.
+
+**Earlier attempt.** At `9d55dc9`, both debug APKs built and installed on the wiped API 36 emulator with KVM, SwiftShader, Vulkan disabled and host audio disabled. The emulator booted in 26 seconds. The watchdog shut it down during setup for the first method, `AlarmDeliveryTest#receiverSeesAnAlarmThatFiresDuringRegistration`, before instrumentation began.
+
+The session ran from 00:11:51 to 00:12:26 IST. Swap use rose from 324 to 4,364 KiB. Three increases with no decrease over 30 seconds triggered the stop. The lowest available memory was 5,800,220 KiB. Package temperature peaked at 84 °C. The emulator exited on the console shutdown request. Swap stopped growing during the five-minute cooldown. The only kernel message during the run and cooldown was a KVM `Unhandled WRMSR` entry. No method produced a result or logcat, and the stop rule prevented a second launch. All 28 methods remained unverified after that attempt.
 
 ### Lost replies (#5)
 
@@ -87,12 +131,16 @@ Run on 16 December 2026 with a physical AI+ Nova 2 Neo (Android 16), a signed re
 - The only token request during monitoring was a successful renewal at 21:44:37, after the first token expired at 21:42:35. There was no new sign-in.
 - For the lost acknowledgement, [`worker/test/drop-ack.js`](../worker/test/drop-ack.js) answered one confirmation with 503 and recorded nothing. The normal Worker was restored before the phone resent its receipt. Run 2b reused the idempotency key and got the same request and alarm IDs, now `confirmed`.
 
-Limits of this evidence:
+Requests 1 and 3 were delivered by push between phone readings that showed it locked with the screen off (20:59:52 and 21:00:53; 21:44:28 and 21:45:29); no reading was taken at the exact second of delivery. Request 2 was collected at 21:29:32 with the phone awake and unlocked, because the owner had opened the app.
 
-- **Request 2 proves recovery from a lost confirmation, not push delivery.** Its push missed the run. The owner opened the app at 21:29 to collect the request, and again at 21:32 to resend the confirmation. Claude correctly reported `queued` in the meantime. An alarm due within that gap would have been missed.
-- The push was late, not lost. The Worker sends only during the ten-second wait, and the phone received that push at 21:33:17, so Google had accepted it from the Worker version with the temporary wrapper. Google Play services had held one connection since 19:43 and logged no traffic on it after 21:21:17. Its 21:33:16 heartbeat closed the connection with an error, and the push arrived one second after it reconnected. Why the connection stopped working is unknown. The Worker does not record FCM's response. Delivery retries are tracked in #18.
-- The phone was on USB power and Wi-Fi throughout. Doze on battery, mobile data and a reboot were not tested.
-- Pairing itself was not recorded, because the traffic recorder had stopped. The stored grant and token, and the later calls, show that it succeeded.
+### Evidence gaps and proposed follow-up
+
+- **Request 2 demonstrates recovery from a lost confirmation.** Its push missed the run. The owner opened the app at 21:29 to collect the request, and again at 21:32 to resend the confirmation. Claude correctly reported `queued` in the meantime. An alarm due within that gap would have been missed.
+- The push arrived about ten minutes late. The Worker sends only during the ten-second wait, and the phone received that push at 21:33:17, so Google had accepted it from the Worker version with the temporary wrapper. Google Play services had held one connection since 19:43 and logged no traffic on it after 21:21:17. Its 21:33:16 heartbeat closed the connection with an error, and the push arrived one second after it reconnected. Why the connection stopped working is unknown. The Worker does not record FCM's response. The retries planned in #18 use the same Google connection, so they probably would not have prevented this delay.
+- **Deep sleep on battery** remains unproven because the phone was on USB power throughout. #6 does not require this condition. We propose covering it in #26. The owner has yet to decide whether a battery run is required before milestone 1 closes.
+- **Mobile data** remains unproven because the phone used Wi-Fi throughout. #6 does not require a mobile data run. We propose covering it in #26.
+- **Phone reboot** was not tested. Recovery after reboot belongs to #11.
+- **Pairing** was not recorded because the traffic recorder had stopped. The stored grant and token and the later calls establish that it succeeded. Use that evidence for #6.
 
 ### Unfinished contact (#18)
 

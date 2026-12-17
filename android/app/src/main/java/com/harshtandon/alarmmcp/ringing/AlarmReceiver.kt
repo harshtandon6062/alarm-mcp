@@ -4,13 +4,16 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import com.harshtandon.alarmmcp.AgentAlarmApplication
+import com.harshtandon.alarmmcp.alarm.Alarms
 
 /** Starts ringing when Android delivers a scheduled alarm. */
-class AlarmReceiver : BroadcastReceiver() {
+class AlarmReceiver internal constructor(private val load: (Context) -> Alarms) : BroadcastReceiver() {
+  constructor() : this({ (it.applicationContext as AgentAlarmApplication).alarms })
+
   override fun onReceive(context: Context, intent: Intent) {
     val alarmId = intent.getStringExtra(EXTRA_ALARM_ID) ?: return
-    val alarms = (context.applicationContext as AgentAlarmApplication).alarms
-    if (alarms.find(alarmId) != null) RingingService.ring(context, alarmId)
+    val alarms = load(context)
+    if (alarms.receive(alarmId) != null) RingingService.ring(context, alarmId)
   }
 
   companion object {

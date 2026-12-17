@@ -6,7 +6,7 @@ import { Temporal } from "@js-temporal/polyfill";
 export const setAlarmTool = {
   name: "set_alarm",
   description:
-    "Create a one-time alarm on the paired phone. Supply a unique idempotency key and reuse it only for an identical retry. Queued means unconfirmed. Report the status without resubmitting.",
+    "Create a one-time alarm on the paired phone with a unique idempotency key. Follow next_action: none means report without resubmitting. Status queued means awaiting confirmation. Status expired means confirmation is missing at the deadline and the alarm may still ring. Code expired means the requested time has passed. For retry after a temporary failure or a lost reply, repeat identical input with the same key. Use a fresh key after correcting input (correct_input) or after the owner restores exact alarm access (user_intervention).",
   inputSchema: {
     type: "object",
     additionalProperties: false,
