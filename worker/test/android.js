@@ -20,16 +20,18 @@ let dropping = false,
   delivery,
   recovering = false,
   withholding = false,
+  refusals = 0,
   matching = 0;
-const set = (idempotency_key = "local") =>
+const set = (change) =>
   rpc(token, "tools/call", {
     name: "set_alarm",
     arguments: {
-      idempotency_key,
+      idempotency_key: "local",
       date: "2099-01-15",
       time: "07:00",
       time_zone: "Asia/Kolkata",
       label: "Airport",
+      ...change,
     },
   });
 const lookup = async () =>
@@ -65,24 +67,40 @@ const server = createServer(async (req, res) => {
     if (req.url === "/test/set") {
       token = (await exchange(client)).access_token;
       batch = body.toString() === "batch";
-      dropping = batch || body.toString() === "drop";
+      dropping = batch || ["drop", "two"].includes(body.toString());
       recovering = withholding = false;
       dropped = delivery = undefined;
-      matching = 0;
+      matching = refusals = 0;
       const signal = new Promise((resolve) => {
-        let remaining = batch ? 2 : 1;
-        wake = (data) => {
-          if (--remaining === 0) resolve(data);
-        };
+        // A single intercepted wake-up can cover both pending requests.
+        wake = resolve;
       });
-      result = batch ? Promise.all([set(), set("second")]) : set();
+      result = batch
+        ? Promise.all([set(), set({ idempotency_key: "second" })])
+        : set();
+      if (body.toString() === "two") {
+        // Wait out both queue timeouts so one fetch returns both requests.
+        const second = { idempotency_key: "second", time: "08:00" };
+        await Promise.all([result, set({ ...second, label: "Station" })]);
+      }
       return res.end(
         await Promise.race([signal, result.then(() => "no push")]),
       );
     }
     if (req.url === "/test/batch") {
       const outcomes = (await result).map((reply) => reply.structuredContent);
-      if (!outcomes.some((outcome) => outcome.status === "confirmed"))
+      if (
+        !outcomes.some(
+          (outcome) =>
+            outcome.status === "confirmed" &&
+            outcome.request_id !== dropped.request_id,
+        ) ||
+        !outcomes.some(
+          (outcome) =>
+            outcome.status === "queued" &&
+            outcome.request_id === dropped.request_id,
+        )
+      )
         throw Error();
       // On the next wake, require the saved receipt without redelivery.
       recovering = withholding = true;
@@ -104,7 +122,9 @@ const server = createServer(async (req, res) => {
         throw Error();
       dropping = false;
       recovering = true;
-      withholding = body.toString() === "withhold";
+      withholding = body.toString().startsWith("withhold");
+      // Fail one more confirmation although the fetch after it succeeds.
+      refusals = body.toString() === "withhold and fail once" ? 1 : 0;
       return res.end("queued");
     }
     if (req.url === "/test/recovered") {
@@ -121,7 +141,16 @@ const server = createServer(async (req, res) => {
     }
     if (req.url === "/phone/ack" && dropping) {
       dropped = JSON.parse(body);
-      if (batch) dropping = false;
+      if (batch) {
+        dropping = false;
+        // From the first lost receipt onwards, never redeliver either command.
+        withholding = true;
+      }
+      res.writeHead(503);
+      return res.end();
+    }
+    if (req.url === "/phone/ack" && refusals) {
+      refusals--;
       res.writeHead(503);
       return res.end();
     }
@@ -148,14 +177,16 @@ const server = createServer(async (req, res) => {
       return res.end();
     }
     console.log("Phone request", response.status);
-    res.writeHead(response.status);
     const text = await response.text();
     if (
       req.url === "/phone/fetch" &&
       dropping &&
       JSON.parse(text).commands.length
-    )
+    ) {
+      if (batch && JSON.parse(text).commands.length !== 2) throw Error();
       delivery = text;
+    }
+    res.writeHead(response.status);
     if (
       req.url === "/phone/ack" &&
       recovering &&

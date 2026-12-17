@@ -60,6 +60,29 @@ let server = new Miniflare(options());
 export async function restart({ dropAckUntil } = {}) {
   await server.dispose();
   server = new Miniflare(options(dropAckUntil));
+  if (skipped) await clock({ total: skipped });
+}
+let skipped = 0;
+const clock = async (data) =>
+  (
+    await send("/test/clock", { method: "POST", body: JSON.stringify(data) })
+  ).json();
+const installation = (key) => createHash("sha256").update(key).digest("hex");
+export const now = () => Date.now() + skipped;
+export async function skip(key, ms) {
+  skipped += ms;
+  await clock({ installation: installation(key), skip: ms });
+}
+/** Moves to the phone's next saved wake-up. Returns false when none remains. */
+export async function skipToWake(key) {
+  let wait;
+  while (
+    (wait = await clock({ installation: installation(key) })) === "running"
+  )
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  if (wait === null) return false;
+  if (wait > 0) await skip(key, wait);
+  return true;
 }
 export async function dispose() {
   await server.dispose();

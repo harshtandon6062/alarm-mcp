@@ -1,13 +1,19 @@
 package com.harshtandon.alarmmcp.delivery
 
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
 import android.os.Build
+import androidx.work.Constraints
+import androidx.work.ExistingWorkPolicy
+import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.OutOfQuotaPolicy
 import androidx.work.WorkManager
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
 import com.harshtandon.alarmmcp.BuildConfig
+import java.util.concurrent.TimeUnit
 
 class WakeService : FirebaseMessagingService() {
   override fun onMessageReceived(message: RemoteMessage) {
@@ -15,6 +21,13 @@ class WakeService : FirebaseMessagingService() {
   }
 
   override fun onNewToken(token: String) = fetchCommands(this, register = true)
+}
+
+/** Pushes can be lost while the phone is off, so a restart also counts as contact. */
+class RestartReceiver : BroadcastReceiver() {
+  override fun onReceive(context: Context, intent: Intent) {
+    if (intent.action == Intent.ACTION_BOOT_COMPLETED) fetchCommands(context)
+  }
 }
 
 internal fun fetchCommands(context: Context, register: Boolean = false) {
@@ -25,4 +38,21 @@ internal fun fetchCommands(context: Context, register: Boolean = false) {
     request.setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
   }
   WorkManager.getInstance(context).enqueue(request.build())
+}
+
+internal const val FINISH = "finish"
+
+/**
+ * Finishes a contact that an outage cut short, once the phone is online. It ends on success or
+ * after five tries, then waits for the next contact, so it never becomes polling.
+ */
+internal fun finishContact(context: Context) {
+  val request = OneTimeWorkRequestBuilder<DeliveryWorker>()
+    .addTag(FINISH)
+    .addTag("register")
+    // Give the browser time to complete Allow before the first retry.
+    .setInitialDelay(30, TimeUnit.SECONDS)
+    .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+    .build()
+  WorkManager.getInstance(context).enqueueUniqueWork(FINISH, ExistingWorkPolicy.KEEP, request)
 }
