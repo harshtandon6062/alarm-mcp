@@ -90,6 +90,7 @@ internal class StubWorker : AutoCloseable {
       "/phone/cancel" -> decide(body, "cancelled")
       // Approval makes the app fetch pending requests in the background.
       "/phone/fetch" -> JSONObject().put("commands", JSONArray())
+      "/phone/register" -> JSONObject().put("status", "registered")
       else -> error("Unexpected request to $path")
     }
 
