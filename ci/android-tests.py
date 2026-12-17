@@ -115,20 +115,26 @@ def filtered(raw):
     # Keep only source coordinates and known failure categories, never messages.
     frames = re.findall(r'\(([A-Za-z_]\w{0,80}\.(?:kt|java):\d{1,6})\)', raw)
     categories = ['AssertionError', 'SecurityException', 'TimeoutException', 'FATAL EXCEPTION',
-                  'ANR in', 'OutOfMemoryError', 'PANIC', 'KVM', 'Segmentation fault']
+                  'ANR in', 'OutOfMemoryError', 'PANIC', 'KVM', 'Segmentation fault',
+                  'FATAL', 'ERROR |', 'requires hardware acceleration', 'Permission denied',
+                  'No such file', 'Could not', 'qemu']
     return '\n'.join([c for c in categories if c in raw] + list(dict.fromkeys(frames))[:60])
 
 
 def diagnostics():
     directory = Path(os.environ['RUNNER_TEMP'])
     log = directory / 'emulator.log'
+    lines = []
+    if log.exists():
+        lines.append('Emulator ' + filtered(log.read_text(errors='replace')))
+    try:
+        lines.append('Logcat ' + filtered(adb('logcat', '-d', '-t', '500', timeout=10)))
+    except (OSError, sp.SubprocessError):
+        lines.append('Logcat unavailable')
     with (directory / 'filtered-android.txt').open('a') as out:
-        if log.exists():
-            print('Emulator', filtered(log.read_text(errors='replace')), file=out)
-        try:
-            print('Logcat', filtered(adb('logcat', '-d', '-t', '500', timeout=10)), file=out)
-        except (OSError, sp.SubprocessError):
-            print('Logcat unavailable', file=out)
+        print(*lines, sep='\n', file=out)
+    # Artifacts may be unreadable to the reviewer, so the filtered lines also go to the job log.
+    print(*lines, sep='\n')
 
 
 def exercise(cases, execute):
@@ -167,13 +173,17 @@ def exercise(cases, execute):
 def main(cases):
     if os.getenv('GITHUB_ACTIONS') != 'true' or os.getenv('RUNNER_ENVIRONMENT') != 'github-hosted':
         raise SystemExit('Only for a disposable GitHub-hosted runner')
-    adb('wait-for-device', timeout=180)
-    for _ in range(150):
-        if adb('shell', 'getprop', 'sys.boot_completed') == '1':
-            break
-        time.sleep(2)
-    else:
-        raise RuntimeError('Emulator boot timed out')
+    try:
+        adb('wait-for-device', timeout=180)
+        for _ in range(150):
+            if adb('shell', 'getprop', 'sys.boot_completed') == '1':
+                break
+            time.sleep(2)
+        else:
+            raise RuntimeError('Emulator boot timed out')
+    except (RuntimeError, sp.SubprocessError):
+        diagnostics()
+        raise
     if adb('emu', 'avd', 'name').splitlines()[0] != 'alarm-ci':
         raise RuntimeError('Wrong emulator')
     adb('shell', 'input', 'keyevent', 'KEYCODE_WAKEUP')

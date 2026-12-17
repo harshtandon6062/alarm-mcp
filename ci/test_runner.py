@@ -3,6 +3,7 @@ import contextlib
 import importlib.util
 import io
 import os
+import tempfile
 from pathlib import Path
 import unittest
 from unittest.mock import patch
@@ -51,6 +52,23 @@ class RunnerTest(unittest.TestCase):
     def test_filter(self):
         self.assertEqual(runner.filtered('AssertionError: secret at x.y(Test.kt:12) token'),
                          'AssertionError\nTest.kt:12')
+        startup = ('ERROR | x86_64 emulation currently requires hardware acceleration! secret\n'
+                   'FATAL | /dev/kvm: Permission denied')
+        self.assertEqual(runner.filtered(startup).splitlines(),
+                         ['FATAL', 'ERROR |', 'requires hardware acceleration', 'Permission denied'])
+
+    def test_a_device_that_never_appears_leaves_readable_diagnostics(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, 'emulator.log').write_text('FATAL | /dev/kvm: Permission denied secret')
+            output = io.StringIO()
+            env = dict(GITHUB_ACTIONS='true', RUNNER_ENVIRONMENT='github-hosted', RUNNER_TEMP=tmp)
+            with patch.dict(os.environ, env), contextlib.redirect_stdout(output), \
+                    patch.object(runner, 'adb', side_effect=runner.sp.TimeoutExpired('adb', 180)):
+                with self.assertRaises(runner.sp.TimeoutExpired):
+                    runner.main([])
+            for text in (output.getvalue(), Path(tmp, 'filtered-android.txt').read_text()):
+                self.assertIn('Permission denied', text)
+                self.assertNotIn('secret', text)
 
 
 if __name__ == '__main__':
