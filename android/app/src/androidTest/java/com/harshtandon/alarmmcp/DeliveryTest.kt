@@ -10,6 +10,7 @@ import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import com.harshtandon.alarmmcp.delivery.DeliveryWorker
 import com.harshtandon.alarmmcp.delivery.FINISH
+import com.harshtandon.alarmmcp.delivery.SNAPSHOT
 import com.harshtandon.alarmmcp.delivery.fetchCommands
 import com.harshtandon.alarmmcp.pairing.PairingClient
 import java.io.IOException
@@ -245,15 +246,16 @@ class DeliveryTest {
     assumeTrue(local)
     allowExactAlarms()
     compose.waitUntil(5000) { clock.canScheduleExactAlarms() }
-    val alarms = (context.applicationContext as AgentAlarmApplication).alarms
     val manual = Instant.parse("2099-01-14T01:30:00Z")
     val start = Instant.now()
-    alarms.save(manual)
+    phoneAlarms.save(manual)
+    // The change is noticed while nobody is paired. The driver fails if the list leaves the phone.
+    compose.waitUntil(10_000) { sharing() == WorkInfo.State.SUCCEEDED }
     pair()
     wake(driver("set"))
     assertEquals("confirmed", JSONObject(driver("result")).getString("status"))
 
-    val (first, second) = awaitList(2)
+    val (first, second) = awaitList { it.size == 2 }
     val end = Instant.now()
     assertEquals(manual.toString(), first.getString("scheduled_at"))
     assertFalse(first.has("label"))
@@ -264,6 +266,7 @@ class DeliveryTest {
     for ((alarm, author) in listOf(first to "user", second to assistant)) {
       assertEquals(1, alarm.getInt("revision"))
       assertTrue(alarm.getBoolean("enabled"))
+      assertFalse(alarm.has("snoozed_until"))
       assertEquals(author, alarm.getString("created_by"))
       assertEquals(author, alarm.getString("last_modified_by"))
       assertEquals(author, alarm.getString("last_time_changed_by"))
@@ -271,35 +274,93 @@ class DeliveryTest {
     }
   }
 
+  /** Changes on the phone reach Claude without a wake-up or opening the app. */
   @Test
-  fun anAlarmRemovedWhileTheWorkerIsUnreachableLeavesClaudesListLater() {
+  fun claudeSeesAnEditASnoozeAndATimeoutButNeverRecent() {
     assumeTrue(local)
     allowExactAlarms()
     pair()
     wake(driver("set"))
     assertEquals("confirmed", JSONObject(driver("result")).getString("status"))
-    awaitList(1)
-    driver("offline", "true")
-    val alarms = (context.applicationContext as AgentAlarmApplication).alarms
-    alarms.dismiss(alarms.current.value.map { it.id }.toSet())
-    compose.waitUntil(5000) { airportAlarms() == 0 }
-    assertEquals(1, currentList().getJSONArray("alarms").length())
+    val created = awaitList { it.size == 1 }.single()
+    val id = created.getString("alarm_id")
 
-    driver("offline", "false")
-    // No wake-up or app open: the phone sends the change itself once it can.
-    awaitList(0, timeoutMillis = 90_000)
+    phoneAlarms.edit(id, Instant.parse(created.getString("scheduled_at")), "Station")
+    val edited = awaitList { it.singleOrNull()?.optString("label") == "Station" }.single()
+    assertEquals(2, edited.getInt("revision"))
+    assertEquals("user", edited.getString("last_modified_by"))
+    assertEquals(created.getString("created_by"), edited.getString("last_time_changed_by"))
+
+    assertEquals(setOf(id), phoneAlarms.snooze(setOf(id)))
+    val until = checkNotNull(phoneAlarms.find(id)?.snoozedUntil)
+    val snoozed = awaitList { it.singleOrNull()?.has("snoozed_until") == true }.single()
+    assertEquals(until.toString(), snoozed.getString("snoozed_until"))
+    snoozed.remove("snoozed_until")
+    assertEquals("A snooze changed something else", edited.toString(), snoozed.toString())
+
+    phoneAlarms.miss(setOf(id))
+    awaitList { it.isEmpty() }
+    assertEquals("Station", phoneAlarms.recent.value.single().label)
+    assertFalse(driver("list").contains("Station"))
   }
+
+  @Test
+  fun changesMadeWhileTheWorkerIsUnreachableReachClaudeLater() {
+    assumeTrue(local)
+    allowExactAlarms()
+    pair()
+    wake(driver("set"))
+    assertEquals("confirmed", JSONObject(driver("result")).getString("status"))
+    awaitList { it.size == 1 }
+    val manual = Instant.parse("2099-01-14T01:30:00Z")
+    driver("offline", "true")
+    try {
+      phoneAlarms.dismiss(phoneAlarms.current.value.map { it.id }.toSet())
+      compose.waitUntil(5000) { airportAlarms() == 0 }
+      phoneAlarms.save(manual)
+      assertEquals(manual.toEpochMilli(), clock.nextAlarmClock?.triggerTime)
+      // A failed send waits for its retry.
+      compose.waitUntil(10_000) { sharingAttempts() > 0 && sharing() == WorkInfo.State.ENQUEUED }
+      assertEquals("Airport", listed(currentList()).single().getString("label"))
+    } finally {
+      driver("offline", "false")
+    }
+    // No wake-up or app open: the phone sends the changes itself.
+    val alarm = awaitList(90_000) { it.size == 1 && !it.single().has("label") }.single()
+    assertEquals(manual.toString(), alarm.getString("scheduled_at"))
+    // Nothing more is planned once the list has arrived, so this is not polling.
+    compose.waitUntil(5000) { sharing() == WorkInfo.State.SUCCEEDED }
+  }
+
+  private val phoneAlarms get() = (context.applicationContext as AgentAlarmApplication).alarms
+
+  private fun shareWork() =
+    WorkManager.getInstance(context).getWorkInfosForUniqueWork(SNAPSHOT).get(2, TimeUnit.SECONDS)
+      .singleOrNull()
+
+  private fun sharing() = shareWork()?.state
+
+  private fun sharingAttempts() = shareWork()?.runAttemptCount ?: 0
 
   private fun currentList() = JSONObject(driver("list"))
 
-  private fun awaitList(size: Int, timeoutMillis: Long = 10_000): List<JSONObject> {
-    var list = JSONObject()
-    compose.waitUntil(timeoutMillis) {
-      list = currentList()
-      list.optJSONArray("alarms")?.length() == size && !list.has("warning")
-    }
-    val alarms = list.getJSONArray("alarms")
+  private fun listed(list: JSONObject): List<JSONObject> {
+    val alarms = list.optJSONArray("alarms") ?: return emptyList()
     return (0 until alarms.length()).map(alarms::getJSONObject)
+  }
+
+  /** Waits for a current list, without a warning, that matches. */
+  private fun awaitList(
+    timeoutMillis: Long = 15_000,
+    matches: (List<JSONObject>) -> Boolean,
+  ): List<JSONObject> {
+    var alarms = emptyList<JSONObject>()
+    compose.waitUntil(timeoutMillis) {
+      val list = currentList()
+      alarms = listed(list)
+      !list.isNull("alarms") && !list.has("warning") && matches(alarms)
+    }
+    return alarms
   }
 
   private fun airportAlarms() = alarms("Airport")

@@ -139,6 +139,26 @@ class SnoozeTest {
     assertEquals(airport.scheduledAt, restarted.find(airport.id)?.scheduledAt)
   }
 
+  /** An assistant's request that expects the current revision must stay valid after a snooze. */
+  @Test
+  fun snoozingAndRestoringAreNotChangesToTheAlarm() {
+    val alarms = open {}
+    alarms.answer(airport.copy(createdBy = "g1"))
+    alarms.edit(airport.id, airport.scheduledAt, "Station")
+    val before = checkNotNull(alarms.find(airport.id))
+    now = airport.scheduledAt
+    alarms.receive(airport.id)
+    alarms.snooze(setOf(airport.id))
+    val snoozed = before.copy(snoozedUntil = now.plusSeconds(600))
+    assertEquals(snoozed, alarms.find(airport.id))
+
+    alarms.loseAndRegainAccess { now = now.plusSeconds(60) }
+    assertEquals(snoozed, alarms.find(airport.id))
+    val restarted = open {}
+    restarted.refreshExactAlarmAccess()
+    assertEquals(snoozed, restarted.find(airport.id))
+  }
+
   @Test
   fun oneFailedRestoreDoesNotStopOtherSnoozedAlarms() {
     snoozeBoth()

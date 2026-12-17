@@ -67,6 +67,27 @@ class EditTest {
   }
 
   @Test
+  fun editingRaisesTheRevisionAndRecordsWhoChangedWhat() {
+    val alarms = open()
+    alarms.answer(airport)
+    val created = checkNotNull(alarms.find(airport.id))
+    assertEquals(now, created.lastModifiedAt)
+
+    now = now.plusMillis(500)
+    alarms.edit(airport.id, airport.scheduledAt, "Station")
+    val renamed = created.copy(
+      label = "Station", revision = 2, lastModifiedBy = "user", lastModifiedAt = now,
+    )
+    assertEquals("The assistant still chose the time", "g1", renamed.lastTimeChangedBy)
+    for (opened in listOf(alarms, open())) assertEquals(renamed, opened.find(airport.id))
+
+    val later = now.plusSeconds(7_200)
+    alarms.edit(airport.id, later, "Station")
+    val moved = renamed.copy(scheduledAt = later, revision = 3, lastTimeChangedBy = "user")
+    for (opened in listOf(alarms, open())) assertEquals(moved, opened.find(airport.id))
+  }
+
+  @Test
   fun anEditAndroidRefusesLeavesTheAlarmAndItsSnoozeAsTheyWere() {
     val alarms = open()
     listOf(airport, passport).forEach { alarms.answer(it) }
