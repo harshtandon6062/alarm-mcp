@@ -91,7 +91,23 @@ The editor opens on the clock dial. Tests that type a time first select "Switch 
 
 `EditTest` uses private storage and a controlled clock and scheduler, like `SnoozeTest`. `anEditAndroidRefusesSaysSoAndLeavesTheAlarmSet` instead fills Android's limit on registered alarms, then cancels the extra ones.
 
-These device tests have not run yet. The other device tests have not been repeated since the editor changed and #10 was merged.
+Run on 17 December 2026 on the API 36 software emulator with the en-US locale. The app was the same in both runs: `79ea644` changes only tests.
+
+| Suite | Commit | Passed |
+| --- | --- | ---: |
+| CreateAndEditAlarmTest | `79ea644` | 21 of 21 |
+| EditTest | `b507c12` | 2 of 2 |
+| LocalAlarmTest | `b507c12` | 8 of 8 |
+| SnoozeTest and AlarmDeliveryTest | `b507c12` | 11 of 11 |
+| DeliveryTest | `b507c12` | 9 of 9 |
+| RingingTest, without the ten-minute timeout test | `b507c12` | 7 of 7 |
+| ApprovalTest and ConnectAssistantTest | `b507c12` | 3 of 3 |
+
+`lintDebug` reported no errors. The seven tests about snoozed alarms and refused edits failed on a build without that behaviour. `aTimeStillAheadIsSetForTodayAndAPassedTimeRollsForwardToTomorrow` failed before the editor was written. The other tests in `CreateAndEditAlarmTest` were not run without their behaviour.
+
+The first run found two problems that are now fixed: Material 3 1.4.0's keyboard toggle announced the mode already in use, so the editor has its own, and the status bar icons were white on the light background. It also found checks that could not pass. The dial tests did not wait for the dial to move on to minutes, and two editor tests looked at a text field that the time picker hides. The 24-hour test missed that changing the setting from the shell does not notify the app.
+
+Screenshots of the list, editor, calendar and snoozed alarms were checked in light appearance, and the list and editor also in dark appearance and at 200% text. Text stayed readable, and Cancel and Save stayed above the keyboard. In landscape the dial, date and label need scrolling. TalkBack and a physical phone have not been tested.
 
 ## Remote alarms
 
