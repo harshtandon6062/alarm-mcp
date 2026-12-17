@@ -503,6 +503,10 @@ class CreateAndEditAlarmTest {
   private fun setPhoneZone(id: String) {
     shell("cmd alarm set-timezone $id")
     composeRule.waitUntil(10_000) { ZoneId.systemDefault() == ZoneId.of(id) }
+    // The screen learns the new zone from the zone-changed broadcast, which a slow phone can still
+    // have queued. Wait until it has been delivered so the screen shows times in the new zone.
+    shell("am wait-for-broadcast-barrier")
+    composeRule.waitForIdle()
   }
 
   /** Etc zone names invert the sign, so Etc/GMT-5 is five hours ahead of UTC. */
