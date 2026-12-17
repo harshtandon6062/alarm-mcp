@@ -27,6 +27,8 @@ internal class AlarmStore(directory: File) {
         requestId = item.optString("requestId").takeIf { item.has("requestId") },
         createdBy = item.optString("createdBy", "user"),
         appliedAt = item.optString("appliedAt").takeIf { it.isNotEmpty() }?.let(Instant::parse),
+        snoozedUntil =
+          if (item.has("snoozedUntil")) Instant.ofEpochMilli(item.getLong("snoozedUntil")) else null,
       )
     }
     return Contents(saved, registering)
@@ -44,6 +46,7 @@ internal class AlarmStore(directory: File) {
           .put("requestId", alarm.requestId)
           .put("createdBy", alarm.createdBy)
           .put("appliedAt", alarm.appliedAt?.toString())
+          .putOpt("snoozedUntil", alarm.snoozedUntil?.toEpochMilli())
       )
     }
     alarms.forEach { append(it, false) }

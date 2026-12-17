@@ -13,7 +13,7 @@ class AlarmReceiver internal constructor(private val load: (Context) -> Alarms) 
   override fun onReceive(context: Context, intent: Intent) {
     val alarmId = intent.getStringExtra(EXTRA_ALARM_ID) ?: return
     val alarms = load(context)
-    if (alarms.receive(alarmId) != null) RingingService.ring(context, alarmId)
+    alarms.receive(alarmId)?.let { RingingService.ring(context, it) }
   }
 
   companion object {

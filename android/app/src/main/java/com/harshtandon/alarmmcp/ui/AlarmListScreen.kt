@@ -74,15 +74,17 @@ fun AlarmListScreen(
 
 @Composable
 private fun AlarmRow(alarm: Alarm) {
-  val local = alarm.scheduledAt.atZone(ZoneId.systemDefault())
+  val local = alarm.nextRing.atZone(ZoneId.systemDefault())
   ListItem(
     headlineContent = {
       Text(
-        DateFormat.getTimeFormat(LocalContext.current).format(Date.from(alarm.scheduledAt)),
+        DateFormat.getTimeFormat(LocalContext.current).format(Date.from(alarm.nextRing)),
         style = MaterialTheme.typography.displaySmall,
       )
     },
     overlineContent = alarm.label?.let { label -> { Text(label) } },
     supportingContent = { Text(local.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL))) },
+    trailingContent =
+      if (alarm.snoozedUntil != null) ({ Text(stringResource(R.string.snoozed)) }) else null,
   )
 }

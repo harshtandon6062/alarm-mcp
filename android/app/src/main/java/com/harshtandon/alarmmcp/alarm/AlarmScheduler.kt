@@ -29,7 +29,7 @@ internal class AndroidAlarmScheduler(private val context: Context) : AlarmSchedu
         PendingIntent.FLAG_IMMUTABLE,
       )
     alarmManager.setAlarmClock(
-      AlarmManager.AlarmClockInfo(alarm.scheduledAt.toEpochMilli(), showIntent),
+      AlarmManager.AlarmClockInfo(alarm.nextRing.toEpochMilli(), showIntent),
       ringIntent(alarm.id),
     )
   }
