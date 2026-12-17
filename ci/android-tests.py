@@ -123,15 +123,15 @@ def run_case(name, method, zone):
 
 def alarm_sound_now():
     try:
-        uid = re.search(r'uid:(\d+)', adb('shell', 'cmd', 'package', 'list', 'packages', '-U', PKG))
-        return alarm_sound(adb('shell', 'dumpsys', 'audio'), int(uid.group(1))) if uid else 'not found'
+        uid = re.search(rf'^package:{re.escape(PKG)} uid:(\d+)$', adb('shell', 'cmd', 'package', 'list', 'packages', '-U', PKG), re.M)
+        return alarm_sound(adb('shell', 'dumpsys', 'audio'), int(uid.group(1))) if uid else 'app not listed'
     except (OSError, sp.SubprocessError):
         return 'unavailable'
 
 
 def alarm_sound(dump, uid):
     """How long the app's newest alarm sound played, from the audio service's event log."""
-    stamp = r'(\d\d-\d\d \d\d:\d\d:\d\d:\d{3})'
+    stamp = r'(\d\d-\d\d \d\d:\d\d:\d\d[:.]\d{3})'
     players = re.findall(stamp + rf' new player piid:(\d+) uid/pid:{uid}/\d+ .*usage=USAGE_ALARM', dump)
     if not players:
         return 'not found'
@@ -140,7 +140,7 @@ def alarm_sound(dump, uid):
 
     def moment(text, year=2000):
         # The log has no year. 2000 allows February 29.
-        return datetime.strptime(f'{year}-{text}', '%Y-%m-%d %H:%M:%S:%f')
+        return datetime.strptime(f'{year}-{text[:14]}.{text[15:]}', '%Y-%m-%d %H:%M:%S.%f')
 
     start = next((moment(at) for at, event in events if event == 'started'), None)
     if start is None:

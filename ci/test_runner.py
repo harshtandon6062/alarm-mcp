@@ -155,6 +155,9 @@ class RunnerTest(unittest.TestCase):
                                             .replace('event:released', 'event:idle'), 10154),
                          '600.5 s')
         self.assertEqual(runner.alarm_sound(dump.split('12-18 00:09')[0], 10154), 'still playing')
+        # Newer Android versions put a dot before the milliseconds.
+        dotted = dump.replace(':000 ', '.000 ').replace(':500 ', '.500 ').replace(':600 ', '.600 ').replace(':100 ', '.100 ')
+        self.assertEqual(runner.alarm_sound(dotted, 10154), '600.5 s')
         year_end = dump.replace('12-17 23:59', '12-31 23:59').replace('12-18 00:09', '01-01 00:09')
         self.assertEqual(runner.alarm_sound(year_end, 10154), '600.5 s')
 
@@ -165,7 +168,8 @@ class RunnerTest(unittest.TestCase):
             if 'instrument' in args:
                 return 'FAILURES!!! (secret)'
             if args[:3] == ('shell', 'cmd', 'package'):
-                return 'package:com.harshtandon.alarmmcp uid:10154\n'
+                return ('package:com.harshtandon.alarmmcp.test uid:10155\n'
+                        'package:com.harshtandon.alarmmcp uid:10154\n')
             if args == ('shell', 'dumpsys', 'audio'):
                 return ('12-17 22:01:00:000 new player piid:7 uid/pid:10154/3 type:x'
                         ' attr:AudioAttributes: usage=USAGE_ALARM session:1\n'
