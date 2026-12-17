@@ -312,6 +312,9 @@ class LocalAlarmTest {
 
   private fun chooseTime(time: LocalTime) {
     val hour = time.format(DateTimeFormatter.ofPattern("h"))
+    composeRule
+      .onNodeWithContentDescription("Switch to text input mode for the time input")
+      .performClick()
     composeRule.onNodeWithContentDescription("for hour").performTextReplacement(hour)
     composeRule.onNodeWithContentDescription("for minutes").performTextReplacement("${time.minute}")
     composeRule.onNodeWithText(if (time.hour < 12) "AM" else "PM").performClick()

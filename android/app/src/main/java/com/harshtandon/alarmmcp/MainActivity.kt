@@ -5,6 +5,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.safeDrawingPadding
@@ -23,6 +24,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.harshtandon.alarmmcp.access.AccessGuide
 import com.harshtandon.alarmmcp.access.BlockedBanner
 import com.harshtandon.alarmmcp.access.openExactAlarmSettings
+import com.harshtandon.alarmmcp.alarm.Alarm
 import com.harshtandon.alarmmcp.alarm.SaveResult
 import com.harshtandon.alarmmcp.delivery.fetchCommands
 import com.harshtandon.alarmmcp.pairing.PairingClient
@@ -38,6 +40,8 @@ import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
+    // Keeps the status bar icons readable in light and dark appearance.
+    enableEdgeToEdge()
     super.onCreate(savedInstanceState)
     val alarms = (application as AgentAlarmApplication).alarms
     showRingingScreenWhileAlarmRings()
@@ -46,6 +50,8 @@ class MainActivity : ComponentActivity() {
         val current by alarms.current.collectAsStateWithLifecycle()
         var editing by rememberSaveable { mutableStateOf(false) }
         var guidingAfterSave by rememberSaveable { mutableStateOf(false) }
+        var editingId by rememberSaveable { mutableStateOf<String?>(null) }
+        var saved by remember { mutableStateOf<Alarm?>(null) }
         var problem by remember { mutableStateOf<SaveResult?>(null) }
         val exactAlarmsAllowed by alarms.canScheduleExactAlarms.collectAsStateWithLifecycle()
         LifecycleResumeEffect(Unit) {
@@ -71,9 +77,19 @@ class MainActivity : ComponentActivity() {
         }
         AlarmListScreen(
           alarms = current,
-          onAddAlarm = { editing = true },
+          onAddAlarm = {
+            editingId = null
+            editing = true
+          },
+          onEditAlarm = {
+            editingId = it.id
+            editing = true
+          },
           onConnectAssistant =
             { guidingBeforePairing = true }.takeIf { BuildConfig.WORKER_ORIGIN.isNotEmpty() },
+          // A permission explanation would cover this, so confirm the alarm after it.
+          saved = saved.takeUnless { guidingAfterSave },
+          onSavedShown = { saved = null },
           banner = {
             // With nothing to ring and no assistant to schedule anything, nothing is blocked yet.
             val needed = paired || current.any { it.nextRing.isAfter(Instant.now()) }
@@ -82,14 +98,17 @@ class MainActivity : ComponentActivity() {
         )
         if (editing) {
           AlarmEditor(
+            alarm = current.firstOrNull { it.id == editingId },
             problem =
               problem.takeUnless {
                 it == SaveResult.ExactAlarmAccessRequired && exactAlarmsAllowed
               },
             onAllowExactAlarms = { openExactAlarmSettings() },
-            onSave = { at ->
-              val result = alarms.save(at)
+            onSave = { at, label ->
+              val result =
+                editingId?.let { alarms.edit(it, at, label) } ?: alarms.save(at, label)
               if (result is SaveResult.Saved) {
+                saved = result.alarm
                 editing = false
                 problem = null
                 guidingAfterSave = true
