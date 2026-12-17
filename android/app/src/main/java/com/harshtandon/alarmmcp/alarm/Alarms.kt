@@ -25,7 +25,10 @@ class Alarms internal constructor(
   /** Current alarms, soonest first. */
   val current: StateFlow<List<Alarm>> = state.asStateFlow()
 
-  private val exactAlarms = MutableStateFlow(scheduler.canScheduleExactAlarms())
+  // A permission grant can start the process after Android has discarded every alarm.
+  // Only completed registrations need restoring. Interrupted ones go through answer or schedule.
+  private val restore = mutableSetOf<String>()
+  private val exactAlarms = MutableStateFlow(false)
 
   /** Whether Android lets alarms be scheduled, as of the last [refreshExactAlarmAccess]. */
   val canScheduleExactAlarms: StateFlow<Boolean> = exactAlarms.asStateFlow()
@@ -35,6 +38,7 @@ class Alarms internal constructor(
   init {
     val contents = store.read()
     state.value = contents.saved.sortedBy { it.scheduledAt }
+    contents.saved.mapTo(restore) { it.id }
     contents.registering.associateByTo(registering) { it.id }
     // The app can stop after saving an alarm but before saving its receipt.
     val missing = state.value.filter { it.id !in receipts }.mapNotNull(::receiptFor)
@@ -57,26 +61,35 @@ class Alarms internal constructor(
     Log.e("AgentAlarm", "Alarm registration failed (${failure.javaClass.simpleName})")
   }
 
-  /**
-   * Call when exact alarm access may have changed. Android drops every scheduled ring when the
-   * person withdraws access, so this schedules future alarms again once access returns. Scheduling
-   * an alarm twice replaces its ring. Alarms that came due in the meantime stay silent. Requests
-   * already refused for missing access are not in the list, so they stay refused.
-   */
+  /** The grant broadcast and activity resume can arrive together, in either order. */
   @Synchronized
   fun refreshExactAlarmAccess() {
-    exactAlarms.value = scheduler.canScheduleExactAlarms() && scheduleFutureAlarms()
+    val allowed = try {
+      scheduler.canScheduleExactAlarms()
+    } catch (failure: Exception) {
+      logRegistrationFailure(failure)
+      return
+    }
+    if (!allowed) return accessWithdrawn()
+    exactAlarms.value = true
+    for (alarm in state.value) {
+      if (alarm.id !in restore || !alarm.scheduledAt.isAfter(now())) continue
+      try {
+        // Replace the same Android alarm without changing its original receipt or application time.
+        scheduler.schedule(alarm)
+        restore.remove(alarm.id)
+      } catch (_: SecurityException) {
+        return accessWithdrawn()
+      } catch (failure: Exception) {
+        // Keep this alarm for a later refresh and let the rest ring.
+        logRegistrationFailure(failure)
+      }
+    }
   }
 
-  /** Returns false if the person withdrew access partway through. */
-  private fun scheduleFutureAlarms(): Boolean {
-    val now = Instant.now()
-    return try {
-      state.value.filter { it.scheduledAt.isAfter(now) }.forEach(scheduler::schedule)
-      true
-    } catch (_: SecurityException) {
-      false
-    }
+  private fun accessWithdrawn() {
+    exactAlarms.value = false
+    state.value.mapTo(restore) { it.id }
   }
 
   fun save(scheduledAt: Instant): SaveResult =
@@ -159,6 +172,7 @@ class Alarms internal constructor(
   }
 
   private fun refused(alarm: Alarm): SaveResult {
+    accessWithdrawn()
     discardRegistration(alarm)
     return SaveResult.ExactAlarmAccessRequired
   }
