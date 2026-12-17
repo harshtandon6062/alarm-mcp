@@ -125,12 +125,16 @@ fun PairingScreen(
       }
       pending != null -> ApprovalPrompt(pending.assistant, busy) { allow ->
         submit {
-          withContext(Dispatchers.IO) { client.decide(pending, allow) }
+          try {
+            withContext(Dispatchers.IO) { client.decide(pending, allow) }
+          } finally {
+            // Allow may have reached the Worker even when its reply was lost.
+            if (allow) fetchCommands(context, register = true)
+          }
           approval = null
           code = null
           approved = allow
-          message = if (allow) "" else "Connection cancelled."
-          if (allow) fetchCommands(context, register = true)
+          if (!allow) message = "Connection cancelled."
         }
       }
       else -> {
