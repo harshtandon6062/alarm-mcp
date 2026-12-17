@@ -220,7 +220,8 @@ class Alarms internal constructor(
   }
 
   /**
-   * Changes an alarm's time and label and ends its snooze. Everything else stays, including the
+   * Changes an alarm's time and label, ends its snooze and records the person as the author. Saving
+   * a snoozed alarm moves its scheduled time to the snoozed one. Everything else stays, including the
    * request that created it and that request's receipt, so a repeat cannot undo the edit. An edit
    * that Android refuses changes nothing, and the alarm still rings as it was set.
    */
@@ -229,7 +230,17 @@ class Alarms internal constructor(
     // The alarm may have rung and been dismissed while the person was editing it.
     val existing = find(id) ?: return save(scheduledAt, label)
     if (!scheduledAt.isAfter(now())) return SaveResult.NotInFuture
-    val edited = existing.copy(scheduledAt = scheduledAt, label = label, snoozedUntil = null)
+    val edited =
+      existing.copy(
+        scheduledAt = scheduledAt,
+        label = label,
+        snoozedUntil = null,
+        revision = existing.revision + 1,
+        lastModifiedBy = USER,
+        lastModifiedAt = now(),
+        lastTimeChangedBy =
+          if (scheduledAt == existing.scheduledAt) existing.lastTimeChangedBy else USER,
+      )
     try {
       if (!scheduler.canScheduleExactAlarms()) {
         accessWithdrawn()
@@ -308,6 +319,7 @@ class Alarms internal constructor(
   }
 
   private companion object {
+    const val USER = "user"
     val SNOOZE: Duration = Duration.ofMinutes(10)
     val KEEP_RECENT: Duration = Duration.ofDays(7)
   }

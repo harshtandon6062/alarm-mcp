@@ -84,6 +84,8 @@ private fun shared(alarm: Alarm) =
     .put("revision", alarm.revision)
     .put("enabled", true)
     .put("scheduled_at", alarm.scheduledAt.toString())
+    // JSONObject leaves out a null value.
+    .put("snoozed_until", alarm.snoozedUntil?.toString())
     .put("label", alarm.label)
     .put("created_by", alarm.createdBy)
     .put("last_modified_by", alarm.lastModifiedBy)
