@@ -126,6 +126,24 @@ class AlarmDeliveryTest {
   }
 
   @Test
+  fun restoringAccessAfterProcessDeathRegistersEachAssistantAlarmOnce() {
+    val confirmed = Alarm("confirmed", now.plusSeconds(2), requestId = "r2", createdBy = "grant")
+    val receipt = checkNotNull(open {}.answer(confirmed))
+    interruptRegistration()
+
+    // Android removed the schedule. The grant broadcast starts a fresh process, then the app resumes.
+    val registrations = mutableListOf<String>()
+    val restarted = open { registrations.add(it.id) }
+    restarted.refreshExactAlarmAccess()
+    restarted.refreshExactAlarmAccess()
+
+    assertEquals(listOf(request.id, confirmed.id), registrations)
+    assertEquals(listOf(request.id, confirmed.id), restarted.current.value.map { it.id })
+    assertEquals(receipt, restarted.answer(confirmed))
+    assertEquals(2, restarted.undelivered().size)
+  }
+
+  @Test
   fun aTemporaryRegistrationFailureGivesNoReceiptAndDoesNotStopTheBatch() {
     val alarms = open { if (it.id == request.id) throw IllegalStateException("Limit reached") }
     assertNull(alarms.answer(request))
