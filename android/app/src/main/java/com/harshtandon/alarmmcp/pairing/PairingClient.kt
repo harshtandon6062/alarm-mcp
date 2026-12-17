@@ -91,6 +91,10 @@ internal class PairingClient(
     post("ack", result)
   }
 
+  fun sync(snapshot: JSONObject) {
+    post("sync", snapshot)
+  }
+
   /** The Worker answered and said no. Sending the same thing again would not help. */
   class Refused : IOException("Pairing unavailable")
 

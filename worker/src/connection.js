@@ -73,8 +73,19 @@ export const connection = {
       if (!token) return error(401);
       const installation = await digest(token);
       const commands = env.COMMANDS.getByName(installation);
-      if (["/phone/fetch", "/phone/ack", "/phone/register"].includes(path)) {
+      if (
+        [
+          "/phone/fetch",
+          "/phone/ack",
+          "/phone/register",
+          "/phone/sync",
+        ].includes(path)
+      ) {
         if (!(await commands.authorized())) return error(401);
+        if (path === "/phone/sync")
+          return (await commands.sync(await request.json().catch(() => null)))
+            ? Response.json({ status: "received" })
+            : error(400);
         if (path === "/phone/register")
           return (await commands.register(
             (await request.json().catch(() => null))?.token,

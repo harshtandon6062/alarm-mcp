@@ -12,6 +12,13 @@ data class Alarm(
   val createdBy: String = "user",
   val appliedAt: Instant? = null,
   val snoozedUntil: Instant? = null,
+  /** Goes up by one whenever the person or an assistant changes the alarm. A snooze does not count. */
+  val revision: Int = 1,
+  /** An assistant's grant ID, or "user" for a change made in the app, like the other authors. */
+  val lastModifiedBy: String = createdBy,
+  val lastModifiedAt: Instant = appliedAt ?: Instant.now(),
+  /** Who last changed [scheduledAt]. Changing only the label leaves it alone. */
+  val lastTimeChangedBy: String = createdBy,
 ) {
   /** When the phone rings next, which a snooze postpones past the scheduled time. */
   val nextRing: Instant

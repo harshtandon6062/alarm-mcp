@@ -20,8 +20,12 @@ let dropping = false,
   delivery,
   recovering = false,
   withholding = false,
+  offline = false,
+  leaked = false,
   refusals = 0,
   matching = 0;
+// Phones whose owner allowed an assistant. No other may send its alarms.
+const allowed = new Set();
 const set = (change) =>
   rpc(token, "tools/call", {
     name: "set_alarm",
@@ -68,7 +72,7 @@ const server = createServer(async (req, res) => {
       token = (await exchange(client)).access_token;
       batch = body.toString() === "batch";
       dropping = batch || ["drop", "two"].includes(body.toString());
-      recovering = withholding = false;
+      recovering = withholding = offline = false;
       dropped = delivery = undefined;
       matching = refusals = 0;
       const signal = new Promise((resolve) => {
@@ -108,6 +112,22 @@ const server = createServer(async (req, res) => {
     }
     if (req.url === "/test/result")
       return res.end(JSON.stringify((await result).structuredContent));
+    if (req.url === "/test/list") {
+      if (leaked) throw Error("Alarms left the phone before pairing");
+      const { structuredContent } = await rpc(token, "tools/call", {
+        name: "list_alarms",
+        arguments: {},
+      });
+      return res.end(JSON.stringify(structuredContent));
+    }
+    if (req.url === "/test/offline") {
+      offline = body.toString() === "true";
+      return res.end("ok");
+    }
+    if (offline && req.url.startsWith("/phone/")) {
+      res.writeHead(503);
+      return res.end();
+    }
     if (req.url === "/test/restart") {
       // Lose the original MCP response. The caller only knows the key.
       await result;
@@ -158,6 +178,9 @@ const server = createServer(async (req, res) => {
       res.writeHead(404);
       return res.end();
     }
+    if (req.url === "/phone/allow") allowed.add(req.headers.authorization);
+    if (req.url === "/phone/sync" && !allowed.has(req.headers.authorization))
+      leaked = true;
     if (req.url === "/phone/allow" && dropAllowRequest) {
       dropAllowRequest = false;
       res.writeHead(503);

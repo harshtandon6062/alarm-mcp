@@ -60,6 +60,8 @@ class DeliveryWorker(context: Context, parameters: WorkerParameters) : Worker(co
         val receipt = app.alarms.answer(alarm) ?: continue
         send(receipt)
       }
+      // Confirmations go first because an assistant may be waiting for one.
+      shareAlarmsNow(app, phone)
     }
     if (!interrupted || !phone.paired()) return Result.success()
     if (FINISH in tags) return if (runAttemptCount < 4) Result.retry() else Result.failure()

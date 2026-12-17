@@ -15,20 +15,31 @@ internal class AlarmStore(directory: File) {
   fun read(): Contents {
     if (!file.baseFile.exists()) return Contents(emptyList(), emptyList())
     val json = JSONArray(file.readFully().decodeToString())
+    // Lists saved before alarms had authorship were last written at or after their last change.
+    val writtenAt = Instant.ofEpochMilli(file.baseFile.lastModified())
     val saved = mutableListOf<Alarm>()
     val registering = mutableListOf<Alarm>()
     for (index in 0 until json.length()) {
       val item = json.getJSONObject(index)
       val alarms = if (item.optBoolean("registering")) registering else saved
+      val createdBy = item.optString("createdBy", "user")
+      val appliedAt = item.optString("appliedAt").takeIf { it.isNotEmpty() }?.let(Instant::parse)
       alarms += Alarm(
         id = item.getString("id"),
         scheduledAt = Instant.ofEpochMilli(item.getLong("scheduledAt")),
         label = item.optString("label").takeIf { item.has("label") },
         requestId = item.optString("requestId").takeIf { item.has("requestId") },
-        createdBy = item.optString("createdBy", "user"),
-        appliedAt = item.optString("appliedAt").takeIf { it.isNotEmpty() }?.let(Instant::parse),
+        createdBy = createdBy,
+        appliedAt = appliedAt,
         snoozedUntil =
           if (item.has("snoozedUntil")) Instant.ofEpochMilli(item.getLong("snoozedUntil")) else null,
+        revision = item.optInt("revision", 1),
+        lastModifiedBy = item.optString("lastModifiedBy", createdBy),
+        lastModifiedAt =
+          item.optString("lastModifiedAt").takeIf { it.isNotEmpty() }?.let(Instant::parse)
+            ?: appliedAt
+            ?: writtenAt,
+        lastTimeChangedBy = item.optString("lastTimeChangedBy", createdBy),
       )
     }
     return Contents(saved, registering)
@@ -47,6 +58,10 @@ internal class AlarmStore(directory: File) {
           .put("createdBy", alarm.createdBy)
           .put("appliedAt", alarm.appliedAt?.toString())
           .putOpt("snoozedUntil", alarm.snoozedUntil?.toEpochMilli())
+          .put("revision", alarm.revision)
+          .put("lastModifiedBy", alarm.lastModifiedBy)
+          .put("lastModifiedAt", alarm.lastModifiedAt.toString())
+          .put("lastTimeChangedBy", alarm.lastTimeChangedBy)
       )
     }
     alarms.forEach { append(it, false) }

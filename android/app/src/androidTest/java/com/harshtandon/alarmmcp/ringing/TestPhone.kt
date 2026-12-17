@@ -52,10 +52,14 @@ class TestPhone(private val context: Context) {
     if (!keyguardManager.isDeviceSecure) return
     // Enter the PIN before removing it. Removing it while locked can leave the lock screen stuck.
     device.wakeUp()
-    shell("wm dismiss-keyguard")
-    checkNotNull(device.wait(Until.findObject(By.res("com.android.systemui", "pinEntry")), 10_000)) {
-      "No PIN entry"
-    }
+    // Android drops the request while a closing alarm screen is still uncovering the lock screen.
+    val pinEntry = By.res("com.android.systemui", "pinEntry")
+    val shown =
+      (1..4).any {
+        shell("wm dismiss-keyguard")
+        device.wait(Until.hasObject(pinEntry), 3_000)
+      }
+    check(shown) { "No PIN entry" }
     shell("input text $PIN")
     device.pressEnter()
     waitUntil("the phone unlocks") { !keyguardManager.isKeyguardLocked }

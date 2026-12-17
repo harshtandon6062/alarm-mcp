@@ -2,7 +2,7 @@
 
 These examples define JSON field names and result codes for #1. IDs are abbreviated. Each line in a block is a separate message. Times use UTC on the wire after the Worker resolves the supplied local date, time and zone.
 
-**Milestone 1 availability.** Only `set_alarm` and historical request lookup through `list_alarms` are available. Current snapshots, sync times and alarm authorship in section 2 await #13. External references, `reference_time`, `offset_minutes` and `metadata` await #14. Omit those fields from both the input and the fetched changes in section 1. Sections 3 and 4 describe future tools.
+**Availability.** Only `set_alarm` and `list_alarms` are available. Alarms are always enabled until the phone has a toggle. External references, `reference_time`, `offset_minutes` and `metadata` await #14. Omit those fields from both the input and the fetched changes in section 1. Sections 3 and 4 describe future tools.
 
 ## 1. Set an alarm and confirm it
 
@@ -46,6 +46,12 @@ In the planned snapshot example, the user disables a1. Android advances its revi
 ```
 
 Author IDs are opaque, never credentials. Current alarms are shared across paired assistants on this installation. Request lookups and pending changes require authorization for that request. Never return Recent.
+
+If the person instead snoozes a ringing a1 at 07:00:05 in Kolkata, `snoozed_until` gives its next ring. This field is optional and nullable. Treat null and a missing field alike as not snoozed. `scheduled_at` keeps the original time. A snooze changes neither the revision nor any author or modification field, so requests that expect the current revision stay valid.
+
+```json
+{"alarm_id":"a1","revision":1,"enabled":true,"scheduled_at":"2027-01-15T01:30:00Z","snoozed_until":"2027-01-15T01:40:05Z","label":"Airport","created_by":"g1","last_modified_by":"g1","last_modified_at":"2027-01-14T18:00:12Z","last_time_changed_by":"g1"}
+```
 
 ## 3. Reject a stale update, then accept a fresh one
 
