@@ -49,6 +49,13 @@
         <receiver
             android:name=".ringing.AlarmReceiver"
             android:exported="false" />
+        <receiver
+            android:name=".access.ExactAlarmAccessReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" />
+            </intent-filter>
+        </receiver>
         <service
             android:name=".ringing.RingingService"
             android:exported="false"

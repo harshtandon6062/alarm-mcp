@@ -7,9 +7,80 @@ Needs JDK 17 and the Android 36 SDK, with `ANDROID_HOME` set or `sdk.dir` in `lo
 ./gradlew connectedDebugAndroidTest
 ```
 
-The instrumented tests use a Google Play API 36 emulator. They change exact alarm access, set and remove a screen lock PIN, and clear the app's data, so do not run them on a phone in use. Uninstall the app first: one test needs exact alarm access to start denied.
+The instrumented tests use a Google Play API 36 emulator. They change exact alarm access, set and remove a screen lock PIN, move the clock, and clear the app's data, so do not run them on a phone in use. Uninstall the app first: one test needs exact alarm access to start denied. Remove any `adb reverse` for port 8787, which the pairing tests use.
+
+Tests that withdraw exact alarm access live in `devicetest`, outside the app's process, because Android kills the app when access is withdrawn.
 
 Debug builds pair with the [local Worker](../worker/README.md) at `http://127.0.0.1:8787` after `adb reverse tcp:8787 tcp:8787`. Release builds take `-PworkerOrigin=https://…` and hide Connect assistant without it.
+
+## Checking permissions and pairing (#22)
+
+Install the debug APKs for the app, its instrumentation tests and `devicetest`. Run
+`pairing.ApprovalTest` and `pairing.PairingScreenTest` without forwarding port 8787.
+Run `devicetest.ExactAlarmAccessTest` and `devicetest.PermissionGuidanceTest` with the
+`com.harshtandon.alarmmcp.devicetest/androidx.test.runner.AndroidJUnitRunner` runner.
+
+For assistant alarm recovery, first run the [local delivery check](#local-delivery-check).
+After it confirms the Airport alarm, stop the driver and remove port forwarding. Keep
+the app data and alarm intact. Run the following on the same disposable emulator.
+
+```sh
+adb -s emulator-5554 shell am instrument -w -e assistantAlarm true \
+  -e class com.harshtandon.alarmmcp.devicetest.AssistantAlarmAccessTest \
+  com.harshtandon.alarmmcp.devicetest/androidx.test.runner.AndroidJUnitRunner
+```
+
+The check withdraws access and verifies that Android removes the ring. Allowing access
+again must restore one ring at the confirmed time, even after reopening the app offline.
+`alarm.AlarmDeliveryTest` separately checks that an interrupted registration and a
+confirmed alarm each reach Android once and retain their own receipts.
+
+`alarm.SnoozeTest` checks that returned access restores a snoozed alarm once at its snoozed
+time, that one failed restore leaves the others scheduled, and that an alarm that came due
+without access is not registered late. `ExactAlarmAccessTest` repeats the snooze check with
+Android's own schedule. An alarm that came due without access stays in the list for now.
+#11 will record it as Missed.
+
+| Behaviour | Test method |
+| --- | --- |
+| Explain each missing permission in turn on the first save, after a blocked save is fixed | `PermissionGuidanceTest#theFirstSaveExplainsEachMissingPermissionInTurn` |
+| Keep the alarm when an optional permission is declined, and explain the limitation once | `PermissionGuidanceTest#decliningNotificationsKeepsTheAlarmAndExplainsTheLimitationOnce`, `PermissionGuidanceTest#decliningFullScreenAccessKeepsTheAlarmAndExplainsTheLimitationOnce` |
+| Explain missing permissions before the first connection | `PermissionGuidanceTest#theFirstConnectionExplainsMissingPermissionsBeforePairing` |
+| Show the banner while a saved alarm cannot ring, and clear it once fixed | `ExactAlarmAccessTest#aBannerOffersTheFixWhileASavedAlarmCannotRing` |
+| Restore saved, snoozed and assistant alarms once when access returns | `ExactAlarmAccessTest#allowingExactAlarmsAgainWithTheAppClosedRestoresASavedAlarmOnce`, `ExactAlarmAccessTest#aSnoozedAlarmIsRestoredAtItsSnoozedTimeOnce`, `AssistantAlarmAccessTest` |
+| Never ring late for an alarm that came due without access | `ExactAlarmAccessTest#anAlarmThatCameDueWithoutAccessDoesNotRingLate` |
+| Say an edit was not saved without access, keep what was typed, and save it after the fix | `ExactAlarmAccessTest#anEditWithoutAccessIsKeptUntilThePersonAllowsItAndSavesAgain` |
+| Copy controls, countdown, expiry, regeneration, Allow, Cancel and lost replies | `PairingScreenTest` |
+
+Run on 17 December 2026 at `8fe0815` on the API 36 software emulator. That build combines
+this work with #8, #10 and #18.
+
+| Suite | Passed |
+| --- | ---: |
+| ExactAlarmAccessTest | 5 of 5 |
+| PermissionGuidanceTest | 4 of 4 |
+| AssistantAlarmAccessTest | 1 of 1 |
+| PairingScreenTest | 8 of 8 |
+| ApprovalTest and ConnectAssistantTest | 3 of 3 |
+| AlarmDeliveryTest, SnoozeTest and EditTest | 19 of 19 |
+| DeliveryTest, with the local driver | 12 of 12 |
+| RingingTest, without the ten-minute timeout test | 7 of 7 |
+| LocalAlarmTest | 8 of 8 |
+| CreateAndEditAlarmTest | 21 of 21 |
+| Pairing with the local Worker through OAuth, MCP initialization and the banner (script) | 1 of 1 |
+
+`lintDebug` reported no errors. `RegistrationTest` passed on the JVM.
+
+The tests for restoring a snooze, continuing after one snooze fails to restore, and reporting
+an edit made without access failed on the JVM with Android stubs before their fixes. The
+device tests were not run without the behaviour they check, except for the first restore and
+banner tests, which failed on an earlier build.
+
+Every permission and pairing screen, the banner and the editor's messages were checked in
+light appearance, dark appearance and at 200% text. No text was cut off, contrast was
+readable, and every control was visible or could be reached by scrolling. While access is
+missing, the list still shows "Next alarm in…" below the banner. TalkBack, versions before
+Android 16 and a physical phone have not been tested.
 
 ## Checks for #2
 

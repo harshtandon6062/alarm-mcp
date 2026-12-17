@@ -1,0 +1,16 @@
+<resources>
+    <string name="alarms_blocked">Alarms won’t ring until Android allows Agent Alarm to set exact alarms.</string>
+    <string name="edit_needs_exact_alarms">Your changes were not saved, and this alarm can’t ring. Android must allow Agent Alarm to set exact alarms.</string>
+    <string name="exact_alarms_title">Let alarms ring on time?</string>
+    <string name="exact_alarms_reason">Android must allow Agent Alarm to set exact alarms. Without this, neither you nor an assistant can set one.</string>
+    <string name="exact_alarms_limitation">You can still connect an assistant, but no alarms can be set until you allow exact alarms.</string>
+    <string name="notifications_title">Show alarm notifications?</string>
+    <string name="notifications_reason">A notification lets you snooze or dismiss a ringing alarm from the lock screen or another app.</string>
+    <string name="notifications_limitation">Alarms will still ring. To dismiss one, you’ll need to open Agent Alarm. You can allow notifications later in Android settings.</string>
+    <string name="full_screen_title">Show alarms over the lock screen?</string>
+    <string name="full_screen_reason">Android must allow full-screen notifications for the ringing screen to appear while your phone is locked.</string>
+    <string name="full_screen_limitation">Alarms will still ring and show a notification with Snooze and Dismiss buttons. You can allow full-screen notifications later in Android settings.</string>
+    <string name="continue_action">Continue</string>
+    <string name="open_settings">Open settings</string>
+    <string name="not_now">Not now</string>
+</resources>

@@ -15,6 +15,7 @@ class SnoozeTest {
   private val context = InstrumentationRegistry.getInstrumentation().targetContext
   private val directory = Files.createTempDirectory(context.cacheDir.toPath(), "snooze").toFile()
   private var now = Instant.parse("2099-01-01T00:00:00Z")
+  private var exactAlarmsAllowed = true
   private val airport = Alarm("airport", now.plusSeconds(1), "Airport", requestId = "r1")
   private val passport = Alarm("passport", now.plusSeconds(1), "Take passport", requestId = "r2")
 
@@ -25,7 +26,7 @@ class SnoozeTest {
   /** Opens only what was persisted, as after a restart. */
   private fun open(register: (Alarm) -> Unit): Alarms {
     val scheduler = object : AlarmScheduler {
-      override fun canScheduleExactAlarms() = true
+      override fun canScheduleExactAlarms() = exactAlarmsAllowed
       override fun schedule(alarm: Alarm) = register(alarm)
     }
     return Alarms(
@@ -93,5 +94,83 @@ class SnoozeTest {
       assertTrue(opened.recent.value.isEmpty())
       assertEquals(receipts.toSet(), opened.undelivered().toSet())
     }
+  }
+
+  /** Exact alarm access is withdrawn, which drops every ring, then allowed and noticed twice. */
+  private fun Alarms.loseAndRegainAccess(whileWithdrawn: () -> Unit = {}) {
+    exactAlarmsAllowed = false
+    refreshExactAlarmAccess()
+    whileWithdrawn()
+    exactAlarmsAllowed = true
+    // The grant broadcast and the resumed app each refresh.
+    refreshExactAlarmAccess()
+    refreshExactAlarmAccess()
+  }
+
+  private fun snoozeBoth() {
+    val alarms = open {}
+    listOf(airport, passport).forEach { alarms.answer(it) }
+    now = airport.scheduledAt
+    alarms.snooze(setOf(airport.id, passport.id))
+  }
+
+  @Test
+  fun returnedAccessRestoresASnoozedAlarmOnceAtItsSnoozedTime() {
+    open {}.answer(airport)
+    now = airport.scheduledAt
+    val registered = mutableListOf<Instant>()
+    val alarms = open { registered += it.nextRing }
+    alarms.receive(airport.id)
+    alarms.snooze(setOf(airport.id))
+    val snoozedUntil = now.plusSeconds(600)
+    alarms.refreshExactAlarmAccess()
+    assertEquals("Reopening the app must not repeat the snooze", listOf(snoozedUntil), registered)
+
+    registered.clear()
+    alarms.loseAndRegainAccess { now = now.plusSeconds(300) }
+    assertEquals(listOf(snoozedUntil), registered)
+
+    // Android usually stops the app when access is withdrawn.
+    registered.clear()
+    val restarted = open { registered += it.nextRing }
+    restarted.refreshExactAlarmAccess()
+    restarted.refreshExactAlarmAccess()
+    assertEquals(listOf(snoozedUntil), registered)
+    assertEquals(airport.scheduledAt, restarted.find(airport.id)?.scheduledAt)
+  }
+
+  @Test
+  fun oneFailedRestoreDoesNotStopOtherSnoozedAlarms() {
+    snoozeBoth()
+    var failing = true
+    val registered = mutableListOf<String>()
+    val alarms = open {
+      if (failing && it.id == airport.id) throw IllegalStateException("Limit reached")
+      registered += it.id
+    }
+    alarms.loseAndRegainAccess()
+    assertEquals(listOf(passport.id), registered)
+
+    failing = false
+    alarms.refreshExactAlarmAccess()
+    assertEquals(listOf(passport.id, airport.id), registered)
+  }
+
+  @Test
+  fun alarmsThatCameDueWithoutAccessAreNotRestoredLate() {
+    snoozeBoth()
+    val due = Alarm("due", now.plusSeconds(600), requestId = "r3")
+    val later = Alarm("later", now.plusSeconds(900), requestId = "r4")
+    val registered = mutableListOf<String>()
+    val alarms = open { registered += it.id }
+    listOf(due, later).forEach { alarms.answer(it) }
+    registered.clear()
+
+    alarms.loseAndRegainAccess { now = due.scheduledAt }
+    assertEquals(listOf(later.id), registered)
+
+    registered.clear()
+    open { registered += it.id }.refreshExactAlarmAccess()
+    assertEquals(listOf(later.id), registered)
   }
 }

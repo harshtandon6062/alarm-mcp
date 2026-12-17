@@ -40,6 +40,7 @@ fun AlarmListScreen(
   onConnectAssistant: (() -> Unit)?,
   saved: Alarm?,
   onSavedShown: () -> Unit,
+  banner: @Composable () -> Unit = {},
 ) {
   val clock by rememberPhoneClock()
   val snackbars = remember { SnackbarHostState() }
@@ -71,37 +72,40 @@ fun AlarmListScreen(
     },
     snackbarHost = { SnackbarHost(snackbars) },
   ) { padding ->
-    LazyColumn(
-      modifier = Modifier.fillMaxSize().padding(padding),
-      contentPadding = PaddingValues(bottom = 88.dp),
-    ) {
-      if (alarms.isEmpty()) {
-        item {
-          Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-          ) {
-            Text(stringResource(R.string.empty_alarms), style = MaterialTheme.typography.bodyLarge)
-            if (onConnectAssistant != null) {
-              Text(
-                stringResource(R.string.empty_alarms_assistant),
-                style = MaterialTheme.typography.bodyMedium,
-              )
+    Column(modifier = Modifier.fillMaxSize().padding(padding)) {
+      banner()
+      LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(bottom = 88.dp),
+      ) {
+        if (alarms.isEmpty()) {
+          item {
+            Column(
+              modifier = Modifier.padding(16.dp),
+              verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              Text(stringResource(R.string.empty_alarms), style = MaterialTheme.typography.bodyLarge)
+              if (onConnectAssistant != null) {
+                Text(
+                  stringResource(R.string.empty_alarms_assistant),
+                  style = MaterialTheme.typography.bodyMedium,
+                )
+              }
             }
           }
         }
-      }
-      alarms.firstOrNull { it.nextRing.isAfter(clock.now) }?.let { next ->
-        item {
-          Text(
-            stringResource(R.string.next_alarm, timeUntil(next.nextRing, clock.now)),
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-            style = MaterialTheme.typography.titleMedium,
-          )
+        alarms.firstOrNull { it.nextRing.isAfter(clock.now) }?.let { next ->
+          item {
+            Text(
+              stringResource(R.string.next_alarm, timeUntil(next.nextRing, clock.now)),
+              modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+              style = MaterialTheme.typography.titleMedium,
+            )
+          }
         }
-      }
-      items(alarms, key = { it.id }) { alarm ->
-        AlarmRow(alarm, clock, onEdit = { onEditAlarm(alarm) })
+        items(alarms, key = { it.id }) { alarm ->
+          AlarmRow(alarm, clock, onEdit = { onEditAlarm(alarm) })
+        }
       }
     }
   }

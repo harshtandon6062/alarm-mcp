@@ -33,6 +33,14 @@ class Alarms internal constructor(
   /** Current alarms, including snoozed ones, soonest ring first. */
   val current: StateFlow<List<Alarm>> = state.asStateFlow()
 
+  // A permission grant can start the process after Android has discarded every alarm.
+  // Only completed registrations need restoring. Interrupted ones go through answer or schedule.
+  private val restore = mutableSetOf<String>()
+  private val exactAlarms = MutableStateFlow(false)
+
+  /** Whether Android lets alarms be scheduled, as of the last [refreshExactAlarmAccess]. */
+  val canScheduleExactAlarms: StateFlow<Boolean> = exactAlarms.asStateFlow()
+
   private val recentState = MutableStateFlow(recentStore.read())
 
   /** Alarms that ended in the last seven days, latest first. Older ones go when the next one ends. */
@@ -43,6 +51,7 @@ class Alarms internal constructor(
   init {
     val contents = store.read()
     state.value = contents.saved.sortedBy { it.nextRing }
+    contents.saved.mapTo(restore) { it.id }
     contents.registering.associateByTo(registering) { it.id }
     // The app can stop after saving an alarm but before saving its receipt.
     val missing = state.value.filter { it.id !in receipts }.mapNotNull(::receiptFor)
@@ -65,7 +74,36 @@ class Alarms internal constructor(
     Log.e("AgentAlarm", "Alarm registration failed (${failure.javaClass.simpleName})")
   }
 
-  fun canScheduleExactAlarms(): Boolean = scheduler.canScheduleExactAlarms()
+  /** The grant broadcast and activity resume can arrive together, in either order. */
+  @Synchronized
+  fun refreshExactAlarmAccess() {
+    val allowed = try {
+      scheduler.canScheduleExactAlarms()
+    } catch (failure: Exception) {
+      logRegistrationFailure(failure)
+      return
+    }
+    if (!allowed) return accessWithdrawn()
+    exactAlarms.value = true
+    for (alarm in state.value) {
+      if (alarm.id !in restore || !alarm.nextRing.isAfter(now())) continue
+      try {
+        // Replace the same Android alarm without changing its original receipt or application time.
+        scheduler.schedule(alarm)
+        restore.remove(alarm.id)
+      } catch (_: SecurityException) {
+        return accessWithdrawn()
+      } catch (failure: Exception) {
+        // Keep this alarm for a later refresh and let the rest ring.
+        logRegistrationFailure(failure)
+      }
+    }
+  }
+
+  private fun accessWithdrawn() {
+    exactAlarms.value = false
+    state.value.mapTo(restore) { it.id }
+  }
 
   fun save(scheduledAt: Instant, label: String? = null): SaveResult =
     schedule(Alarm(id = UUID.randomUUID().toString(), scheduledAt = scheduledAt, label = label))
@@ -147,6 +185,7 @@ class Alarms internal constructor(
   }
 
   private fun refused(alarm: Alarm): SaveResult {
+    accessWithdrawn()
     discardRegistration(alarm)
     return SaveResult.ExactAlarmAccessRequired
   }
@@ -182,15 +221,20 @@ class Alarms internal constructor(
     if (!scheduledAt.isAfter(now())) return SaveResult.NotInFuture
     val edited = existing.copy(scheduledAt = scheduledAt, label = label, snoozedUntil = null)
     try {
-      if (!scheduler.canScheduleExactAlarms()) return SaveResult.ExactAlarmAccessRequired
+      if (!scheduler.canScheduleExactAlarms()) {
+        accessWithdrawn()
+        return SaveResult.ExactAlarmAccessRequired
+      }
       // This replaces the alarm's earlier ring, which Android keeps if it refuses the new one.
       scheduler.schedule(edited)
     } catch (_: SecurityException) {
+      accessWithdrawn()
       return SaveResult.ExactAlarmAccessRequired
     } catch (failure: Exception) {
       logRegistrationFailure(failure)
       return SaveResult.SchedulingUnavailable
     }
+    restore.remove(id)
     update(state.value.map { if (it.id == id) edited else it })
     return SaveResult.Saved(edited)
   }
@@ -217,7 +261,12 @@ class Alarms internal constructor(
   /** Moves a saved alarm to its next ring. One failure must not stop the others. */
   private fun reschedule(alarm: Alarm): Boolean =
     try {
-      scheduler.canScheduleExactAlarms().also { if (it) scheduler.schedule(alarm) }
+      scheduler.canScheduleExactAlarms().also {
+        if (it) {
+          scheduler.schedule(alarm)
+          restore.remove(alarm.id)
+        }
+      }
     } catch (failure: Exception) {
       logRegistrationFailure(failure)
       false
