@@ -3,9 +3,6 @@ package com.harshtandon.alarmmcp.delivery
 import android.content.Context
 import androidx.work.Worker
 import androidx.work.WorkerParameters
-import com.google.android.gms.tasks.Tasks
-import com.google.firebase.FirebaseApp
-import com.google.firebase.messaging.FirebaseMessaging
 import com.harshtandon.alarmmcp.AgentAlarmApplication
 import com.harshtandon.alarmmcp.BuildConfig
 import com.harshtandon.alarmmcp.alarm.Alarm
@@ -13,7 +10,6 @@ import com.harshtandon.alarmmcp.alarm.Receipt
 import com.harshtandon.alarmmcp.pairing.PairingClient
 import java.io.IOException
 import java.time.Instant
-import java.util.concurrent.TimeUnit
 import org.json.JSONObject
 
 class DeliveryWorker(context: Context, parameters: WorkerParameters) : Worker(context, parameters) {
@@ -30,12 +26,9 @@ class DeliveryWorker(context: Context, parameters: WorkerParameters) : Worker(co
         if (failure !is PairingClient.Refused) interrupted = true
       }
     }
-    if ("register" in tags && FirebaseApp.getApps(app).isNotEmpty()) {
+    if ("register" in tags) {
       // A token failure must not block fetching work on the current connection.
-      runCatching {
-        val messaging = FirebaseMessaging.getInstance()
-        messaging.isAutoInitEnabled = true
-        val token = Tasks.await(messaging.token, 5, TimeUnit.SECONDS)
+      runCatching { app.pushToken() }.getOrNull()?.let { token ->
         attempt { phone.register(token) }
       }
       if (!phone.paired()) return Result.success()

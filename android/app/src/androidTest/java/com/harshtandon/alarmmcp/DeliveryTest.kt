@@ -6,15 +6,23 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.UiDevice
+import androidx.work.WorkInfo
+import androidx.work.WorkManager
+import com.harshtandon.alarmmcp.delivery.DeliveryWorker
+import com.harshtandon.alarmmcp.delivery.FINISH
+import com.harshtandon.alarmmcp.delivery.fetchCommands
 import com.harshtandon.alarmmcp.pairing.PairingClient
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.time.Instant
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Assume.assumeTrue
@@ -57,6 +65,48 @@ class DeliveryTest {
     val reopened = PairingClient(BuildConfig.WORKER_ORIGIN, context.noBackupFilesDir)
     assertFalse(reopened.approved(request.requestId))
     assertFalse(reopened.paired())
+  }
+
+  @Test
+  fun workManagerRegistersAfterAnInterruptedAllow() {
+    assumeTrue(local)
+    allowExactAlarms()
+    val work = WorkManager.getInstance(context)
+    // Let the activity's initial contact finish while the installation is unpaired.
+    compose.waitUntil(10_000) {
+      val jobs = work.getWorkInfosByTag(DeliveryWorker::class.java.name).get(2, TimeUnit.SECONDS)
+      jobs.isNotEmpty() && jobs.all { it.state.isFinished }
+    }
+    val app = context.applicationContext as AgentAlarmApplication
+    val original = app.pushToken
+    val attempts = AtomicInteger()
+    val phone = PairingClient(BuildConfig.WORKER_ORIGIN, context.noBackupFilesDir)
+    driver("drop-allow-request", phone.start())
+    val approval = checkNotNull(phone.pending())
+    assertThrows(IOException::class.java) { phone.decide(approval, true) }
+    try {
+      app.pushToken = {
+        attempts.incrementAndGet()
+        "local-test"
+      }
+      val started = System.nanoTime()
+      fetchCommands(context, register = true)
+      fun state() = work.getWorkInfosForUniqueWork(FINISH).get(2, TimeUnit.SECONDS)
+        .singleOrNull()?.state
+      // Registration and fetch both receive 401 until the Worker knows about Allow.
+      compose.waitUntil(10_000) { state() == WorkInfo.State.ENQUEUED }
+      assertEquals(1, attempts.get())
+      phone.decide(approval, true)
+      // No fresh contact or push. The original retry must register the token.
+      compose.waitUntil(65_000) { state() == WorkInfo.State.SUCCEEDED }
+      assertTrue(System.nanoTime() - started >= TimeUnit.SECONDS.toNanos(30))
+      assertEquals(2, attempts.get())
+      wake(driver("set"))
+      assertEquals("confirmed", JSONObject(driver("result")).getString("status"))
+      compose.waitUntil(5000) { airportAlarms() == 1 }
+    } finally {
+      app.pushToken = original
+    }
   }
 
   @Test
