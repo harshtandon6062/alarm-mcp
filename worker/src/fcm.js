@@ -27,8 +27,8 @@ async function tokenRejected(response) {
 }
 
 /**
- * Sends one wake-up. Reports when Google will accept another, if it asks us to
- * wait, and whether the token is dead. Other failures are left to the next try.
+ * Sends one wake-up. Reports whether Google accepted it, when it will accept
+ * another, if it asks us to wait, and whether the token is dead. Other failures are left to the next try.
  */
 export async function wakePhone(credentials, token, stillPending) {
   const { client_email, private_key, project_id } = JSON.parse(credentials);
@@ -95,5 +95,5 @@ export async function wakePhone(credentials, token, stillPending) {
       tokenRejected: await tokenRejected(response),
     };
   await response.body?.cancel();
-  return {};
+  return { accepted: true };
 }

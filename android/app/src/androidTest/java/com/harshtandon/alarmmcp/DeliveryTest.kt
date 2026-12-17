@@ -332,6 +332,35 @@ class DeliveryTest {
     compose.waitUntil(5000) { sharing() == WorkInfo.State.SUCCEEDED }
   }
 
+  @Test
+  fun claudeReadingAnOldListGetsThePhonesAnswerInTheSameCall() {
+    assumeTrue(local)
+    allowExactAlarms()
+    pair()
+    val set = driver("set")
+    wake(set)
+    assertEquals("confirmed", JSONObject(driver("result")).getString("status"))
+    val before = awaitList { it.size == 1 }
+    val synced = Instant.parse(currentList().getString("synced_at"))
+    compose.waitUntil(5000) { sharing() == WorkInfo.State.SUCCEEDED }
+
+    // Nothing changes on the phone. Only the push that this read sends makes it answer.
+    val signal = driver("read-later")
+    assertEquals("A read must look like any other wake-up", set, signal)
+    wake(signal)
+    val list = JSONObject(driver("read"))
+    assertFalse(list.has("warning"))
+    assertTrue(Instant.parse(list.getString("synced_at")).isAfter(synced.plusSeconds(60)))
+    assertEquals(before.toString(), listed(list).toString())
+
+    // Without an answer Claude gets the same list, marked as possibly outdated.
+    driver("read-later")
+    val unanswered = JSONObject(driver("read"))
+    assertEquals("This list may be outdated.", unanswered.getString("warning"))
+    assertEquals(list.getString("synced_at"), unanswered.getString("synced_at"))
+    assertEquals(before.toString(), listed(unanswered).toString())
+  }
+
   private val phoneAlarms get() = (context.applicationContext as AgentAlarmApplication).alarms
 
   private fun shareWork() =
