@@ -2,10 +2,13 @@ package com.harshtandon.alarmmcp
 
 import android.Manifest
 import android.app.AlarmManager
+import android.app.PendingIntent
 import android.content.Context
+import android.content.Intent
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollToNodeAction
@@ -23,9 +26,12 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.uiautomator.By
+import androidx.test.uiautomator.Until
 import com.harshtandon.alarmmcp.alarm.Alarm
 import com.harshtandon.alarmmcp.alarm.Alarms
 import com.harshtandon.alarmmcp.alarm.SaveResult
+import com.harshtandon.alarmmcp.ringing.TestPhone
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -311,12 +317,147 @@ class CreateAndEditAlarmTest {
     assertEquals("Leave for the airport", afterRestart.label)
   }
 
+  @Test
+  fun aSnoozedAlarmIsListedAndCountedDownByItsNextRing() {
+    waitForAFreshMinute()
+    haveAlarm(LocalDateTime.now().plusHours(2), "Standup")
+    haveAlarm(LocalDate.now().plusDays(1).atTime(7, 0), "Breakfast")
+
+    val ringsAt = snooze("Breakfast")
+
+    composeRule.onNodeWithText("Next alarm in 10 minutes").assertIsDisplayed()
+    composeRule.onNodeWithText(clockTime(ringsAt)).assertIsDisplayed()
+    composeRule.onNodeWithText("7:00 AM").assertDoesNotExist()
+    val tops =
+      listOf("Breakfast", "Standup").map {
+        composeRule.onNodeWithText(it).fetchSemanticsNode().boundsInRoot.top
+      }
+    assertEquals(tops.sorted(), tops)
+  }
+
+  @Test
+  fun renamingASnoozedAlarmKeepsItsNextRingAndEndsTheSnooze() {
+    haveAlarm(LocalDate.now().plusDays(1).atTime(7, 0), "Breakfast")
+    val ringsAt = snooze("Breakfast")
+
+    composeRule.onNodeWithText("Breakfast").performClick()
+    useKeyboard()
+    assertEditorShows(ringsAt)
+    labelField("Breakfast").performScrollTo().performTextReplacement("Brunch")
+    save()
+
+    composeRule.onNodeWithText("Brunch").assertIsDisplayed()
+    composeRule.onNodeWithText(clockTime(ringsAt)).assertIsDisplayed()
+    composeRule.onNodeWithText("Snoozed").assertDoesNotExist()
+    assertEquals(ringsAt.toEpochMilli(), alarmManager.nextAlarmClock?.triggerTime)
+  }
+
+  @Test
+  fun aNewTimeForASnoozedAlarmReplacesTheSnooze() {
+    haveAlarm(LocalDate.now().plusDays(1).atTime(7, 0), "Breakfast")
+    snooze("Breakfast")
+
+    composeRule.onNodeWithText("Breakfast").performClick()
+    typeTime("7", "25", "PM")
+    save()
+
+    composeRule.onNodeWithText("7:25 PM").assertIsDisplayed()
+    composeRule.onNodeWithText("Snoozed").assertDoesNotExist()
+    assertNextAlarm(LocalDate.now().atTime(19, 25))
+  }
+
+  /** By the time the person presses Snooze, the alarm's own time has passed. */
+  @Test
+  fun anUntouchedEditorFollowsAnAlarmThatRingsAndIsSnoozed() {
+    haveAlarm(LocalDateTime.now().plusSeconds(10), "Breakfast")
+    composeRule.onNodeWithText("Breakfast").performClick()
+    useKeyboard()
+
+    val phone = TestPhone(context)
+    phone.waitForText("Snooze", 30_000).click()
+    phone.waitUntil("the alarm is snoozed") { alarmManager.nextAlarmClock != null }
+    check(phone.device.wait(Until.gone(By.text("Snooze")), 10_000)) { "Still ringing" }
+
+    val ringsAt = Instant.ofEpochMilli(checkNotNull(alarmManager.nextAlarmClock).triggerTime)
+    composeRule.waitUntil(10_000) { composeRule.onNode(hourField(ringsAt)).isDisplayed() }
+    assertEditorShows(ringsAt)
+    save()
+    assertEquals(ringsAt.toEpochMilli(), alarmManager.nextAlarmClock?.triggerTime)
+  }
+
+  /** Reaches Android's limit on registered alarms, which makes it refuse the edit. */
+  @Test
+  fun anEditAndroidRefusesSaysSoAndLeavesTheAlarmSet() {
+    val tomorrow = LocalDate.now().plusDays(1)
+    haveAlarm(tomorrow.atTime(6, 30), "Gym")
+    composeRule.onNodeWithText("6:30 AM").performClick()
+    typeTime("7", "15", "AM")
+
+    val others = registerAlarmsUntilAndroidRefuses()
+    try {
+      save()
+      composeRule
+        .onNodeWithText("Android could not schedule this alarm. Try saving it again later.")
+        .assertExists()
+      assertNextAlarm(tomorrow.atTime(6, 30))
+    } finally {
+      others.forEach(alarmManager::cancel)
+    }
+
+    composeRule.onNodeWithText("Cancel").performClick()
+    composeRule.onNodeWithText("6:30 AM").assertIsDisplayed()
+    composeRule.onNodeWithText("Gym").assertIsDisplayed()
+  }
+
   /** Adds an alarm through the same list the app shows, to keep setup short. */
   private fun haveAlarm(local: LocalDateTime, label: String? = null) {
     val alarms = (context.applicationContext as AgentAlarmApplication).alarms
     val result = alarms.save(local.atZone(ZoneId.systemDefault()).toInstant(), label)
     check(result is SaveResult.Saved) { "Could not add an alarm: $result" }
     composeRule.waitForIdle()
+  }
+
+  /** Snoozes an alarm as the ringing screen does and returns its next ring. */
+  private fun snooze(label: String): Instant {
+    val alarms = (context.applicationContext as AgentAlarmApplication).alarms
+    val id = alarms.current.value.single { it.label == label }.id
+    check(alarms.snooze(setOf(id)) == setOf(id)) { "Could not snooze $label" }
+    composeRule.waitForIdle()
+    composeRule.onNodeWithText("Snoozed").assertIsDisplayed()
+    return Instant.ofEpochMilli(checkNotNull(alarmManager.nextAlarmClock).triggerTime)
+  }
+
+  private fun registerAlarmsUntilAndroidRefuses(): List<PendingIntent> {
+    val added = mutableListOf<PendingIntent>()
+    val at = System.currentTimeMillis() + 7 * 24 * 60 * 60 * 1_000L
+    try {
+      repeat(1_000) {
+        val intent = Intent("com.harshtandon.alarmmcp.test.FILLER").setPackage(context.packageName)
+        val filler = PendingIntent.getBroadcast(context, it, intent, PendingIntent.FLAG_IMMUTABLE)
+        alarmManager.set(AlarmManager.RTC, at, filler)
+        added += filler
+      }
+    } catch (_: IllegalStateException) {
+      return added
+    }
+    added.forEach(alarmManager::cancel)
+    error("Android accepted ${added.size} alarms")
+  }
+
+  private fun clockTime(instant: Instant): String =
+    instant.atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("h:mm a", Locale.US))
+
+  private fun assertEditorShows(instant: Instant) {
+    composeRule.onNode(hourField(instant)).assertIsDisplayed()
+    composeRule.onNode(timeField("for minutes", instant, "mm")).assertIsDisplayed()
+  }
+
+  private fun hourField(instant: Instant) = timeField("for hour", instant, "hh")
+
+  private fun timeField(description: String, instant: Instant, pattern: String): SemanticsMatcher {
+    val local = instant.atZone(ZoneId.systemDefault())
+    return hasContentDescription(description) and
+      hasText(local.format(DateTimeFormatter.ofPattern(pattern)))
   }
 
   /** Leaves time for a check that counts minutes before the clock moves to the next one. */
