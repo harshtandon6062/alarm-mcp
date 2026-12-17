@@ -11,7 +11,11 @@ import org.json.JSONObject
 internal data class Approval(val assistant: String, val requestId: String)
 
 // Blocking calls. Use Dispatchers.IO and the application's noBackupFilesDir.
-internal class PairingClient(private val origin: String, private val directory: File) {
+internal class PairingClient(
+  private val origin: String,
+  private val directory: File,
+  private val connect: (URL) -> HttpURLConnection = { it.openConnection() as HttpURLConnection },
+) {
   private val random = SecureRandom()
 
   init {
@@ -90,7 +94,7 @@ internal class PairingClient(private val origin: String, private val directory: 
   private class CodeInUse : IOException()
 
   private fun post(action: String, body: JSONObject = JSONObject()): JSONObject {
-    val connection = URL("$origin/phone/$action").openConnection() as HttpURLConnection
+    val connection = connect(URL("$origin/phone/$action"))
     try {
       connection.connectTimeout = 10_000
       connection.readTimeout = 10_000
