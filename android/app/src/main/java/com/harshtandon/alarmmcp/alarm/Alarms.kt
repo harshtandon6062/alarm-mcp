@@ -231,7 +231,12 @@ class Alarms internal constructor(
   /** Moves a saved alarm to its next ring. One failure must not stop the others. */
   private fun reschedule(alarm: Alarm): Boolean =
     try {
-      scheduler.canScheduleExactAlarms().also { if (it) scheduler.schedule(alarm) }
+      scheduler.canScheduleExactAlarms().also {
+        if (it) {
+          scheduler.schedule(alarm)
+          restore.remove(alarm.id)
+        }
+      }
     } catch (failure: Exception) {
       logRegistrationFailure(failure)
       false

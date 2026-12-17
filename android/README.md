@@ -35,6 +35,12 @@ again must restore one ring at the confirmed time, even after reopening the app 
 `alarm.AlarmDeliveryTest` separately checks that an interrupted registration and a
 confirmed alarm each reach Android once and retain their own receipts.
 
+`alarm.SnoozeTest` checks that returned access restores a snoozed alarm once at its snoozed
+time, that one failed restore leaves the others scheduled, and that an alarm that came due
+without access is not registered late. `ExactAlarmAccessTest` repeats the snooze check with
+Android's own schedule. An alarm that came due without access currently stays in the list
+because the product spec does not define its outcome.
+
 ## Checks for #2
 
 Run on 15 December 2026 on an API 36 Google Play emulator with software graphics and the en-US 12-hour clock.
