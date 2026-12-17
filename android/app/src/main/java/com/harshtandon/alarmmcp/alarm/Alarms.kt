@@ -173,18 +173,30 @@ class Alarms internal constructor(
   fun find(id: String): Alarm? = state.value.firstOrNull { it.id == id }
 
   /**
-   * Postpones ringing alarms together by ten minutes. Returns false, leaving them unchanged, when
-   * Android no longer allows exact alarms.
+   * Postpones ringing alarms together by ten minutes and returns the IDs it postponed. An alarm
+   * that Android would not ring again on time stays unchanged and must keep ringing.
    */
   @Synchronized
-  fun snooze(ids: Set<String>): Boolean {
-    if (!scheduler.canScheduleExactAlarms()) return false
+  fun snooze(ids: Set<String>): Set<String> {
     val until = now().plus(SNOOZE).truncatedTo(ChronoUnit.MILLIS)
-    val alarms = state.value.map { if (it.id in ids) it.copy(snoozedUntil = until) else it }
-    alarms.filter { it.id in ids }.forEach(scheduler::schedule)
-    update(alarms)
-    return true
+    val snoozed =
+      state.value
+        .filter { it.id in ids }
+        .map { it.copy(snoozedUntil = until) }
+        .filter(::reschedule)
+        .associateBy { it.id }
+    if (snoozed.isNotEmpty()) update(state.value.map { snoozed[it.id] ?: it })
+    return snoozed.keys
   }
+
+  /** Moves a saved alarm to its next ring. One failure must not stop the others. */
+  private fun reschedule(alarm: Alarm): Boolean =
+    try {
+      scheduler.canScheduleExactAlarms().also { if (it) scheduler.schedule(alarm) }
+    } catch (failure: Exception) {
+      logRegistrationFailure(failure)
+      false
+    }
 
   /** Moves alarms the person silenced while they were ringing to Recent. */
   fun dismiss(ids: Set<String>) = finish(ids, Outcome.Completed)

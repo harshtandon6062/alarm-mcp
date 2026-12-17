@@ -23,10 +23,12 @@ import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
+import androidx.core.os.HandlerCompat
 import com.harshtandon.alarmmcp.AgentAlarmApplication
 import com.harshtandon.alarmmcp.R
 import com.harshtandon.alarmmcp.alarm.Alarm
 import java.io.IOException
+import java.time.Instant
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -49,7 +51,7 @@ class RingingService : Service() {
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
     lastStartId = startId
     when (intent?.action) {
-      ACTION_RING -> ring(checkNotNull(intent.getStringExtra(AlarmReceiver.EXTRA_ALARM_ID)))
+      ACTION_RING -> ring(intent, redelivered = flags and START_FLAG_REDELIVERY != 0)
       ACTION_SNOOZE -> snooze()
       ACTION_DISMISS -> dismiss()
     }
@@ -61,16 +63,18 @@ class RingingService : Service() {
     super.onDestroy()
   }
 
-  private fun ring(alarmId: String) {
+  private fun ring(intent: Intent, redelivered: Boolean) {
     val alreadyRinging = ringing.value.isNotEmpty()
-    val alarm = alarms.find(alarmId)
+    val delivered = deliveredAlarm(intent)
+    // The receiver has just confirmed the alarm. After a restart it may have ended already.
+    val alarm = alarms.find(delivered.id) ?: delivered.takeUnless { redelivered }
     if (alarm != null && alarm !in ringing.value) {
       // Android delivers alarms due together in any order, so keep the order of the alarm list.
       val order = alarms.current.value.map { it.id }
       ringingAlarms.value = (ringing.value + alarm).sortedBy { order.indexOf(it.id) }
       // The timeout only counts while the phone is awake, so keep it awake even without a sound.
       wakeLock.acquire(UNATTENDED_MILLIS + 60_000)
-      timeouts.postDelayed({ miss(alarm) }, UNATTENDED_MILLIS)
+      HandlerCompat.postDelayed(timeouts, { miss(alarm) }, alarm, UNATTENDED_MILLIS)
     }
     // Android requires this even when the alarm is gone and there is nothing left to ring.
     ServiceCompat.startForeground(
@@ -85,9 +89,10 @@ class RingingService : Service() {
     player = playAlarmSound()
   }
 
-  /** Without exact alarm access a snooze could not ring on time, so the alarm keeps ringing. */
+  /** An alarm that Android would not ring again on time keeps ringing. */
   private fun snooze() {
-    if (alarms.snooze(ringingIds())) stopRinging()
+    val snoozed = alarms.snooze(ringingIds())
+    stopRinging(ringing.value.filter { it.id in snoozed })
   }
 
   private fun dismiss() {
@@ -99,7 +104,12 @@ class RingingService : Service() {
   private fun miss(alarm: Alarm) {
     alarms.miss(setOf(alarm.id))
     notifyMissedAlarm(this, alarm)
-    val stillRinging = ringing.value - alarm
+    stopRinging(listOf(alarm))
+  }
+
+  private fun stopRinging(ended: List<Alarm>) {
+    ended.forEach { timeouts.removeCallbacksAndMessages(it) }
+    val stillRinging = ringing.value - ended.toSet()
     if (stillRinging.isEmpty()) return stopRinging()
     ringingAlarms.value = stillRinging
     getSystemService(NotificationManager::class.java)
@@ -209,6 +219,8 @@ class RingingService : Service() {
     private const val ACTION_RING = "com.harshtandon.alarmmcp.action.RING"
     private const val ACTION_SNOOZE = "com.harshtandon.alarmmcp.action.SNOOZE"
     private const val ACTION_DISMISS = "com.harshtandon.alarmmcp.action.DISMISS"
+    private const val EXTRA_SCHEDULED_AT = "com.harshtandon.alarmmcp.extra.SCHEDULED_AT"
+    private const val EXTRA_LABEL = "com.harshtandon.alarmmcp.extra.LABEL"
     private const val CHANNEL_ID = "ringing"
     private const val NOTIFICATION_ID = 1
     private const val UNATTENDED_MILLIS = 10 * 60 * 1_000L
@@ -237,13 +249,22 @@ class RingingService : Service() {
     private fun dismissIntent(context: Context) =
       Intent(context, RingingService::class.java).setAction(ACTION_DISMISS)
 
-    fun ring(context: Context, alarmId: String) {
+    fun ring(context: Context, alarm: Alarm) {
       ContextCompat.startForegroundService(
         context,
         Intent(context, RingingService::class.java)
           .setAction(ACTION_RING)
-          .putExtra(AlarmReceiver.EXTRA_ALARM_ID, alarmId),
+          .putExtra(AlarmReceiver.EXTRA_ALARM_ID, alarm.id)
+          .putExtra(EXTRA_SCHEDULED_AT, alarm.scheduledAt.toEpochMilli())
+          .putExtra(EXTRA_LABEL, alarm.label),
       )
     }
+
+    private fun deliveredAlarm(intent: Intent) =
+      Alarm(
+        id = checkNotNull(intent.getStringExtra(AlarmReceiver.EXTRA_ALARM_ID)),
+        scheduledAt = Instant.ofEpochMilli(intent.getLongExtra(EXTRA_SCHEDULED_AT, 0)),
+        label = intent.getStringExtra(EXTRA_LABEL),
+      )
   }
 }

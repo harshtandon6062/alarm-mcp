@@ -85,7 +85,7 @@ class SnoozeTest {
     }
     val receipts = listOf(airport, passport).map { checkNotNull(alarms.answer(it)) }
     now = airport.scheduledAt
-    alarms.snooze(setOf(airport.id, passport.id))
+    assertEquals(setOf(passport.id), alarms.snooze(setOf(airport.id, passport.id)))
 
     for (opened in listOf(alarms, open { fail("Nothing is being registered") })) {
       assertNull("A failed snooze must not promise a ring", opened.find(airport.id)?.snoozedUntil)
