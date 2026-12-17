@@ -6,6 +6,7 @@ import java.time.Instant
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** Editing alarms that are snoozed or that Android will not register again. */
@@ -93,5 +94,29 @@ class EditTest {
 
     now = before.first().nextRing
     assertEquals("Airport", alarms.receive(airport.id)?.label)
+  }
+
+  /** Android drops every ring when the person withdraws exact alarm access. */
+  @Test
+  fun anEditWithoutAccessReportsItAndReturnedAccessRestoresTheUnchangedAlarm() {
+    val alarms = open()
+    alarms.answer(passport)
+    alarms.refreshExactAlarmAccess()
+    phone.allowed = false
+    phone.rings.clear()
+
+    val changed = now.plusSeconds(7_200)
+    assertEquals(
+      SaveResult.ExactAlarmAccessRequired,
+      alarms.edit(passport.id, changed, "Changed"),
+    )
+    assertEquals(false, alarms.canScheduleExactAlarms.value)
+
+    phone.allowed = true
+    alarms.refreshExactAlarmAccess()
+    assertEquals(mapOf(passport.id to passport.scheduledAt), phone.rings)
+
+    assertTrue(alarms.edit(passport.id, changed, "Changed") is SaveResult.Saved)
+    assertEquals(mapOf(passport.id to changed), phone.rings)
   }
 }

@@ -85,6 +85,30 @@ class ExactAlarmAccessTest {
     }
   }
 
+  @Test
+  fun anEditWithoutAccessIsKeptUntilThePersonAllowsItAndSavesAgain() {
+    val ringsAt = saveAlarm()
+    phone.denyExactAlarms()
+    phone.openApp()
+    phone.tap("Edit alarm")
+    phone.type("Airport")
+    phone.tap("Save")
+    phone.see("Your changes were not saved")
+    phone.see("Airport")
+    phone.tap("Allow exact alarms")
+    phone.allowInSettings()
+
+    phone.waitUntilGone("Your changes were not saved")
+    waitUntil("the unchanged alarm is restored") { phone.nextAlarm() == ringsAt }
+    phone.see("Airport")
+    phone.tap("Save")
+    phone.waitUntilGone("Edit alarm")
+    phone.see("Airport")
+    assertEquals(ringsAt, phone.nextAlarm())
+    assertEquals(1, phone.scheduledRings())
+    assertFalse(phone.shows(BLOCKED))
+  }
+
   /** Saves the editor's suggested time, about an hour from now. */
   private fun saveAlarm(): Long {
     phone.openApp()
