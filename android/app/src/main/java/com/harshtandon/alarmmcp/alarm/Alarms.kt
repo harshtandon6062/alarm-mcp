@@ -1,6 +1,7 @@
 package com.harshtandon.alarmmcp.alarm
 
 import android.content.Context
+import android.util.Log
 import java.time.Duration
 import java.time.Instant
 import java.time.temporal.ChronoUnit
@@ -15,17 +16,19 @@ class Alarms internal constructor(
   private val recentStore: RecentStore,
   private val scheduler: AlarmScheduler,
   private val receiptStore: ReceiptStore,
+  private val now: () -> Instant = Instant::now,
 ) {
   constructor(
     context: Context
   ) : this(
     AlarmStore(context.filesDir),
     RecentStore(context.filesDir),
-    AlarmScheduler(context),
+    AndroidAlarmScheduler(context),
     ReceiptStore(context.filesDir),
   )
 
-  private val state = MutableStateFlow(store.read().sortedBy { it.nextRing })
+  private val state = MutableStateFlow<List<Alarm>>(emptyList())
+  private val registering = mutableMapOf<String, Alarm>()
 
   /** Current alarms, including snoozed ones, soonest ring first. */
   val current: StateFlow<List<Alarm>> = state.asStateFlow()
@@ -38,9 +41,28 @@ class Alarms internal constructor(
   private val receipts = receiptStore.read().associateByTo(mutableMapOf()) { it.alarmId }
 
   init {
+    val contents = store.read()
+    state.value = contents.saved.sortedBy { it.nextRing }
+    contents.registering.associateByTo(registering) { it.id }
     // The app can stop after saving an alarm but before saving its receipt.
     val missing = state.value.filter { it.id !in receipts }.mapNotNull(::receiptFor)
     if (missing.isNotEmpty()) keep(missing)
+    // Replacing the same PendingIntent is safe on either side of a process death.
+    // Once due, only an actual broadcast can prove that Android registered it.
+    for (alarm in contents.registering) {
+      if (!alarm.scheduledAt.isAfter(now())) continue
+      try {
+        if (alarm.requestId != null) answer(alarm) else schedule(alarm)
+      } catch (failure: Exception) {
+        // One interrupted registration must not prevent opening the list or ringing another alarm.
+        logRegistrationFailure(failure)
+      }
+    }
+  }
+
+  private fun logRegistrationFailure(failure: Exception) {
+    // Android exception messages may contain the alarm's private details.
+    Log.e("AgentAlarm", "Alarm registration failed (${failure.javaClass.simpleName})")
   }
 
   fun canScheduleExactAlarms(): Boolean = scheduler.canScheduleExactAlarms()
@@ -50,7 +72,7 @@ class Alarms internal constructor(
 
   /**
    * Applies an assistant's request once. A repeat gets the first receipt, even after the alarm is
-   * gone. Returns null when the alarm's time has passed.
+   * gone. Returns null after the deadline or when Android could not register the alarm.
    */
   @Synchronized
   internal fun answer(request: Alarm): Receipt? {
@@ -63,7 +85,7 @@ class Alarms internal constructor(
       when (val result = schedule(request)) {
         is SaveResult.Saved -> Receipt(requestId, request.id, result.alarm.appliedAt)
         SaveResult.ExactAlarmAccessRequired -> Receipt(requestId, request.id, appliedAt = null)
-        SaveResult.NotInFuture -> return null
+        SaveResult.NotInFuture, SaveResult.SchedulingUnavailable -> return null
       }
     keep(listOf(receipt))
     return receipt
@@ -89,18 +111,63 @@ class Alarms internal constructor(
   @Synchronized
   private fun schedule(alarm: Alarm): SaveResult {
     val scheduledAt = alarm.scheduledAt
-    if (!scheduledAt.isAfter(Instant.now())) return SaveResult.NotInFuture
-    if (!scheduler.canScheduleExactAlarms()) return SaveResult.ExactAlarmAccessRequired
-    // Schedule first so that a failure can never leave a listed alarm that will not ring.
-    val saved = if (alarm.requestId != null) alarm.copy(appliedAt = Instant.now()) else alarm
-    if (saved.appliedAt?.isBefore(scheduledAt) == false) return SaveResult.NotInFuture
+    if (!scheduledAt.isAfter(now())) return SaveResult.NotInFuture
+    val allowed = try {
+      scheduler.canScheduleExactAlarms()
+    } catch (failure: Exception) {
+      logRegistrationFailure(failure)
+      return SaveResult.SchedulingUnavailable
+    }
+    if (!allowed) return refused(alarm)
+    val saved = if (alarm.requestId != null) alarm.copy(appliedAt = now()) else alarm
+    // Persist the identity before Android can fire. Do not list it or infer a
+    // successful receipt from an interrupted registration.
+    val recovering = saved.id in registering
+    if (!recovering) {
+      store.write(state.value, registering.values + saved)
+      registering[saved.id] = saved
+    }
+    if (!scheduledAt.isAfter(now())) {
+      if (!recovering) discardRegistration(saved)
+      return SaveResult.NotInFuture
+    }
     try {
       scheduler.schedule(saved)
     } catch (_: SecurityException) {
-      return SaveResult.ExactAlarmAccessRequired
+      return refused(saved)
+    } catch (failure: Exception) {
+      logRegistrationFailure(failure)
+      // A previous attempt may already have registered the alarm. Keep its
+      // record for another restart or broadcast. A new request can be redelivered.
+      if (!recovering) discardRegistration(saved)
+      return SaveResult.SchedulingUnavailable
     }
-    update(state.value + saved)
+    registered(saved)
     return SaveResult.Saved(saved)
+  }
+
+  private fun refused(alarm: Alarm): SaveResult {
+    discardRegistration(alarm)
+    return SaveResult.ExactAlarmAccessRequired
+  }
+
+  private fun discardRegistration(alarm: Alarm) {
+    if (registering.remove(alarm.id) != null) store.write(state.value, registering.values)
+  }
+
+  private fun registered(alarm: Alarm) {
+    update(state.value + alarm, registering.values.filterNot { it.id == alarm.id })
+    registering.remove(alarm.id)
+  }
+
+  /** A receiver on the main thread must wait for a background registration to finish. */
+  @Synchronized
+  internal fun receive(id: String): Alarm? {
+    find(id)?.let { return it }
+    val interrupted = registering[id] ?: return null
+    registered(interrupted)
+    receiptFor(interrupted)?.let { keep(listOf(it)) }
+    return interrupted
   }
 
   fun find(id: String): Alarm? = state.value.firstOrNull { it.id == id }
@@ -112,7 +179,7 @@ class Alarms internal constructor(
   @Synchronized
   fun snooze(ids: Set<String>): Boolean {
     if (!scheduler.canScheduleExactAlarms()) return false
-    val until = Instant.now().plus(SNOOZE).truncatedTo(ChronoUnit.MILLIS)
+    val until = now().plus(SNOOZE).truncatedTo(ChronoUnit.MILLIS)
     val alarms = state.value.map { if (it.id in ids) it.copy(snoozedUntil = until) else it }
     alarms.filter { it.id in ids }.forEach(scheduler::schedule)
     update(alarms)
@@ -127,20 +194,20 @@ class Alarms internal constructor(
 
   @Synchronized
   private fun finish(ids: Set<String>, outcome: Outcome) {
-    val now = Instant.now()
+    val endedAt = now()
     val (finished, remaining) = state.value.partition { it.id in ids }
     val kept =
-      recentState.value.filter { it.id !in ids && it.endedAt.isAfter(now.minus(KEEP_RECENT)) }
-    val recent = finished.map { RecentAlarm(it.id, it.scheduledAt, it.label, outcome, now) } + kept
+      recentState.value.filter { it.id !in ids && it.endedAt.isAfter(endedAt.minus(KEEP_RECENT)) }
+    val recent = finished.map { RecentAlarm(it.id, it.scheduledAt, it.label, outcome, endedAt) } + kept
     // Record the outcome first so that a failure can never lose the alarm from both lists.
     recentStore.write(recent)
     recentState.value = recent
     update(remaining)
   }
 
-  private fun update(alarms: List<Alarm>) {
+  private fun update(alarms: List<Alarm>, pending: Collection<Alarm> = registering.values) {
     val sorted = alarms.sortedBy { it.nextRing }
-    store.write(sorted)
+    store.write(sorted, pending)
     state.value = sorted
   }
 
@@ -154,6 +221,8 @@ sealed interface SaveResult {
   data class Saved(val alarm: Alarm) : SaveResult
 
   data object NotInFuture : SaveResult
+
+  data object SchedulingUnavailable : SaveResult
 
   data object ExactAlarmAccessRequired : SaveResult
 }

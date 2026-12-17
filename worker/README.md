@@ -41,6 +41,7 @@ Use the same origin for the Worker’s `ORIGIN` binding. The committed Wrangler 
 - Each installation generates a random 256-bit bearer key per origin. The Worker derives the installation ID by hashing the key. Future phone endpoints must use the same derivation. The key survives app restarts and stays out of backups.
 - The phone generates six random decimal digits. A SQLite Durable Object reserves them for five minutes and claims them atomically. Regeneration invalidates the earlier request. Five incorrect suffix guesses for the same three-digit prefix lock matching waiting codes until regeneration or expiry. This can also affect another waiting phone with the same prefix. Code generation, authorization and entry each have a limit of 25 attempts per source per minute.
 - The browser uses dynamic client registration, S256 PKCE and the [Claude connector callback](https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp). The phone checks for a pending request on demand. Allow authorizes one browser completion. Cancel denies it. The browser must return to Claude to complete OAuth.
+- The initial refresh lifetime is 90 days. Each successful refresh starts a new 90-day window. Ordinary tool calls with an existing access token leave it unchanged. This is a configurable default for the owner to revisit. Set `refreshTokenTTL` and `refreshTokenIdleTTL` together in `src/index.js`. Client registrations last twice that long (180 days) because the provider renews them on token exchange only in their second half. That leaves a full idle window before renewal becomes necessary.
 - OAuth records live in Workers KV. MCP handlers receive verified `ctx.props.installation_id` and `ctx.props.grant_id`. Use these for authorization on every tool call. Identifiers in initialization metadata are opaque and carry no authority. The pairing code never authenticates a phone or MCP request.
 
 ## Remote scheduling
@@ -54,6 +55,19 @@ The Worker stores one request per grant and key in the installation's SQLite Dur
 Use the same Firebase project for the Android registration and the sender. Enable the [FCM HTTP v1 API](https://firebase.google.com/docs/cloud-messaging/send/v1-api) and authorize a service account to send messages. Supply the service account JSON as a Worker secret named `FCM_SERVICE_ACCOUNT` outside the repository. The sender reads `project_id`, `client_email` and the PKCS#8 `private_key`. It never sends these credentials to the app. Without this secret or a registered device token, requests remain available for authenticated fetch.
 
 Configure both SQLite bindings, OAuth KV and an HTTPS origin before using a hosted connector. The local Android driver runs separately from Wrangler and must only bind to loopback.
+
+### Hosted deployment
+
+Keep account-specific values in the ignored `wrangler.live.jsonc`. Copy `wrangler.jsonc`, then set `ORIGIN` to the public HTTPS address, `workers_dev` to true, `preview_urls` to false and the `OAUTH_KV` ID to the hosted namespace. The committed file stays limited to loopback. Pass `--config wrangler.live.jsonc` to every hosted command and supply the service account on stdin.
+
+```sh
+npx wrangler deploy --config wrangler.live.jsonc
+npx wrangler secret put FCM_SERVICE_ACCOUNT --config wrangler.live.jsonc < path/to/service-account.json
+```
+
+The account needs a `workers.dev` subdomain first. Its name is shared by every Worker in the account and appears in the connector URL.
+
+The [unattended Claude runs](../android/README.md#unattended-claude-runs-6) used this setup. `test/drop-ack.js` is the temporary entry point for the lost-acknowledgement check. It drops one applied confirmation per phone until the `DROP_ACK_UNTIL` instant and adds no routes. Restore `src/index.js` straight after using it.
 
 ### Checks for #4
 
