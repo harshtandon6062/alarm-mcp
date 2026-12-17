@@ -38,6 +38,11 @@ jobs:
         run: |
           set -eu
           sudo chown "$(id -u)" /dev/kvm
+          # The Play image needs about 7.4 GB for userdata; the hosted image leaves about 7 GB free.
+          # Remove preinstalled toolchains this job never uses (not the Android SDK itself).
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/local/share/boost \
+            /opt/hostedtoolcache/CodeQL /usr/share/swift "$ANDROID_HOME/ndk"
+          df -h / | tail -1
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
           printf '%s\n' "$ANDROID_HOME/cmdline-tools/latest/bin" "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
           command -v sdkmanager avdmanager
@@ -51,6 +56,7 @@ jobs:
           # avdmanager follows XDG_CONFIG_HOME on hosted runners but the emulator reads ~/.android, so pin both.
           export ANDROID_AVD_HOME="$HOME/.android/avd"
           mkdir -p "$ANDROID_AVD_HOME"
+          df -h "$ANDROID_AVD_HOME" | tail -1
           echo no | avdmanager create avd -n alarm-ci -k 'system-images;android-36;google_apis_playstore;x86_64' --device pixel_6
           "$ANDROID_HOME/emulator/emulator" -avd alarm-ci -port 5554 -no-window -no-audio -no-snapshot -no-boot-anim -no-metrics -gpu swiftshader -feature -Vulkan -accel on -cores 2 -memory 2048 > "$RUNNER_TEMP/emulator.log" 2>&1 &
           pid=$!
