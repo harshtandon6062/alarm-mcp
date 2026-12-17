@@ -118,11 +118,19 @@ class RunnerTest(unittest.TestCase):
     def test_diagnostics_name_the_window_in_front(self):
         with tempfile.TemporaryDirectory() as tmp:
             output = io.StringIO()
-            replies = ['ANR in com.android.systemui', 'mCurrentFocus=Window{1 u0 com.android.systemui}']
+            replies = ['ANR in com.android.systemui', 'mCurrentFocus=Window{1 u0 com.android.systemui}',
+                       '  mInputShown=true secret']
             with patch.dict(os.environ, RUNNER_TEMP=tmp), contextlib.redirect_stdout(output), \
                     patch.object(runner, 'adb', side_effect=replies):
                 runner.diagnostics()
             self.assertIn('Focus com.android.systemui', output.getvalue())
+            self.assertIn('Keyboard shown', output.getvalue())
+            self.assertNotIn('secret', output.getvalue())
+
+    def test_the_keyboard_is_reported_as_shown_hidden_or_unknown(self):
+        self.assertEqual(runner.keyboard('mServedView=x\n  mInputShown=true'), 'shown')
+        self.assertEqual(runner.keyboard('mInputShown=false'), 'hidden')
+        self.assertEqual(runner.keyboard(''), 'unknown')
 
 
 if __name__ == '__main__':

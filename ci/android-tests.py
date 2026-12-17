@@ -136,6 +136,12 @@ def focus(dump):
     return re.sub(r'[^\w .:/$-]', '?', found[1])[:120]
 
 
+def keyboard(dump):
+    # A keyboard left open can sit over a system dialog that a test needs to tap.
+    found = re.search(r'mInputShown=(true|false)', dump)
+    return {'true': 'shown', 'false': 'hidden'}.get(found and found[1], 'unknown')
+
+
 def diagnostics():
     directory = Path(os.environ['RUNNER_TEMP'])
     log = directory / 'emulator.log'
@@ -150,6 +156,10 @@ def diagnostics():
         lines.append('Focus ' + focus(adb('shell', 'dumpsys', 'window', 'displays', timeout=10)))
     except (OSError, sp.SubprocessError):
         lines.append('Focus unavailable')
+    try:
+        lines.append('Keyboard ' + keyboard(adb('shell', 'dumpsys', 'input_method', timeout=10)))
+    except (OSError, sp.SubprocessError):
+        lines.append('Keyboard unavailable')
     with (directory / 'filtered-android.txt').open('a') as out:
         print(*lines, sep='\n', file=out)
     # Artifacts may be unreadable to the reviewer, so the filtered lines also go to the job log.

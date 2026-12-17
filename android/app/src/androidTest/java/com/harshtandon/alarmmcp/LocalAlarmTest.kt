@@ -8,6 +8,7 @@ import android.content.Intent
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
+import android.view.accessibility.AccessibilityWindowInfo
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -261,15 +262,26 @@ class LocalAlarmTest {
   }
 
   private fun declineNotifications() {
+    // The time was typed, so the keyboard was open. A tap on Android's request lands on the
+    // keyboard instead if it is still closing.
+    waitUntil("the keyboard closes") { !keyboardIsShown() }
     composeRule.onNodeWithText("Continue").performClick()
     val decline = By.res("com.android.permissioncontroller", "permission_deny_button")
-    checkNotNull(device.wait(Until.findObject(decline), 10_000)) { "No notification request" }.click()
+    val button = checkNotNull(device.wait(Until.findObject(decline), 10_000)) { "No notification request" }
+    device.waitForIdle()
+    check(!keyboardIsShown()) { "The keyboard covers the notification request" }
+    button.click()
     check(device.wait(Until.gone(decline), 5_000)) { "The notification request stayed open" }
-    composeRule.waitUntil(5_000) {
+    composeRule.waitUntil(10_000) {
       composeRule.onAllNodesWithText("OK").fetchSemanticsNodes().isNotEmpty()
     }
     composeRule.onNodeWithText("OK").performClick()
   }
+
+  private fun keyboardIsShown(): Boolean =
+    InstrumentationRegistry.getInstrumentation().uiAutomation.windows.any {
+      it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD
+    }
 
   private fun lockPhone() {
     shell("locksettings set-pin $PIN")
