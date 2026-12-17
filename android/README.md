@@ -74,22 +74,26 @@ Interrupted registrations can remain in `alarms.json` after their deadline. Only
 
 #### Device checks on 17 December 2026
 
-All attempts used the Android and Worker sources from `9d55dc9`. The two sessions that reached instrumentation ran at `db33968` and `75aa6a8`. Only this README changed between revisions. The installed app and test APK hashes matched the previously built APKs.
+All 28 methods passed on the API 36 emulator. The three sessions that reached instrumentation ran at `db33968`, `75aa6a8` and `57b4494`. Only this README changed since the build at `9d55dc9`. The installed app and test APK hashes matched that build.
 
-| Suite | Planned | Passed | Failed | Interrupted | Not run |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| AlarmDeliveryTest | 8 | 8 | 0 | 0 | 0 |
-| DeliveryTest | 9 | 8 | 0 | 1 | 0 |
-| LocalAlarmTest | 8 | 0 | 0 | 0 | 8 |
-| ApprovalTest | 2 | 0 | 0 | 0 | 2 |
-| ConnectAssistantTest | 1 | 0 | 0 | 0 | 1 |
-| **Total** | **28** | **16** | **0** | **1** | **11** |
+| Suite | Passed | Planned |
+| --- | ---: | ---: |
+| AlarmDeliveryTest | 8 | 8 |
+| DeliveryTest | 9 | 9 |
+| LocalAlarmTest | 8 | 8 |
+| ApprovalTest | 2 | 2 |
+| ConnectAssistantTest | 1 | 1 |
+| **Total** | **28** | **28** |
 
-All 16 completed methods have individual instrumentation and logcat records. No tests changed. The remaining 12 checks are `DeliveryTest#aFailedRequestStaysFailedAfterThePersonAllowsExactAlarms` (start with exact alarm access denied), all eight local alarm tests, both approval tests and the connection screen test.
+Each method has a passing instrumentation result and a logcat record. No tests changed or failed. Only methods interrupted before a verdict were restarted.
+
+**10:12:35.222 to 10:17:16.750 IST.** All 12 remaining methods passed. `DeliveryTest#aFailedRequestStaysFailedAfterThePersonAllowsExactAlarms` started with exact alarm access denied. Granting access later left the request failed and scheduled no alarm. All eight local checks passed, including ringing despite a failed registration on restart, ringing and dismissing while locked, and dismissing in the open app without notification access. Both approval checks and the connection screen check passed.
+
+The emulator ran with host audio disabled and shut down normally. The charger stayed connected. Available memory fell to 7.51 GiB, memory PSI `some avg10` stayed at 0%, and swap use rose from 135.8 to 363.1 MiB. Package temperature briefly reached 97 °C. The only kernel message during the run and five-minute cooldown was a single KVM `Unhandled WRMSR` at boot.
 
 **00:19:46.869 to 00:21:18.332 IST.** The AVD booted without another wipe using KVM and SwiftShader with host audio and Vulkan disabled. All eight alarm delivery checks passed. Five end-to-end checks passed for duplicate wake-ups, cancellation after an unsent Allow, loss of the Allow reply, confirmation after a force-stop and a batch whose first acknowledgement failed. The watchdog interrupted `DeliveryTest#anAlarmIsRemovedAfterItsConfirmationIsLost` when swap use rose by 304.2 MiB, exceeding the 256 MiB gain limit.
 
-**00:28:39.928 to 00:29:50.376 IST.** The final session used the same emulator settings. The interrupted method passed from a clean app state. Its force-stop follow-up and resending a lost confirmation without redelivery also passed. While the exact-access failure check was running, swap use rose from 187,464 to 551,152 KiB. The same sample exceeded both the 450 MiB total and 256 MiB gain limits. The watchdog shut down the emulator before that method returned a result. No further tests ran.
+**00:28:39.928 to 00:29:50.376 IST.** The second overnight instrumentation session used the same emulator settings. The interrupted method passed from a clean app state. Its force-stop follow-up and resending a lost confirmation without redelivery also passed. While the exact-access failure check was running, swap use rose from 187,464 to 551,152 KiB. The same sample exceeded both the 450 MiB total and 256 MiB gain limits. The watchdog shut down the emulator before that method returned a result. No further tests ran overnight.
 
 **Earlier attempt.** At `9d55dc9`, both debug APKs built and installed on the wiped API 36 emulator with KVM, SwiftShader, Vulkan disabled and host audio disabled. The emulator booted in 26 seconds. The watchdog shut it down during setup for the first method, `AlarmDeliveryTest#receiverSeesAnAlarmThatFiresDuringRegistration`, before instrumentation began.
 
