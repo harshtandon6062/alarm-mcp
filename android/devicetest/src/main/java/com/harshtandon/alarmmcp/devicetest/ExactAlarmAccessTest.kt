@@ -64,6 +64,26 @@ class ExactAlarmAccessTest {
     }
   }
 
+  @Test
+  fun aSnoozedAlarmIsRestoredAtItsSnoozedTimeOnce() {
+    phone.atTime(saveAlarm() - 3_000) {
+      phone.tap("Snooze")
+      waitUntil("the snooze is scheduled") { phone.nextAlarm() != null }
+      val snoozedUntil = phone.nextAlarm()
+
+      phone.denyExactAlarms()
+      waitUntil("Android drops the alarm") { phone.scheduledRings() == 0 }
+      phone.openApp()
+      phone.see(BLOCKED)
+
+      phone.allowExactAlarms()
+      waitUntil("the alarm is scheduled again") { phone.nextAlarm() == snoozedUntil }
+      phone.openApp()
+      phone.waitUntilGone(BLOCKED)
+      assertEquals(1, phone.scheduledRings())
+    }
+  }
+
   /** Saves the editor's suggested time, about an hour from now. */
   private fun saveAlarm(): Long {
     phone.openApp()
