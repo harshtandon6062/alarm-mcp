@@ -118,7 +118,19 @@ def filtered(raw):
                   'ANR in', 'OutOfMemoryError', 'PANIC', 'KVM', 'Segmentation fault',
                   'FATAL', 'ERROR |', 'requires hardware acceleration', 'Permission denied',
                   'No such file', 'Could not', 'qemu']
-    return '\n'.join([c for c in categories if c in raw] + list(dict.fromkeys(frames))[:60])
+    # A process name says which app stopped responding without saying anything about the test.
+    anr = [f'ANR process {name}' for name in dict.fromkeys(re.findall(r'ANR in ([\w.:]{1,100})', raw))]
+    return '\n'.join([c for c in categories if c in raw] + anr[:5] + list(dict.fromkeys(frames))[:60])
+
+
+def focus(dump):
+    # Window titles are app names or system dialog titles; anything else is not printed.
+    found = re.search(r'mCurrentFocus=(?:Window\{\w+ u\d+ ([^}]*)\}|(null))', dump)
+    if not found:
+        return 'unreadable'
+    if found[2]:
+        return 'none'
+    return found[1] if re.fullmatch(r'[\w .:/$-]{1,120}', found[1]) else 'unreadable'
 
 
 def diagnostics():
@@ -131,6 +143,10 @@ def diagnostics():
         lines.append('Logcat ' + filtered(adb('logcat', '-d', '-t', '500', timeout=10)))
     except (OSError, sp.SubprocessError):
         lines.append('Logcat unavailable')
+    try:
+        lines.append('Focus ' + focus(adb('shell', 'dumpsys', 'window', 'windows', timeout=10)))
+    except (OSError, sp.SubprocessError):
+        lines.append('Focus unavailable')
     with (directory / 'filtered-android.txt').open('a') as out:
         print(*lines, sep='\n', file=out)
     # Artifacts may be unreadable to the reviewer, so the filtered lines also go to the job log.
@@ -211,6 +227,10 @@ def main(cases):
         raise RuntimeError('Wrong emulator')
     adb('shell', 'input', 'keyevent', 'KEYCODE_WAKEUP')
     adb('shell', 'wm', 'dismiss-keyguard')
+    # On this slow two-core emulator Google's own apps sometimes stop responding, and the
+    # "isn't responding" dialog then covers whichever test is running. Without the dialog Android
+    # closes the stuck app instead, and an ANR in Agent Alarm still fails its test.
+    adb('shell', 'settings', 'put', 'global', 'hide_error_dialogs', '1')
     zone = adb('shell', 'getprop', 'persist.sys.timezone') or 'Etc/UTC'
     for apk in ('app/build/outputs/apk/debug/app-debug.apk',
                 'app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk',

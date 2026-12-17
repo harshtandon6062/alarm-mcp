@@ -85,5 +85,26 @@ class RunnerTest(unittest.TestCase):
                 self.assertIn('Permission denied', text)
                 self.assertNotIn('secret', text)
 
+    def test_the_process_behind_an_anr_is_named(self):
+        self.assertEqual(runner.filtered('ANR in com.google.android.gms.persistent (secret)').splitlines(),
+                         ['ANR in', 'ANR process com.google.android.gms.persistent'])
+
+    def test_the_focused_window_is_reported_by_name_only(self):
+        dump = ('  mCurrentFocus=Window{4f2a u0 Application Not Responding: com.android.systemui}\n'
+                '  mFocusedApp=ActivityRecord{secret}')
+        self.assertEqual(runner.focus(dump), 'Application Not Responding: com.android.systemui')
+        self.assertEqual(runner.focus('mCurrentFocus=null'), 'none')
+        self.assertEqual(runner.focus('mCurrentFocus=Window{1 u0 <b>odd</b>}'), 'unreadable')
+
+    def test_diagnostics_name_the_window_in_front(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            output = io.StringIO()
+            replies = ['ANR in com.android.systemui', 'mCurrentFocus=Window{1 u0 com.android.systemui}']
+            with patch.dict(os.environ, RUNNER_TEMP=tmp), contextlib.redirect_stdout(output), \
+                    patch.object(runner, 'adb', side_effect=replies):
+                runner.diagnostics()
+            self.assertIn('Focus com.android.systemui', output.getvalue())
+
+
 if __name__ == '__main__':
     unittest.main()

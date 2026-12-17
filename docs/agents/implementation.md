@@ -32,7 +32,7 @@ Use local fixtures only. See [Android](../../android/README.md) and [Worker](../
 
 ## GitHub Actions
 
-Use only after the owner confirms included minutes and a spending cap. Keep at most one emulator running across the project. Schedule one run at a time. Concurrent pending jobs can replace each other. Never count a skipped, missing or cancelled run as a pass.
+Use only after the owner confirms included minutes and a spending cap. On a laptop, keep at most one emulator running. On GitHub's hosted runners each pull request gets its own run, so separate pull requests may run side by side (owner, Dec 17 2026). Within one pull request, schedule one run at a time, because a newer pending run replaces an older one. Never count a skipped, missing or cancelled run as a pass.
 
 Open a same-repo draft PR from `cloud/**` or `duet/**` into `integration/agent-alarm`. Subscribe to PR checks for wake-up. The [workflow](../../.github/workflows/android-emulator.yml) reads one PR title marker on open, reopen or new commits. Use `[emulator-full]` for acceptance, `[emulator-editor]` for editor debugging or `[emulator-class:alarm.ControlTest]` for one discovered class. Changing the title alone does not run CI. Push a checkpoint or empty commit after setting the marker. Remove it before unrelated pushes. Verify the merge ref, tested tree, base and head. Report missing permissions or license prompts. No secrets are needed.
 

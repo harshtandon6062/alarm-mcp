@@ -12,7 +12,8 @@ jobs:
       (startsWith(github.head_ref, 'cloud/') || startsWith(github.head_ref, 'duet/')) &&
       contains(github.event.pull_request.title, '[emulator-')
     concurrency:
-      group: agent-alarm-emulator
+      # One run per pull request; separate pull requests may run side by side on GitHub's runners.
+      group: agent-alarm-emulator-${{ github.event.pull_request.number }}
       cancel-in-progress: false
     runs-on: ubuntu-24.04
     timeout-minutes: 110
@@ -58,7 +59,7 @@ jobs:
           mkdir -p "$ANDROID_AVD_HOME"
           df -h "$ANDROID_AVD_HOME" | tail -1
           echo no | avdmanager create avd -n alarm-ci -k 'system-images;android-36;google_apis_playstore;x86_64' --device pixel_6
-          "$ANDROID_HOME/emulator/emulator" -avd alarm-ci -port 5554 -no-window -no-audio -no-snapshot -no-boot-anim -no-metrics -gpu swiftshader -feature -Vulkan -accel on -cores 2 -memory 2048 > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          "$ANDROID_HOME/emulator/emulator" -avd alarm-ci -port 5554 -no-window -no-audio -no-snapshot -no-boot-anim -no-metrics -gpu swiftshader -feature -Vulkan -accel on -cores 2 -memory 3072 > "$RUNNER_TEMP/emulator.log" 2>&1 &
           pid=$!
           trap 'kill "$pid" 2>/dev/null || true' EXIT
           python3 -u ci/android-tests.py selected || {
