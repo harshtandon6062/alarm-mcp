@@ -1,0 +1,101 @@
+package com.harshtandon.alarmmcp.ringing
+
+import android.Manifest
+import android.app.KeyguardManager
+import android.content.Context
+import android.os.Build
+import android.os.ParcelFileDescriptor
+import android.os.SystemClock
+import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.uiautomator.By
+import androidx.test.uiautomator.UiDevice
+import androidx.test.uiautomator.Until
+import java.time.Instant
+
+/** What a person can do to the phone, and hear or feel from it, around a ringing alarm. */
+class TestPhone(private val context: Context) {
+  val device: UiDevice = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+  private val keyguardManager = context.getSystemService(KeyguardManager::class.java)
+
+  private val startedAt = Instant.now()
+  private val startedElapsed = SystemClock.elapsedRealtime()
+
+  val isLocked: Boolean
+    get() = keyguardManager.isDeviceLocked
+
+  /** Started alarm players that belong to this app, as Android reports them. */
+  fun alarmSoundsPlaying(): Int =
+    shell("dumpsys audio").lines().count {
+      "u/pid:${context.applicationInfo.uid}/" in it &&
+        "state:started" in it &&
+        "usage=USAGE_ALARM" in it
+    }
+
+  fun isVibrating(): Boolean = "currentState = VIBRATING" in shell("dumpsys vibrator_manager")
+
+  fun allowAlarmsAndNotifications() {
+    if (Build.VERSION.SDK_INT >= 31) {
+      shell("appops set ${context.packageName} SCHEDULE_EXACT_ALARM allow")
+    }
+    if (Build.VERSION.SDK_INT >= 33) {
+      shell("pm grant ${context.packageName} ${Manifest.permission.POST_NOTIFICATIONS}")
+    }
+  }
+
+  fun lock() {
+    shell("locksettings set-pin $PIN")
+    device.sleep()
+    waitUntil("the phone locks") { isLocked && !device.isScreenOn }
+  }
+
+  fun unlock() {
+    if (!keyguardManager.isDeviceSecure) return
+    // Enter the PIN before removing it. Removing it while locked can leave the lock screen stuck.
+    device.wakeUp()
+    shell("wm dismiss-keyguard")
+    checkNotNull(device.wait(Until.findObject(By.res("com.android.systemui", "pinEntry")), 10_000)) {
+      "No PIN entry"
+    }
+    shell("input text $PIN")
+    device.pressEnter()
+    waitUntil("the phone unlocks") { !keyguardManager.isKeyguardLocked }
+    shell("locksettings clear --old $PIN")
+  }
+
+  /** Moves the phone's clock so a later alarm comes due without waiting for it. */
+  fun moveClockTo(time: Instant) {
+    shell("settings put global auto_time 0")
+    shell("cmd alarm set-time ${time.toEpochMilli()}")
+  }
+
+  fun restoreClock() {
+    val sinceStart = SystemClock.elapsedRealtime() - startedElapsed
+    moveClockTo(startedAt.plusMillis(sinceStart))
+    shell("settings put global auto_time 1")
+  }
+
+  fun waitForText(text: String, timeoutMillis: Long = 15_000) =
+    checkNotNull(device.wait(Until.findObject(By.text(text)), timeoutMillis)) { "\"$text\" is not shown" }
+
+  fun waitForTextContaining(text: String) =
+    checkNotNull(device.wait(Until.findObject(By.textContains(text)), 15_000)) {
+      "\"$text\" is not shown"
+    }
+
+  fun waitUntil(what: String, timeoutMillis: Long = 10_000, condition: () -> Boolean) {
+    val deadline = SystemClock.elapsedRealtime() + timeoutMillis
+    while (!condition()) {
+      check(SystemClock.elapsedRealtime() < deadline) { "Timed out waiting until $what" }
+      SystemClock.sleep(200)
+    }
+  }
+
+  fun shell(command: String): String =
+    InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand(command).let {
+      ParcelFileDescriptor.AutoCloseInputStream(it).bufferedReader().use { reader -> reader.readText() }
+    }
+
+  private companion object {
+    const val PIN = "1234"
+  }
+}

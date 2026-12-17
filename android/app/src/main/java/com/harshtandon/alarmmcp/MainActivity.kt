@@ -117,7 +117,7 @@ class MainActivity : ComponentActivity() {
   private fun showRingingScreenWhileAlarmRings() {
     lifecycleScope.launch {
       repeatOnLifecycle(Lifecycle.State.RESUMED) {
-        RingingService.isRinging.first { it }
+        RingingService.ringing.first { it.isNotEmpty() }
         startActivity(Intent(this@MainActivity, RingingActivity::class.java))
       }
     }

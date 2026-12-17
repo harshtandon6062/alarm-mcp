@@ -82,11 +82,15 @@ fun PairingScreen(origin: String, noBackupFilesDir: File, onDone: () -> Unit) {
       approved -> Text("Approved. Return to Claude and select Continue to finish connecting.")
       pending != null -> ApprovalPrompt(pending.assistant, busy) { allow ->
         submit {
-          withContext(Dispatchers.IO) { client.decide(pending, allow) }
+          try {
+            withContext(Dispatchers.IO) { client.decide(pending, allow) }
+          } finally {
+            // Allow may have reached the Worker even when its reply was lost.
+            if (allow) fetchCommands(context, register = true)
+          }
           approval = null
           code = null
           approved = allow
-          if (allow) fetchCommands(context, register = true)
           if (!allow) message = "Connection cancelled."
         }
       }

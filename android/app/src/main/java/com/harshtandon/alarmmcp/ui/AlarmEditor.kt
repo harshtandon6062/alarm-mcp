@@ -151,6 +151,9 @@ fun AlarmEditor(
         verticalArrangement = Arrangement.spacedBy(8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
       ) {
+        if (problem == SaveResult.SchedulingUnavailable) {
+          Text(stringResource(R.string.scheduling_unavailable), color = MaterialTheme.colorScheme.error)
+        }
         if (problem == SaveResult.ExactAlarmAccessRequired) {
           Text(
             stringResource(R.string.exact_alarm_access_required),

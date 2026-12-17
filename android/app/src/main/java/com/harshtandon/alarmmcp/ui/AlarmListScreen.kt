@@ -112,13 +112,15 @@ private fun AlarmRow(alarm: Alarm, clock: PhoneClock, onEdit: () -> Unit) {
   ListItem(
     modifier = Modifier.clickable(onClickLabel = stringResource(R.string.edit_alarm), onClick = onEdit),
     headlineContent = {
-      Text(localTime(alarm.scheduledAt, clock), style = MaterialTheme.typography.displaySmall)
+      Text(localTime(alarm.nextRing, clock), style = MaterialTheme.typography.displaySmall)
     },
     supportingContent = {
       Column {
         if (alarm.label != null) Text(alarm.label, style = MaterialTheme.typography.titleMedium)
-        Text(dayAndDate(alarm.scheduledAt.atZone(clock.zone).toLocalDate(), clock))
+        Text(dayAndDate(alarm.nextRing.atZone(clock.zone).toLocalDate(), clock))
       }
     },
+    trailingContent =
+      if (alarm.snoozedUntil != null) ({ Text(stringResource(R.string.snoozed)) }) else null,
   )
 }
