@@ -2,16 +2,21 @@ package com.harshtandon.alarmmcp.pairing
 
 import java.io.File
 import java.io.IOException
+import java.io.Serializable
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.SecureRandom
 import java.util.Base64
 import org.json.JSONObject
 
-internal data class Approval(val assistant: String, val requestId: String)
+internal data class Approval(val assistant: String, val requestId: String) : Serializable
 
 // Blocking calls. Use Dispatchers.IO and the application's noBackupFilesDir.
-internal class PairingClient(private val origin: String, private val directory: File) {
+internal class PairingClient(
+  private val origin: String,
+  private val directory: File,
+  private val connect: (URL) -> HttpURLConnection = { it.openConnection() as HttpURLConnection },
+) {
   private val random = SecureRandom()
 
   init {
@@ -42,12 +47,29 @@ internal class PairingClient(private val origin: String, private val directory: 
 
   fun decide(request: Approval, allow: Boolean) {
     require(request.requestId.matches(Regex("[a-f0-9-]{36}")))
-    post(if (allow) "allow" else "cancel", JSONObject().put("request_id", request.requestId))
-    if (allow) {
-      approvals.mkdirs()
-      File(approvals, request.requestId).createNewFile()
+    val body = JSONObject().put("request_id", request.requestId)
+    val decision = File(approvals, request.requestId)
+    if (!allow) {
+      post("cancel", body)
+      // An earlier Allow may have been saved locally but never reached the server.
+      if (!decision.delete() && decision.exists()) throw IOException("Could not clear approval")
+      return
+    }
+    // Persist the owner's choice before the browser can obtain a grant. A lost
+    // reply or process death must not leave an authorized phone ignoring it.
+    approvals.mkdirs()
+    val newDecision = decision.createNewFile()
+    try {
+      post("allow", body)
+    } catch (rejected: InvalidRequest) {
+      // A cancelled, expired or superseded request cannot become a new grant.
+      // A rejected late retry must not remove an earlier approval.
+      if (newDecision) decision.delete()
+      throw rejected
     }
   }
+
+  private class InvalidRequest : IOException()
 
   private val approvals = File(directory, "approved-" + Base64.getUrlEncoder().withoutPadding()
     .encodeToString(origin.toByteArray()))
@@ -58,6 +80,8 @@ internal class PairingClient(private val origin: String, private val directory: 
     grant.matches(Regex("[a-f0-9-]{36}")) && File(approvals, grant).isFile
 
   fun register(token: String) {
+    // The last local approval may have been cancelled while Firebase supplied the token.
+    if (!paired()) return
     post("register", JSONObject().put("token", token))
   }
 
@@ -71,10 +95,13 @@ internal class PairingClient(private val origin: String, private val directory: 
     post("sync", snapshot)
   }
 
+  /** The Worker answered and said no. Sending the same thing again would not help. */
+  class Refused : IOException("Pairing unavailable")
+
   private class CodeInUse : IOException()
 
   private fun post(action: String, body: JSONObject = JSONObject()): JSONObject {
-    val connection = URL("$origin/phone/$action").openConnection() as HttpURLConnection
+    val connection = connect(URL("$origin/phone/$action"))
     try {
       connection.connectTimeout = 10_000
       connection.readTimeout = 10_000
@@ -84,8 +111,16 @@ internal class PairingClient(private val origin: String, private val directory: 
       connection.setRequestProperty("Content-Type", "application/json")
       connection.setRequestProperty("Authorization", "Bearer ${installationKey()}")
       connection.outputStream.use { it.write(body.toString().toByteArray()) }
-      if (connection.responseCode == 409) throw CodeInUse()
-      if (connection.responseCode != 200) throw IOException("Pairing unavailable")
+      val status = connection.responseCode
+      if (status == 400 && action == "allow") throw InvalidRequest()
+      if (status == 409 && action == "start") throw CodeInUse()
+      // Allow can be saved before the grant is installed. Browser completion
+      // repairs the grant, so let the bounded follow-up register again.
+      if (status == 401 && action == "register") throw IOException("Registration pending")
+      if (status in 400..499 && status != 408 && status != 429) {
+        throw Refused()
+      }
+      if (status != 200) throw IOException("Pairing unavailable")
       return connection.inputStream.bufferedReader().use { JSONObject(it.readText()) }
     } finally {
       connection.disconnect()

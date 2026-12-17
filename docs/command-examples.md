@@ -2,6 +2,8 @@
 
 These examples define JSON field names and result codes for #1. IDs are abbreviated. Each line in a block is a separate message. Times use UTC on the wire after the Worker resolves the supplied local date, time and zone.
 
+**Availability.** Only `set_alarm` and `list_alarms` are available. Alarms are always enabled until the phone has a toggle. External references, `reference_time`, `offset_minutes` and `metadata` await #14. Omit those fields from both the input and the fetched changes in section 1. Sections 3 and 4 describe future tools.
+
 ## 1. Set an alarm and confirm it
 
 Claude calls set_alarm for 07:00 in Kolkata. The Worker derives the installation and grant from OAuth. The caller supplies a stable idempotency key for this operation.
@@ -24,11 +26,19 @@ If no confirmation arrives in about ten seconds, Claude gets the first message. 
 {"request_id":"r1","alarm_id":"a1","status":"confirmed","revision":1,"next_action":"none"}
 ```
 
-A lost reply uses k1 again. Return r1 and its known outcome even after deletion. A duplicate fetch resends the saved acknowledgement without scheduling twice. Reject changed input under k1. A fresh key with the same external reference returns the existing alarm unchanged while it exists.
+A lost reply uses k1 again. During the first ten seconds an identical replay may return `queued` immediately while the original call still waits for confirmation. Return r1 and its known outcome even after deletion. A duplicate fetch resends the saved acknowledgement without scheduling twice. Reject changed input under k1. A fresh key with the same external reference returns the existing alarm unchanged while it exists.
 
 ## 2. Read current state separately from an earlier result
 
-The user disables a1. Android advances its revision to 2. Here are list_alarms input and an example response when only a cached snapshot is available.
+Today, an empty lookup, an authorized request lookup and an unknown or unauthorized request lookup give these results respectively.
+
+```json
+{"alarms":null,"synced_at":null,"warning":"Current alarms are unavailable."}
+{"alarms":null,"synced_at":null,"warning":"Current alarms are unavailable.","request":{"request_id":"r1","alarm_id":"a1","status":"confirmed","revision":1,"next_action":"none"}}
+{"alarms":null,"synced_at":null,"warning":"Current alarms are unavailable.","request":{"status":"unavailable","next_action":"none"}}
+```
+
+In the planned snapshot example, the user disables a1. Android advances its revision to 2. Here are list_alarms input and an example response when only a cached snapshot is available.
 
 ```json
 {"request_id":"r1"}
@@ -77,15 +87,18 @@ Only a definitely unsent creation permits immediate withdrawal. Otherwise wait f
 
 ## 5. Failures and authorization
 
-Examples are independent. Temporary failure before acceptance, invalid input, verified Android blocker, and missing confirmation at the deadline respectively.
+Examples are independent. Either tool can return a temporary failure or invalid input. The other examples cover an unknown time zone, a past time, changed input under an existing key, a verified Android blocker and a missing confirmation at the deadline.
 
 ```json
 {"status":"failed","code":"temporarily_unavailable","next_action":"retry"}
+{"status":"failed","code":"invalid_input","next_action":"correct_input"}
 {"status":"failed","code":"invalid_time_zone","next_action":"correct_input"}
+{"status":"failed","code":"expired","next_action":"correct_input"}
+{"status":"failed","code":"idempotency_key_reused","next_action":"correct_input"}
 {"request_id":"r7","status":"failed","code":"exact_alarm_access_required","next_action":"user_intervention"}
 {"request_id":"r8","status":"expired","warning":"Application is unconfirmed. The alarm may still ring.","next_action":"none"}
 ```
 
-Retry a temporary failure with the same key. Correct invalid input with a fresh key. At or after the deadline neither side may start delivery or apply the change. Late proof of timely application corrects the result without replay.
+Retry a temporary failure with the same key and unchanged input. Use a fresh key after correcting invalid input or after the owner restores exact alarm access. A failed request with code `expired` was rejected because the time had passed. Status `expired` means an accepted request remains unconfirmed. At or after the deadline neither side may start delivery or apply the change. Late proof of timely application corrects the result without replay.
 
 Reject missing or revoked credentials with HTTP 401. Return the same unavailable result for unknown and unauthorized request IDs. Never trust a caller-supplied installation or grant. Android rejects locally revoked grants even after fetch and sends pending revocations before fetching more work. Revocation leaves existing alarms intact.

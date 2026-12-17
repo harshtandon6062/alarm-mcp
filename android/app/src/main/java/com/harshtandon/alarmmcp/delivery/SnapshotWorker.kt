@@ -19,7 +19,7 @@ import java.io.IOException
 import org.json.JSONArray
 import org.json.JSONObject
 
-private const val WORK_NAME = "snapshot"
+internal const val SNAPSHOT = "snapshot"
 private const val MAX_ATTEMPTS = 5
 
 /** Shares the current alarm list with paired assistants after it changes on this phone. */
@@ -27,10 +27,11 @@ class SnapshotWorker(context: Context, parameters: WorkerParameters) : Worker(co
   override fun doWork(): Result {
     val app = applicationContext as AgentAlarmApplication
     val phone = PairingClient(BuildConfig.WORKER_ORIGIN, app.noBackupFilesDir)
-    if (!phone.paired()) return Result.success()
     return try {
       sendSnapshot(app, phone)
       Result.success()
+    } catch (_: PairingClient.Refused) {
+      Result.failure()
     } catch (_: IOException) {
       // Every later change and contact sends the list too, so there is no need to try forever.
       if (runAttemptCount < MAX_ATTEMPTS) Result.retry() else Result.failure()
@@ -48,20 +49,21 @@ internal fun shareAlarms(context: Context) {
     request.setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
   }
   WorkManager.getInstance(context)
-    .enqueueUniqueWork(WORK_NAME, ExistingWorkPolicy.REPLACE, request.build())
+    .enqueueUniqueWork(SNAPSHOT, ExistingWorkPolicy.REPLACE, request.build())
 }
 
-/** Blocking. Only for a paired phone. A failure is retried apart from assistants' requests. */
+/** Blocking. An outage is retried apart from assistants' requests and never blocks them. */
 internal fun shareAlarmsNow(app: AgentAlarmApplication, phone: PairingClient) {
   try {
     sendSnapshot(app, phone)
-  } catch (_: IOException) {
-    shareAlarms(app)
+  } catch (failure: IOException) {
+    if (failure !is PairingClient.Refused) shareAlarms(app)
   }
 }
 
 private fun sendSnapshot(app: AgentAlarmApplication, phone: PairingClient) {
-  phone.sync(nextSnapshot(app))
+  // Alarms stay on this phone until the person allows an assistant.
+  if (phone.paired()) phone.sync(nextSnapshot(app))
 }
 
 /** Numbers each copy in the order it was taken so a delayed one never replaces a newer one. */

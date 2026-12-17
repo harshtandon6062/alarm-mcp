@@ -41,19 +41,33 @@ Use the same origin for the Worker’s `ORIGIN` binding. The committed Wrangler 
 - Each installation generates a random 256-bit bearer key per origin. The Worker derives the installation ID by hashing the key. Future phone endpoints must use the same derivation. The key survives app restarts and stays out of backups.
 - The phone generates six random decimal digits. A SQLite Durable Object reserves them for five minutes and claims them atomically. Regeneration invalidates the earlier request. Five incorrect suffix guesses for the same three-digit prefix lock matching waiting codes until regeneration or expiry. This can also affect another waiting phone with the same prefix. Code generation, authorization and entry each have a limit of 25 attempts per source per minute.
 - The browser uses dynamic client registration, S256 PKCE and the [Claude connector callback](https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp). The phone checks for a pending request on demand. Allow authorizes one browser completion. Cancel denies it. The browser must return to Claude to complete OAuth.
+- The initial refresh lifetime is 90 days. Each successful refresh starts a new 90-day window. Ordinary tool calls with an existing access token leave it unchanged. This is a configurable default for the owner to revisit. Set `refreshTokenTTL` and `refreshTokenIdleTTL` together in `src/index.js`. Client registrations last twice that long (180 days) because the provider renews them on token exchange only in their second half. That leaves a full idle window before renewal becomes necessary.
 - OAuth records live in Workers KV. MCP handlers receive verified `ctx.props.installation_id` and `ctx.props.grant_id`. Use these for authorization on every tool call. Identifiers in initialization metadata are opaque and carry no authority. The pairing code never authenticates a phone or MCP request.
 
 ## Remote scheduling
 
 Call `set_alarm` with `idempotency_key`, `date` (YYYY-MM-DD), `time` (HH:mm), an IANA `time_zone` and an optional `label`. Ambiguous and nonexistent local times require correction. External references and metadata are tracked in #14.
 
-The Worker stores one request per grant and key in the installation's SQLite Durable Object. A high-priority FCM data message carries only a constant sync flag. The phone authenticates with its installation key to register a token, fetch pending commands and acknowledge scheduling. An FCM response cannot confirm an alarm. Without evidence the tool returns queued after about ten seconds. Use the original key for an identical replay. Delivery retries are tracked in #18 and grant revocation in #20.
+The Worker stores one request per grant and key in the installation's SQLite Durable Object. A high-priority FCM data message carries only a constant sync flag. The phone authenticates with its installation key to register a token, fetch pending commands and acknowledge scheduling. An FCM response cannot confirm an alarm. Without evidence the tool returns queued after about ten seconds. Use the original key for an identical replay. Grant revocation is tracked in #20.
 
 ### Live configuration
 
 Use the same Firebase project for the Android registration and the sender. Enable the [FCM HTTP v1 API](https://firebase.google.com/docs/cloud-messaging/send/v1-api) and authorize a service account to send messages. Supply the service account JSON as a Worker secret named `FCM_SERVICE_ACCOUNT` outside the repository. The sender reads `project_id`, `client_email` and the PKCS#8 `private_key`. It never sends these credentials to the app. Without this secret or a registered device token, requests remain available for authenticated fetch.
 
 Configure both SQLite bindings, OAuth KV and an HTTPS origin before using a hosted connector. The local Android driver runs separately from Wrangler and must only bind to loopback.
+
+### Hosted deployment
+
+Keep account-specific values in the ignored `wrangler.live.jsonc`. Copy `wrangler.jsonc`, then set `ORIGIN` to the public HTTPS address, `workers_dev` to true, `preview_urls` to false and the `OAUTH_KV` ID to the hosted namespace. The committed file stays limited to loopback. Pass `--config wrangler.live.jsonc` to every hosted command and supply the service account on stdin.
+
+```sh
+npx wrangler deploy --config wrangler.live.jsonc
+npx wrangler secret put FCM_SERVICE_ACCOUNT --config wrangler.live.jsonc < path/to/service-account.json
+```
+
+The account needs a `workers.dev` subdomain first. Its name is shared by every Worker in the account and appears in the connector URL.
+
+The [unattended Claude runs](../android/README.md#unattended-claude-runs-6) used this setup. `test/drop-ack.js` is the temporary entry point for the lost-acknowledgement check. It drops one applied confirmation per phone until the `DROP_ACK_UNTIL` instant and adds no routes. Restore `src/index.js` straight after using it.
 
 ### Checks for #4
 
@@ -66,6 +80,34 @@ Pair again when upgrading the development scaffold from #3. Earlier approvals la
 Call `list_alarms` with the `request_id` returned by `set_alarm`. The `request` field reports that operation's outcome, including its original revision after confirmation. Unknown IDs and IDs belonging to other grants both return `request.status = "unavailable"`. A confirmed request alone cannot tell you whether the alarm still exists.
 
 The default suite runs a real workerd restart with temporary SQLite and KV storage, discards an MCP response and retries the original key. It also verifies duplicate acknowledgement, pending and failed outcomes, same-phone grant isolation and cross-installation isolation. On 16 December 2026 `npm run test:expiry` passed all 22 tests, including real-time pairing expiry, and Wrangler bundled the Worker locally with both SQLite bindings. The [Android checks](../android/README.md#lost-replies-5) cover the phone side.
+
+### Delivery retries (#18)
+
+Each phone has one saved wake-up time, held in a Durable Object alarm. A wake-up covers every request waiting for that phone. The schedule lives in `src/retry.js`.
+
+- A new request goes out at once, then after 30 seconds, 1, 2, 5 and 15 minutes, repeating at 15. It restarts these intervals for the whole phone. Requests that arrive while a wake-up is being prepared share it.
+- The gap is at most 5 minutes in the last 15 minutes, 1 minute in the last 5 and 30 seconds in the last one. The earliest waiting deadline sets the pace. A longer gap already running is cut short at the boundary.
+- Wake-ups stop when the phone has confirmed or refused every request, or the last deadline passes.
+- `Retry-After` from Google sign-in or FCM holds all wake-ups for that phone, including those for new requests. A 429 without it holds them for 60 seconds, [as Google asks](https://firebase.google.com/docs/cloud-messaging/scale-fcm#errors). This can outlast the 30 second cap or the deadline.
+- If FCM reports the token as `UNREGISTERED` or `INVALID_ARGUMENT`, the Worker deletes it. Requests keep waiting for the phone's next contact. A new token counts as an attempt, because the phone fetches when it registers.
+- If the service account is absent or the phone has no registered token, the Worker cannot plan a send. Restoring the service account alone does not create a missing wake-up. The next phone fetch can still collect pending commands.
+- With both present, temporary failures during sign-in or sending keep to the same intervals.
+
+The Worker saves the next retry before contacting Google. It saves a provider hold when Google replies. Each FCM reply logs only its HTTP status in `fcm_status`. A 200 means Google accepted the wake-up. Only the phone can confirm the alarm. A sign-in failure before sending gives no FCM status.
+
+### Delayed wake-ups
+
+The [late push in the unattended run](../android/README.md#unattended-claude-runs-6) reached the phone after its Google connection recovered. Every retry uses that same connection. While it is down, [FCM can replace a waiting message with another using the same collapse key](https://firebase.google.com/docs/cloud-messaging/customize-messages/setting-message-lifespan). More sends cannot force a reconnect.
+
+Once a wake-up reaches the phone, it fetches all still-valid commands. A late wake-up carries no alarm details and cannot revive an expired request. Concurrent fetches can return the same IDs. The phone reuses the original receipt and the Worker accepts repeated confirmations. If the connection stays down until the deadline and the phone makes no other contact, delivery can expire.
+
+`test/retry.test.js` runs the production Worker on a clock that tests move forward (`test/worker.js`). workerd's own saved alarm still decides when each wake-up fires. One check restarts workerd and waits in real time without contacting the Worker. FCM and Google sign-in are intercepted locally.
+
+The tests let `set_alarm` return queued before simulating delivery. They cover sign-in failure before a send, a rejected send, an accepted push that never arrives, and registration after a request was queued without a token. A ten-minute delay followed by three simultaneous fetches exercises one expired request and one still valid.
+
+On 16 December 2026, `npm run test:expiry` passed all 40 tests, including 17 for #18. A separate local check rejected first application at the deadline and accepted duplicate receipts for earlier application after expiry. The production bundle includes the status log and excludes the test clock and log capture. These checks used no live services.
+
+After the milestone 1 fixes on 17 December, `npm test` passed 49 checks and skipped the timed pairing expiry check. `npm run test:expiry` passed all 50. The approval fault test observes registration returning 401 after an interrupted Allow and 200 after browser completion repairs the grant. A scripted phone checked the local Android driver with one wake-up, two commands, a failed first receipt, a confirmed second request and a successful receipt resend without redelivery. Syntax checks, Prettier, the local Wrangler dry run and `npm audit` passed.
 
 ### Current alarms (#13)
 

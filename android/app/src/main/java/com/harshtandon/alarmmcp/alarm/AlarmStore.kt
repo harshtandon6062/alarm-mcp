@@ -10,22 +10,29 @@ import org.json.JSONObject
 internal class AlarmStore(directory: File) {
   private val file = AtomicFile(File(directory, "alarms.json"))
 
-  fun read(): List<Alarm> {
-    if (!file.baseFile.exists()) return emptyList()
+  data class Contents(val saved: List<Alarm>, val registering: List<Alarm>)
+
+  fun read(): Contents {
+    if (!file.baseFile.exists()) return Contents(emptyList(), emptyList())
     val json = JSONArray(file.readFully().decodeToString())
     // Lists saved before alarms had authorship were last written at or after their last change.
     val writtenAt = Instant.ofEpochMilli(file.baseFile.lastModified())
-    return (0 until json.length()).map { index ->
+    val saved = mutableListOf<Alarm>()
+    val registering = mutableListOf<Alarm>()
+    for (index in 0 until json.length()) {
       val item = json.getJSONObject(index)
+      val alarms = if (item.optBoolean("registering")) registering else saved
       val createdBy = item.optString("createdBy", "user")
       val appliedAt = item.optString("appliedAt").takeIf { it.isNotEmpty() }?.let(Instant::parse)
-      Alarm(
+      alarms += Alarm(
         id = item.getString("id"),
         scheduledAt = Instant.ofEpochMilli(item.getLong("scheduledAt")),
         label = item.optString("label").takeIf { item.has("label") },
         requestId = item.optString("requestId").takeIf { item.has("requestId") },
         createdBy = createdBy,
         appliedAt = appliedAt,
+        snoozedUntil =
+          if (item.has("snoozedUntil")) Instant.ofEpochMilli(item.getLong("snoozedUntil")) else null,
         revision = item.optInt("revision", 1),
         lastModifiedBy = item.optString("lastModifiedBy", createdBy),
         lastModifiedAt =
@@ -35,25 +42,30 @@ internal class AlarmStore(directory: File) {
         lastTimeChangedBy = item.optString("lastTimeChangedBy", createdBy),
       )
     }
+    return Contents(saved, registering)
   }
 
-  fun write(alarms: List<Alarm>) {
+  fun write(alarms: List<Alarm>, registering: Collection<Alarm>) {
     val json = JSONArray()
-    alarms.forEach {
+    fun append(alarm: Alarm, pending: Boolean) {
       json.put(
         JSONObject()
-          .put("id", it.id)
-          .put("scheduledAt", it.scheduledAt.toEpochMilli())
-          .put("label", it.label)
-          .put("requestId", it.requestId)
-          .put("createdBy", it.createdBy)
-          .put("appliedAt", it.appliedAt?.toString())
-          .put("revision", it.revision)
-          .put("lastModifiedBy", it.lastModifiedBy)
-          .put("lastModifiedAt", it.lastModifiedAt.toString())
-          .put("lastTimeChangedBy", it.lastTimeChangedBy)
+          .put("id", alarm.id)
+          .put("registering", pending)
+          .put("scheduledAt", alarm.scheduledAt.toEpochMilli())
+          .put("label", alarm.label)
+          .put("requestId", alarm.requestId)
+          .put("createdBy", alarm.createdBy)
+          .put("appliedAt", alarm.appliedAt?.toString())
+          .putOpt("snoozedUntil", alarm.snoozedUntil?.toEpochMilli())
+          .put("revision", alarm.revision)
+          .put("lastModifiedBy", alarm.lastModifiedBy)
+          .put("lastModifiedAt", alarm.lastModifiedAt.toString())
+          .put("lastTimeChangedBy", alarm.lastTimeChangedBy)
       )
     }
+    alarms.forEach { append(it, false) }
+    registering.forEach { append(it, true) }
     val stream = file.startWrite()
     try {
       stream.write(json.toString().encodeToByteArray())

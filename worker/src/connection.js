@@ -26,7 +26,8 @@ function page(flow, waiting = false, status = 200) {
       headers: {
         "content-type": "text/html; charset=utf-8",
         "cache-control": "no-store",
-        "referrer-policy": "no-referrer",
+        // no-referrer would make browsers post these forms with Origin: null.
+        "referrer-policy": "same-origin",
         "content-security-policy":
           "default-src 'none'; frame-ancestors 'none'; base-uri 'none'",
       },
@@ -139,6 +140,9 @@ export const connection = {
       const row = await db.finish(flow);
       if (row?.status === "pending") return page(flow, true, 202);
       if (row?.status === "approved") {
+        // Allow may have persisted the decision but failed to install the grant.
+        // Never issue credentials until this installation can fetch its commands.
+        await env.COMMANDS.getByName(row.installation).approve(row.request_id);
         const auth = JSON.parse(row.auth);
         const { redirectTo } = await env.OAUTH_PROVIDER.completeAuthorization({
           request: auth,

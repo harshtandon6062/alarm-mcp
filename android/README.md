@@ -7,9 +7,80 @@ Needs JDK 17 and the Android 36 SDK, with `ANDROID_HOME` set or `sdk.dir` in `lo
 ./gradlew connectedDebugAndroidTest
 ```
 
-The instrumented tests use a Google Play API 36 emulator. They change exact alarm access, set and remove a screen lock PIN, and clear the app's data, so do not run them on a phone in use. Uninstall the app first: one test needs exact alarm access to start denied.
+The instrumented tests use a Google Play API 36 emulator. They change exact alarm access, set and remove a screen lock PIN, move the clock, and clear the app's data, so do not run them on a phone in use. Uninstall the app first: one test needs exact alarm access to start denied. Remove any `adb reverse` for port 8787, which the pairing tests use.
+
+Tests that withdraw exact alarm access live in `devicetest`, outside the app's process, because Android kills the app when access is withdrawn.
 
 Debug builds pair with the [local Worker](../worker/README.md) at `http://127.0.0.1:8787` after `adb reverse tcp:8787 tcp:8787`. Release builds take `-PworkerOrigin=https://…` and hide Connect assistant without it.
+
+## Checking permissions and pairing (#22)
+
+Install the debug APKs for the app, its instrumentation tests and `devicetest`. Run
+`pairing.ApprovalTest` and `pairing.PairingScreenTest` without forwarding port 8787.
+Run `devicetest.ExactAlarmAccessTest` and `devicetest.PermissionGuidanceTest` with the
+`com.harshtandon.alarmmcp.devicetest/androidx.test.runner.AndroidJUnitRunner` runner.
+
+For assistant alarm recovery, first run the [local delivery check](#local-delivery-check).
+After it confirms the Airport alarm, stop the driver and remove port forwarding. Keep
+the app data and alarm intact. Run the following on the same disposable emulator.
+
+```sh
+adb -s emulator-5554 shell am instrument -w -e assistantAlarm true \
+  -e class com.harshtandon.alarmmcp.devicetest.AssistantAlarmAccessTest \
+  com.harshtandon.alarmmcp.devicetest/androidx.test.runner.AndroidJUnitRunner
+```
+
+The check withdraws access and verifies that Android removes the ring. Allowing access
+again must restore one ring at the confirmed time, even after reopening the app offline.
+`alarm.AlarmDeliveryTest` separately checks that an interrupted registration and a
+confirmed alarm each reach Android once and retain their own receipts.
+
+`alarm.SnoozeTest` checks that returned access restores a snoozed alarm once at its snoozed
+time, that one failed restore leaves the others scheduled, and that an alarm that came due
+without access is not registered late. `ExactAlarmAccessTest` repeats the snooze check with
+Android's own schedule. An alarm that came due without access stays in the list for now.
+#11 will record it as Missed.
+
+| Behaviour | Test method |
+| --- | --- |
+| Explain each missing permission in turn on the first save, after a blocked save is fixed | `PermissionGuidanceTest#theFirstSaveExplainsEachMissingPermissionInTurn` |
+| Keep the alarm when an optional permission is declined, and explain the limitation once | `PermissionGuidanceTest#decliningNotificationsKeepsTheAlarmAndExplainsTheLimitationOnce`, `PermissionGuidanceTest#decliningFullScreenAccessKeepsTheAlarmAndExplainsTheLimitationOnce` |
+| Explain missing permissions before the first connection | `PermissionGuidanceTest#theFirstConnectionExplainsMissingPermissionsBeforePairing` |
+| Show the banner while a saved alarm cannot ring, and clear it once fixed | `ExactAlarmAccessTest#aBannerOffersTheFixWhileASavedAlarmCannotRing` |
+| Restore saved, snoozed and assistant alarms once when access returns | `ExactAlarmAccessTest#allowingExactAlarmsAgainWithTheAppClosedRestoresASavedAlarmOnce`, `ExactAlarmAccessTest#aSnoozedAlarmIsRestoredAtItsSnoozedTimeOnce`, `AssistantAlarmAccessTest` |
+| Never ring late for an alarm that came due without access | `ExactAlarmAccessTest#anAlarmThatCameDueWithoutAccessDoesNotRingLate` |
+| Say an edit was not saved without access, keep what was typed, and save it after the fix | `ExactAlarmAccessTest#anEditWithoutAccessIsKeptUntilThePersonAllowsItAndSavesAgain` |
+| Copy controls, countdown, expiry, regeneration, Allow, Cancel and lost replies | `PairingScreenTest` |
+
+Run on 17 December 2026 at `8fe0815` on the API 36 software emulator. That build combines
+this work with #8, #10 and #18.
+
+| Suite | Passed |
+| --- | ---: |
+| ExactAlarmAccessTest | 5 of 5 |
+| PermissionGuidanceTest | 4 of 4 |
+| AssistantAlarmAccessTest | 1 of 1 |
+| PairingScreenTest | 8 of 8 |
+| ApprovalTest and ConnectAssistantTest | 3 of 3 |
+| AlarmDeliveryTest, SnoozeTest and EditTest | 19 of 19 |
+| DeliveryTest, with the local driver | 12 of 12 |
+| RingingTest, without the ten-minute timeout test | 7 of 7 |
+| LocalAlarmTest | 8 of 8 |
+| CreateAndEditAlarmTest | 21 of 21 |
+| Pairing with the local Worker through OAuth, MCP initialization and the banner (script) | 1 of 1 |
+
+`lintDebug` reported no errors. `RegistrationTest` passed on the JVM.
+
+The tests for restoring a snooze, continuing after one snooze fails to restore, and reporting
+an edit made without access failed on the JVM with Android stubs before their fixes. The
+device tests were not run without the behaviour they check, except for the first restore and
+banner tests, which failed on an earlier build.
+
+Every permission and pairing screen, the banner and the editor's messages were checked in
+light appearance, dark appearance and at 200% text. No text was cut off, contrast was
+readable, and every control was visible or could be reached by scrolling. While access is
+missing, the list still shows "Next alarm in…" below the banner. TalkBack, versions before
+Android 16 and a physical phone have not been tested.
 
 ## Checks for #2
 
@@ -27,6 +98,87 @@ Run on 15 December 2026 on an API 36 Google Play emulator with software graphics
 | Pair with the local Worker, from code to MCP initialization | Manual script | Pass |
 
 Sound and vibration were read from Android's player and vibrator state, not heard or felt. A physical phone has not been tested.
+
+## Ringing, snooze and missed alarms (#10)
+
+Alarms that ring together share one sound, dark screen and notification. `RingingTest` creates them as assistant requests to check that their receipts never change. It moves the emulator's clock to reach each snooze. The timeout test waits ten real minutes.
+
+| Behaviour | Result |
+| --- | --- |
+| Show every label on one screen with one sound, and dismiss all without unlocking | Pass |
+| Postpone the whole group by ten minutes, three times in a row, and ring again together | Pass |
+| Keep snoozed alarms in the list, marked Snoozed with their next ring | Pass |
+| Snooze a locked phone with either volume button | Pass |
+| Keep ringing with the controls available after Back | Pass |
+| Snooze all and Dismiss all from the notification over another app | Pass |
+| Keep the ringing screen dark in light appearance | Pass |
+| Stop after ten unattended minutes and post a missed-alarm notification for each | Pass |
+| Leave request receipts unchanged after a snooze, dismissal or miss | Pass |
+| Keep a snooze and its receipt after a restart, without registering the alarm again | Pass |
+| Snooze an alarm whose registration was interrupted before it rang | Pass |
+| Keep an alarm unsnoozed when Android rejects its next ring, and still snooze the others | Pass |
+
+Run on 17 December 2026 at `d11100a`, which includes milestone 1, on the API 36 software emulator. `SnoozeTest` covers the last three rows with private storage and a controlled clock and scheduler. It simulates a restart by reopening the saved state.
+
+| Suite | Passed |
+| --- | ---: |
+| SnoozeTest | 3 of 3 |
+| RingingTest, including ten real minutes unattended | 8 of 8 |
+| AlarmDeliveryTest | 8 of 8 |
+| DeliveryTest | 9 of 9 |
+| LocalAlarmTest | 8 of 8 |
+| ApprovalTest and ConnectAssistantTest | 3 of 3 |
+
+All 39 ran in one session from 10:36:43 to 10:54:34 IST, with host audio disabled and the charger connected. Package temperature peaked at 98 °C and available memory fell to 7.23 GiB. The only kernel message was a single KVM `Unhandled WRMSR` at boot. `lintDebug` reported no errors.
+
+The tests for group labels, snoozing, volume buttons, notification snoozing and a rejected snooze failed before their part of the change. `LocalAlarmTest#anAlarmStillRingsWhenAnotherRegistrationFailsOnRestart` failed after the plain merge with milestone 1 and passed once the service rang every alarm the receiver confirmed. The Back, dark screen, receipt, restart and interrupted registration checks never failed, and the timeout test was not run without the timeout.
+
+A snooze lasts ten minutes from the moment it is chosen. Volume buttons snooze only while the ringing screen is showing. If exact alarm access is withdrawn or Android rejects the next ring, Snooze leaves that alarm ringing because it could not ring again on time. The ringing service handling a partly snoozed group has not been tested.
+
+Completed and missed alarms are saved on the phone with only their ID, time, label and outcome. Entries older than seven days are removed when the next alarm ends. Nothing shows them until #12. Restoring snoozes after a reboot is tracked in #11. A physical phone has not been tested.
+
+## Creating and editing alarms (#8)
+
+The editor opens on the clock dial. Tests that type a time first select "Switch to text input mode for the time input". `CreateAndEditAlarmTest` sets the emulator's zone so that it is about noon, switches the 12- or 24-hour setting in one test, and restores both.
+
+| Behaviour | Test method |
+| --- | --- |
+| Empty list guidance and add button | `theEmptyListSaysHowToAddAnAlarmOrConnectAnAssistant` |
+| Fixed add button that never hides the last alarm | `theAddButtonStaysPutAndNeverHidesTheLastAlarm` |
+| Order, Today or Tomorrow, and time until the next alarm | `alarmsAreListedBySoonestRingWithTheirDayAndTheTimeUntilTheNextOne` |
+| Dial in 12 hours | `theClockDialSetsTheTimeInThe12HourClock` |
+| Dial and keyboard in 24 hours | `theClockDialAndKeyboardFollowThe24HourClock` |
+| Resolved date, with a passed time set for tomorrow | `aTimeStillAheadIsSetForTodayAndAPassedTimeRollsForwardToTomorrow` |
+| Optional label, kept after a restart | `anOptionalLabelIsShownWithItsAlarm`, `anAlarmIsStillListedWithItsLabelAfterTheAppRestarts` |
+| Label limit of 100 characters | `aLabelOver100CharactersMustBeShortenedBeforeSaving` |
+| Time remaining after saving | `savingConfirmsHowLongUntilTheAlarmRings` |
+| Same ringing instant after a zone change, with the list or editor open | `changingThePhoneZoneMovesTheLocalTimeAndKeepsTheRingingInstant`, `anEditorLeftOpenAcrossAZoneChangeKeepsTheRingingInstant` |
+| Edit, cancel, and recreate the screen mid-edit | `tappingAnAlarmEditsItInPlace`, `cancellingLeavesAnAlarmAsItWas`, `anUnsavedAlarmSurvivesTheScreenBeingRecreated` |
+| A repeated assistant request leaves a manual edit alone | `aRepeatedRequestDoesNotUndoAManualEdit` |
+| Order, time and countdown of a snoozed alarm use its next ring | `aSnoozedAlarmIsListedAndCountedDownByItsNextRing` |
+| Editing a snoozed alarm starts at its next ring and ends the snooze | `renamingASnoozedAlarmKeepsItsNextRingAndEndsTheSnooze`, `aNewTimeForASnoozedAlarmReplacesTheSnooze`, `EditTest#editingEndsTheSnoozeAndKeepsTheRequestThatCreatedTheAlarm` |
+| An open, untouched editor follows an alarm that rings and is snoozed | `anUntouchedEditorFollowsAnAlarmThatRingsAndIsSnoozed` |
+| An edit Android refuses says so and leaves the alarm and its snooze as they were | `anEditAndroidRefusesSaysSoAndLeavesTheAlarmSet`, `EditTest#anEditAndroidRefusesLeavesTheAlarmAndItsSnoozeAsTheyWere` |
+
+`EditTest` uses private storage and a controlled clock and scheduler, like `SnoozeTest`. `anEditAndroidRefusesSaysSoAndLeavesTheAlarmSet` instead fills Android's limit on registered alarms, then cancels the extra ones.
+
+Run on 17 December 2026 on the API 36 software emulator with the en-US locale. The app was the same in both runs: `79ea644` changes only tests.
+
+| Suite | Commit | Passed |
+| --- | --- | ---: |
+| CreateAndEditAlarmTest | `79ea644` | 21 of 21 |
+| EditTest | `b507c12` | 2 of 2 |
+| LocalAlarmTest | `b507c12` | 8 of 8 |
+| SnoozeTest and AlarmDeliveryTest | `b507c12` | 11 of 11 |
+| DeliveryTest | `b507c12` | 9 of 9 |
+| RingingTest, without the ten-minute timeout test | `b507c12` | 7 of 7 |
+| ApprovalTest and ConnectAssistantTest | `b507c12` | 3 of 3 |
+
+`lintDebug` reported no errors. The seven tests about snoozed alarms and refused edits failed on a build without that behaviour. `aTimeStillAheadIsSetForTodayAndAPassedTimeRollsForwardToTomorrow` failed before the editor was written. The other tests in `CreateAndEditAlarmTest` were not run without their behaviour.
+
+The first run found two problems that are now fixed: Material 3 1.4.0's keyboard toggle announced the mode already in use, so the editor has its own, and the status bar icons were white on the light background. It also found checks that could not pass. The dial tests did not wait for the dial to move on to minutes, and two editor tests looked at a text field that the time picker hides. The 24-hour test missed that changing the setting from the shell does not notify the app.
+
+Screenshots of the list, editor, calendar and snoozed alarms were checked in light appearance, and the list and editor also in dark appearance and at 200% text. Text stayed readable, and Cancel and Save stayed above the keyboard. In landscape the dial, date and label need scrolling. TalkBack and a physical phone have not been tested.
 
 ## Remote alarms
 
@@ -47,13 +199,57 @@ From `worker/`, run `npm ci` and `node test/android.js` instead of Wrangler. Thi
 
 ```sh
 adb -s emulator-5554 shell am instrument -w -e localWorker true \
-  -e class com.harshtandon.alarmmcp.DeliveryTest \
+  -e class com.harshtandon.alarmmcp.DeliveryTest#aWakeUpSchedulesOneAlarmAndConfirmsItToClaude \
   com.harshtandon.alarmmcp.test/androidx.test.runner.AndroidJUnitRunner
 ```
 
 The test approves a local OAuth flow, registers a synthetic token and delivers the intercepted wake-up twice through Android's Firebase broadcast receiver. It checks the MCP outcome, the exact system alarm instant and the visible list. Stop the driver when finished. No physical device or Google service is needed for this check.
 
 On 16 December 2026, both debug APKs built with JDK 17 and the API 36 software emulator passed `DeliveryTest` in 7.778 seconds. The Worker returned confirmed and Android showed one labelled alarm at the expected system instant after two wake-ups. Live FCM token issuance, Google transport and the unattended locked-phone run remain unverified.
+
+### Milestone 1 regression checks (#7)
+
+Use the local driver above with one `DeliveryTest` method per invocation. Replace the method after `#` and keep the driver running across each pair. Clear the app's data before starting each independent check.
+
+| Method | What to check |
+| --- | --- |
+| `cancellingAfterAllowNeverReachedTheWorkerClearsLocalApproval` | Drop Allow before it reaches the Worker. After a successful Cancel, reopen the client and check that the local approval is gone. |
+| `lostAllowReplyPreservesOnlyTheOwnersDecision` | The driver drops the response after Allow reaches the Worker. A new phone client recognizes just the allowed request and can retry it. |
+| `afterLostAllowAndRestartClaudeCanSetAnAlarm` | Force-stop the app immediately after the preceding method, preserving app data. Run this method within the five-minute pairing window and expect one confirmed alarm. |
+| `aLostFirstReceiptDoesNotBlockTheSecondAlarm` | One wake schedules two alarms although the first acknowledgement fails. A later contact resends it without a second delivery. |
+
+Run `com.harshtandon.alarmmcp.alarm.AlarmDeliveryTest` separately without the driver. It uses private temporary storage and a controlled clock and scheduler to check concurrent delivery, interruption around registration, refusal and the deadline. It simulates process death by reopening persisted state and covers no reboot behaviour.
+
+The same suite checks that a failed retry leaves the registration pending and other alarms usable. A failed first attempt returns no successful receipt. A manual save shows an error and must not create an alarm on restart. Run `LocalAlarmTest#anAlarmStillRingsWhenAnotherRegistrationFailsOnRestart` on the disposable emulator to check the receiver and actual alarm player when Android rejects another registration.
+
+Interrupted registrations can remain in `alarms.json` after their deadline. Only a matching Android broadcast can confirm an interrupted registration once due. Cleanup is tracked in #19.
+
+#### Device checks on 17 December 2026
+
+All 28 methods passed on the API 36 emulator. The three sessions that reached instrumentation ran at `db33968`, `75aa6a8` and `57b4494`. Only this README changed since the build at `9d55dc9`. The installed app and test APK hashes matched that build.
+
+| Suite | Passed | Planned |
+| --- | ---: | ---: |
+| AlarmDeliveryTest | 8 | 8 |
+| DeliveryTest | 9 | 9 |
+| LocalAlarmTest | 8 | 8 |
+| ApprovalTest | 2 | 2 |
+| ConnectAssistantTest | 1 | 1 |
+| **Total** | **28** | **28** |
+
+Each method has a passing instrumentation result and a logcat record. No tests changed or failed. Only methods interrupted before a verdict were restarted.
+
+**10:12:35.222 to 10:17:16.750 IST.** All 12 remaining methods passed. `DeliveryTest#aFailedRequestStaysFailedAfterThePersonAllowsExactAlarms` started with exact alarm access denied. Granting access later left the request failed and scheduled no alarm. All eight local checks passed, including ringing despite a failed registration on restart, ringing and dismissing while locked, and dismissing in the open app without notification access. Both approval checks and the connection screen check passed.
+
+The emulator ran with host audio disabled and shut down normally. The charger stayed connected. Available memory fell to 7.51 GiB, memory PSI `some avg10` stayed at 0%, and swap use rose from 135.8 to 363.1 MiB. Package temperature briefly reached 97 °C. The only kernel message during the run and five-minute cooldown was a single KVM `Unhandled WRMSR` at boot.
+
+**00:19:46.869 to 00:21:18.332 IST.** The AVD booted without another wipe using KVM and SwiftShader with host audio and Vulkan disabled. All eight alarm delivery checks passed. Five end-to-end checks passed for duplicate wake-ups, cancellation after an unsent Allow, loss of the Allow reply, confirmation after a force-stop and a batch whose first acknowledgement failed. The watchdog interrupted `DeliveryTest#anAlarmIsRemovedAfterItsConfirmationIsLost` when swap use rose by 304.2 MiB, exceeding the 256 MiB gain limit.
+
+**00:28:39.928 to 00:29:50.376 IST.** The second overnight instrumentation session used the same emulator settings. The interrupted method passed from a clean app state. Its force-stop follow-up and resending a lost confirmation without redelivery also passed. While the exact-access failure check was running, swap use rose from 187,464 to 551,152 KiB. The same sample exceeded both the 450 MiB total and 256 MiB gain limits. The watchdog shut down the emulator before that method returned a result. No further tests ran overnight.
+
+**Earlier attempt.** At `9d55dc9`, both debug APKs built and installed on the wiped API 36 emulator with KVM, SwiftShader, Vulkan disabled and host audio disabled. The emulator booted in 26 seconds. The watchdog shut it down during setup for the first method, `AlarmDeliveryTest#receiverSeesAnAlarmThatFiresDuringRegistration`, before instrumentation began.
+
+The session ran from 00:11:51 to 00:12:26 IST. Swap use rose from 324 to 4,364 KiB. Three increases with no decrease over 30 seconds triggered the stop. The lowest available memory was 5,800,220 KiB. Package temperature peaked at 84 °C. The emulator exited on the console shutdown request. Swap stopped growing during the five-minute cooldown. The only kernel message during the run and cooldown was a KVM `Unhandled WRMSR` entry. No method produced a result or logcat, and the stop rule prevented a second launch. All 28 methods remained unverified after that attempt.
 
 ### Lost replies (#5)
 
@@ -71,6 +267,68 @@ The phone saves a receipt for each request it applies or refuses, separately fro
 In each, the driver drops the phone's acknowledgement, restarts workerd and retries the original idempotency key. It requires the same request ID, an acknowledgement identical to the lost one, and the same outcome from `list_alarms`.
 
 On 16 December 2026 all five `DeliveryTest` methods passed on the API 36 software emulator. Each recovery check failed before its part of the change. Local alarm, pairing screen and connection tests also passed, and `lintDebug` reported no errors. A physical phone, live FCM and a reboot were not tested.
+
+### Unattended Claude runs (#6)
+
+Run on 16 December 2026 with a physical AI+ Nova 2 Neo (Android 16), a signed release build, live FCM and the hosted Worker. Claude's one-time cloud tasks made every MCP call. The owner created task 1 in Claude. The coordinating agent created tasks 2a, 2b and 3 through the scheduled-task API at the owner's request. Times are IST.
+
+| Check | Claude run | Confirmation | Ring and dismissal |
+| --- | --- | --- | --- |
+| Unattended run | 21:00:29 | `confirmed` at 21:00:37 | 21:18:00 to 21:18:20 |
+| Lost acknowledgement | 2a at 21:23:32, 2b at 21:38:26 | Lost at 21:29:32, accepted at 21:32:22 | 21:41:00 to 21:41:12 |
+| Token renewal | 21:44:35 | `confirmed` at 21:44:45 | 21:50:00 to 21:51:10 |
+
+- The phone was locked and asleep at each fire time. Android reported the default alarm sound playing, the vibrator running and `RingingActivity` on top of the lock screen. The owner reported that all three rang and dismissed each one.
+- Each request produced one exact system alarm and one ring. None remained after the last dismissal.
+- The only token request during monitoring was a successful renewal at 21:44:37, after the first token expired at 21:42:35. There was no new sign-in.
+- For the lost acknowledgement, [`worker/test/drop-ack.js`](../worker/test/drop-ack.js) answered one confirmation with 503 and recorded nothing. The normal Worker was restored before the phone resent its receipt. Run 2b reused the idempotency key and got the same request and alarm IDs, now `confirmed`.
+
+Requests 1 and 3 were delivered by push between phone readings that showed it locked with the screen off (20:59:52 and 21:00:53; 21:44:28 and 21:45:29); no reading was taken at the exact second of delivery. Request 2 was collected at 21:29:32 with the phone awake and unlocked, because the owner had opened the app.
+
+### Evidence gaps and proposed follow-up
+
+- **Request 2 demonstrates recovery from a lost confirmation.** Its push missed the run. The owner opened the app at 21:29 to collect the request, and again at 21:32 to resend the confirmation. Claude correctly reported `queued` in the meantime. An alarm due within that gap would have been missed.
+- The push arrived about ten minutes late. The Worker sends only during the ten-second wait, and the phone received that push at 21:33:17, so Google had accepted it from the Worker version with the temporary wrapper. Google Play services had held one connection since 19:43 and logged no traffic on it after 21:21:17. Its 21:33:16 heartbeat closed the connection with an error, and the push arrived one second after it reconnected. Why the connection stopped working is unknown. The Worker does not record FCM's response. The retries planned in #18 use the same Google connection, so they probably would not have prevented this delay.
+- **Deep sleep on battery** remains unproven because the phone was on USB power throughout. #6 does not require this condition. We propose covering it in #26. The owner has yet to decide whether a battery run is required before milestone 1 closes.
+- **Mobile data** remains unproven because the phone used Wi-Fi throughout. #6 does not require a mobile data run. We propose covering it in #26.
+- **Phone reboot** was not tested. Recovery after reboot belongs to #11.
+- **Pairing** was not recorded because the traffic recorder had stopped. The stored grant and token and the later calls establish that it succeeded. Use that evidence for #6.
+
+### Unfinished contact (#18)
+
+The phone contacts the Worker on a push, when the app opens or resumes, after pairing, when Firebase replaces the token and after a restart. It never polls. Before a deadline the [Worker repeats its wake-ups](../worker/README.md#delivery-retries-18). Afterwards nothing would ask the phone again, so a confirmation that failed to send could wait until someone opened the app.
+
+A temporary failure leaves one follow-up for the phone. WorkManager waits at least 30 seconds and requires a network connection. Further attempts use exponential backoff starting at 30 seconds. The follow-up stops on success, after five tries, or when the last local approval is gone. A later natural contact can start another. The phone sends saved receipts before fetching. One failed confirmation leaves the others free to proceed.
+
+Allow can succeed on the pairing service before the Worker installs the grant. The browser can repair that grant when it finishes pairing. A 401 while registering the push token therefore uses the same bounded follow-up. The phone checks pairing again after obtaining the token. A 401 during fetch or acknowledgement does not start a retry. HTTP 408 and 429 remain retryable.
+
+| `DeliveryTest` method | Before it |
+| --- | --- |
+| `workManagerRegistersAfterAnInterruptedAllow` | `pm clear` |
+| `aConfirmationThatCannotBeSentIsRetriedWithoutAnotherWakeUp` | `pm clear` |
+| `aLostConfirmationDoesNotHoldUpOtherRequests` | `pm clear` |
+
+Several delayed wake-ups can start overlapping fetches. Each goes through the same synchronized `Alarms.answer()`. It returns the saved receipt for a repeat, even after dismissal, and rejects a first application at or after the deadline.
+
+On 17 December 2026, both debug APKs built with JDK 17. `testDebugUnitTest` passed both registration tests using a loopback HTTP server. They cover a temporary 401 followed by success and cancellation before a replacement token arrives. `lintDebug` reported 0 errors and 13 warnings.
+
+#### Emulator checks after merging #10
+
+All 27 methods passed on the first run at `e70fa9b` on the muted API 36 emulator. Each method produced an instrumentation result and logcat record.
+
+The session ran from 11:03:02.657 to 11:07:10.098 IST on 17 December 2026. The runner finished normally and the five-minute cooldown ended cleanly at 11:12:10.389. Available memory stayed at or above 7.75 GiB. Package temperature briefly reached 98 °C. AC power stayed connected. The kernel journal showed one isolated KVM `Unhandled WRMSR(0xc2)` at boot and no further entries. No safety threshold triggered.
+
+| Checks | Passed | Evidence |
+| --- | ---: | --- |
+| `AlarmDeliveryTest` | 8/8 | Interrupted registration, concurrent delivery, restart recovery, refusal and deadline enforcement |
+| `SnoozeTest` | 3/3 | Restart, interrupted registration and a partial snooze failure |
+| `DeliveryTest` | 12/12 | Duplicate pushes, Allow recovery, two-command batches, saved receipts, WorkManager retries and exact alarm refusal |
+| `ApprovalTest` | 2/2 | Connection and scope prompts |
+| `LocalAlarmTest` | 2/2 selected | `anAlarmRingsAtItsTimeOnALockedPhone` and `anAlarmStillRingsWhenAnotherRegistrationFailsOnRestart` |
+
+`workManagerRegistersAfterAnInterruptedAllow` used a synthetic token and the real WorkManager. The driver dropped Allow before it reached the local Worker. Registration and fetch returned 401. After the phone repeated Allow, the delayed job registered the token without a new wake-up. The next push led to a confirmed alarm. The method took 31.802 seconds. A separate test recovered an unsent receipt without another push in 31.645 seconds.
+
+This run covered the first retry. Later backoff intervals, fetching after a phone reboot and live Firebase delivery remain unverified on this build. The [live evidence](#unattended-claude-runs-6) predates the retries.
 
 ### Current alarms (#13)
 

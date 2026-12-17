@@ -1,7 +1,10 @@
 package com.harshtandon.alarmmcp.alarm
 
 import android.content.Context
+import android.util.Log
+import java.time.Duration
 import java.time.Instant
+import java.time.temporal.ChronoUnit
 import java.util.UUID
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -10,34 +13,111 @@ import kotlinx.coroutines.flow.asStateFlow
 /** The phone's single local alarm list. It works offline and without an account. */
 class Alarms internal constructor(
   private val store: AlarmStore,
+  private val recentStore: RecentStore,
   private val scheduler: AlarmScheduler,
   private val receiptStore: ReceiptStore,
+  private val now: () -> Instant = Instant::now,
 ) {
   constructor(
     context: Context
-  ) : this(AlarmStore(context.filesDir), AlarmScheduler(context), ReceiptStore(context.filesDir))
+  ) : this(
+    AlarmStore(context.filesDir),
+    RecentStore(context.filesDir),
+    AndroidAlarmScheduler(context),
+    ReceiptStore(context.filesDir),
+  )
 
-  private val state = MutableStateFlow(store.read().sortedBy { it.scheduledAt })
+  private val state = MutableStateFlow<List<Alarm>>(emptyList())
+  private val registering = mutableMapOf<String, Alarm>()
 
-  /** Current alarms, soonest first. */
+  /** Current alarms, including snoozed ones, soonest ring first. */
   val current: StateFlow<List<Alarm>> = state.asStateFlow()
+
+  // A permission grant can start the process after Android has discarded every alarm.
+  // Only completed registrations need restoring. Interrupted ones go through answer or schedule.
+  private val restore = mutableSetOf<String>()
+  private val exactAlarms = MutableStateFlow(false)
+
+  /** Whether Android lets alarms be scheduled, as of the last [refreshExactAlarmAccess]. */
+  val canScheduleExactAlarms: StateFlow<Boolean> = exactAlarms.asStateFlow()
+
+  private val recentState = MutableStateFlow(recentStore.read())
+
+  /** Alarms that ended in the last seven days, latest first. Older ones go when the next one ends. */
+  val recent: StateFlow<List<RecentAlarm>> = recentState.asStateFlow()
 
   private val receipts = receiptStore.read().associateByTo(mutableMapOf()) { it.alarmId }
 
   init {
+    val contents = store.read()
+    state.value = contents.saved.sortedBy { it.nextRing }
+    contents.saved.mapTo(restore) { it.id }
+    contents.registering.associateByTo(registering) { it.id }
     // The app can stop after saving an alarm but before saving its receipt.
     val missing = state.value.filter { it.id !in receipts }.mapNotNull(::receiptFor)
     if (missing.isNotEmpty()) keep(missing)
+    // Replacing the same PendingIntent is safe on either side of a process death.
+    // Once due, only an actual broadcast can prove that Android registered it.
+    for (alarm in contents.registering) {
+      if (!alarm.scheduledAt.isAfter(now())) continue
+      try {
+        if (alarm.requestId != null) answer(alarm) else schedule(alarm)
+      } catch (failure: Exception) {
+        // One interrupted registration must not prevent opening the list or ringing another alarm.
+        logRegistrationFailure(failure)
+      }
+    }
   }
 
-  fun canScheduleExactAlarms(): Boolean = scheduler.canScheduleExactAlarms()
+  private fun logRegistrationFailure(failure: Exception) {
+    // Android exception messages may contain the alarm's private details.
+    Log.e("AgentAlarm", "Alarm registration failed (${failure.javaClass.simpleName})")
+  }
 
-  fun save(scheduledAt: Instant): SaveResult =
-    schedule(Alarm(id = UUID.randomUUID().toString(), scheduledAt = scheduledAt))
+  /** The grant broadcast and activity resume can arrive together, in either order. */
+  @Synchronized
+  fun refreshExactAlarmAccess() {
+    val allowed = try {
+      scheduler.canScheduleExactAlarms()
+    } catch (failure: Exception) {
+      logRegistrationFailure(failure)
+      return
+    }
+    if (!allowed) return accessWithdrawn()
+    exactAlarms.value = true
+    for (alarm in state.value) {
+      if (alarm.id !in restore || !alarm.nextRing.isAfter(now())) continue
+      try {
+        // Replace the same Android alarm without changing its original receipt or application time.
+        scheduler.schedule(alarm)
+        restore.remove(alarm.id)
+      } catch (_: SecurityException) {
+        return accessWithdrawn()
+      } catch (failure: Exception) {
+        // Keep this alarm for a later refresh and let the rest ring.
+        logRegistrationFailure(failure)
+      }
+    }
+  }
+
+  private fun accessWithdrawn() {
+    exactAlarms.value = false
+    state.value.mapTo(restore) { it.id }
+  }
+
+  fun save(scheduledAt: Instant, label: String? = null): SaveResult =
+    schedule(
+      Alarm(
+        id = UUID.randomUUID().toString(),
+        scheduledAt = scheduledAt,
+        label = label,
+        lastModifiedAt = now(),
+      )
+    )
 
   /**
    * Applies an assistant's request once. A repeat gets the first receipt, even after the alarm is
-   * gone. Returns null when the alarm's time has passed.
+   * gone. Returns null after the deadline or when Android could not register the alarm.
    */
   @Synchronized
   internal fun answer(request: Alarm): Receipt? {
@@ -50,7 +130,7 @@ class Alarms internal constructor(
       when (val result = schedule(request)) {
         is SaveResult.Saved -> Receipt(requestId, request.id, result.alarm.appliedAt)
         SaveResult.ExactAlarmAccessRequired -> Receipt(requestId, request.id, appliedAt = null)
-        SaveResult.NotInFuture -> return null
+        SaveResult.NotInFuture, SaveResult.SchedulingUnavailable -> return null
       }
     keep(listOf(receipt))
     return receipt
@@ -76,34 +156,160 @@ class Alarms internal constructor(
   @Synchronized
   private fun schedule(alarm: Alarm): SaveResult {
     val scheduledAt = alarm.scheduledAt
-    if (!scheduledAt.isAfter(Instant.now())) return SaveResult.NotInFuture
-    if (!scheduler.canScheduleExactAlarms()) return SaveResult.ExactAlarmAccessRequired
-    // Schedule first so that a failure can never leave a listed alarm that will not ring.
-    val now = Instant.now()
+    if (!scheduledAt.isAfter(now())) return SaveResult.NotInFuture
+    val allowed = try {
+      scheduler.canScheduleExactAlarms()
+    } catch (failure: Exception) {
+      logRegistrationFailure(failure)
+      return SaveResult.SchedulingUnavailable
+    }
+    if (!allowed) return refused(alarm)
+    val appliedAt = now()
     val saved =
-      if (alarm.requestId != null) alarm.copy(appliedAt = now, lastModifiedAt = now) else alarm
-    if (saved.appliedAt?.isBefore(scheduledAt) == false) return SaveResult.NotInFuture
+      if (alarm.requestId == null) alarm
+      else alarm.copy(appliedAt = appliedAt, lastModifiedAt = appliedAt)
+    // Persist the identity before Android can fire. Do not list it or infer a
+    // successful receipt from an interrupted registration.
+    val recovering = saved.id in registering
+    if (!recovering) {
+      store.write(state.value, registering.values + saved)
+      registering[saved.id] = saved
+    }
+    if (!scheduledAt.isAfter(now())) {
+      if (!recovering) discardRegistration(saved)
+      return SaveResult.NotInFuture
+    }
     try {
       scheduler.schedule(saved)
     } catch (_: SecurityException) {
-      return SaveResult.ExactAlarmAccessRequired
+      return refused(saved)
+    } catch (failure: Exception) {
+      logRegistrationFailure(failure)
+      // A previous attempt may already have registered the alarm. Keep its
+      // record for another restart or broadcast. A new request can be redelivered.
+      if (!recovering) discardRegistration(saved)
+      return SaveResult.SchedulingUnavailable
     }
-    update(state.value + saved)
+    registered(saved)
     return SaveResult.Saved(saved)
+  }
+
+  private fun refused(alarm: Alarm): SaveResult {
+    accessWithdrawn()
+    discardRegistration(alarm)
+    return SaveResult.ExactAlarmAccessRequired
+  }
+
+  private fun discardRegistration(alarm: Alarm) {
+    if (registering.remove(alarm.id) != null) store.write(state.value, registering.values)
+  }
+
+  private fun registered(alarm: Alarm) {
+    update(state.value + alarm, registering.values.filterNot { it.id == alarm.id })
+    registering.remove(alarm.id)
+  }
+
+  /** A receiver on the main thread must wait for a background registration to finish. */
+  @Synchronized
+  internal fun receive(id: String): Alarm? {
+    find(id)?.let { return it }
+    val interrupted = registering[id] ?: return null
+    registered(interrupted)
+    receiptFor(interrupted)?.let { keep(listOf(it)) }
+    return interrupted
+  }
+
+  /**
+   * Changes an alarm's time and label and ends its snooze. Everything else stays, including the
+   * request that created it and that request's receipt, so a repeat cannot undo the edit. An edit
+   * that Android refuses changes nothing, and the alarm still rings as it was set.
+   */
+  @Synchronized
+  fun edit(id: String, scheduledAt: Instant, label: String?): SaveResult {
+    // The alarm may have rung and been dismissed while the person was editing it.
+    val existing = find(id) ?: return save(scheduledAt, label)
+    if (!scheduledAt.isAfter(now())) return SaveResult.NotInFuture
+    val edited = existing.copy(scheduledAt = scheduledAt, label = label, snoozedUntil = null)
+    try {
+      if (!scheduler.canScheduleExactAlarms()) {
+        accessWithdrawn()
+        return SaveResult.ExactAlarmAccessRequired
+      }
+      // This replaces the alarm's earlier ring, which Android keeps if it refuses the new one.
+      scheduler.schedule(edited)
+    } catch (_: SecurityException) {
+      accessWithdrawn()
+      return SaveResult.ExactAlarmAccessRequired
+    } catch (failure: Exception) {
+      logRegistrationFailure(failure)
+      return SaveResult.SchedulingUnavailable
+    }
+    restore.remove(id)
+    update(state.value.map { if (it.id == id) edited else it })
+    return SaveResult.Saved(edited)
   }
 
   fun find(id: String): Alarm? = state.value.firstOrNull { it.id == id }
 
-  /** Removes alarms the person silenced while they were ringing. */
+  /**
+   * Postpones ringing alarms together by ten minutes and returns the IDs it postponed. An alarm
+   * that Android would not ring again on time stays unchanged and must keep ringing.
+   */
   @Synchronized
-  fun dismiss(ids: Set<String>) {
-    update(state.value.filterNot { it.id in ids })
+  fun snooze(ids: Set<String>): Set<String> {
+    val until = now().plus(SNOOZE).truncatedTo(ChronoUnit.MILLIS)
+    val snoozed =
+      state.value
+        .filter { it.id in ids }
+        .map { it.copy(snoozedUntil = until) }
+        .filter(::reschedule)
+        .associateBy { it.id }
+    if (snoozed.isNotEmpty()) update(state.value.map { snoozed[it.id] ?: it })
+    return snoozed.keys
   }
 
-  private fun update(alarms: List<Alarm>) {
-    val sorted = alarms.sortedBy { it.scheduledAt }
-    store.write(sorted)
+  /** Moves a saved alarm to its next ring. One failure must not stop the others. */
+  private fun reschedule(alarm: Alarm): Boolean =
+    try {
+      scheduler.canScheduleExactAlarms().also {
+        if (it) {
+          scheduler.schedule(alarm)
+          restore.remove(alarm.id)
+        }
+      }
+    } catch (failure: Exception) {
+      logRegistrationFailure(failure)
+      false
+    }
+
+  /** Moves alarms the person silenced while they were ringing to Recent. */
+  fun dismiss(ids: Set<String>) = finish(ids, Outcome.Completed)
+
+  /** Moves alarms that rang unattended to Recent. */
+  fun miss(ids: Set<String>) = finish(ids, Outcome.Missed)
+
+  @Synchronized
+  private fun finish(ids: Set<String>, outcome: Outcome) {
+    val endedAt = now()
+    val (finished, remaining) = state.value.partition { it.id in ids }
+    val kept =
+      recentState.value.filter { it.id !in ids && it.endedAt.isAfter(endedAt.minus(KEEP_RECENT)) }
+    val recent = finished.map { RecentAlarm(it.id, it.scheduledAt, it.label, outcome, endedAt) } + kept
+    // Record the outcome first so that a failure can never lose the alarm from both lists.
+    recentStore.write(recent)
+    recentState.value = recent
+    update(remaining)
+  }
+
+  private fun update(alarms: List<Alarm>, pending: Collection<Alarm> = registering.values) {
+    val sorted = alarms.sortedBy { it.nextRing }
+    store.write(sorted, pending)
     state.value = sorted
+  }
+
+  private companion object {
+    val SNOOZE: Duration = Duration.ofMinutes(10)
+    val KEEP_RECENT: Duration = Duration.ofDays(7)
   }
 }
 
@@ -111,6 +317,8 @@ sealed interface SaveResult {
   data class Saved(val alarm: Alarm) : SaveResult
 
   data object NotInFuture : SaveResult
+
+  data object SchedulingUnavailable : SaveResult
 
   data object ExactAlarmAccessRequired : SaveResult
 }

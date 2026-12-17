@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.AlarmManager
 import android.app.KeyguardManager
 import android.content.Context
+import android.content.Intent
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
@@ -20,6 +21,15 @@ import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.Until
+import com.harshtandon.alarmmcp.alarm.Alarm
+import com.harshtandon.alarmmcp.alarm.AlarmScheduler
+import com.harshtandon.alarmmcp.alarm.AlarmStore
+import com.harshtandon.alarmmcp.alarm.Alarms
+import com.harshtandon.alarmmcp.alarm.ReceiptStore
+import com.harshtandon.alarmmcp.alarm.RecentStore
+import com.harshtandon.alarmmcp.ringing.AlarmReceiver
+import com.harshtandon.alarmmcp.ringing.RingingService
+import java.nio.file.Files
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
@@ -118,6 +128,33 @@ class LocalAlarmTest {
     composeRule.waitForIdle()
     composeRule.onNodeWithText("New alarm").assertDoesNotExist()
     assertNotNull(alarmManager.nextAlarmClock)
+  }
+
+  @Test
+  fun anAlarmStillRingsWhenAnotherRegistrationFailsOnRestart() {
+    allowExactAlarms()
+    val directory = Files.createTempDirectory(context.cacheDir.toPath(), "restart").toFile()
+    try {
+      val due = Alarm("due", Instant.now())
+      val pending = Alarm("pending", due.scheduledAt.plusSeconds(120), requestId = "r1")
+      AlarmStore(directory).write(listOf(due), listOf(pending))
+      val scheduler = object : AlarmScheduler {
+        override fun canScheduleExactAlarms() = true
+        override fun schedule(alarm: Alarm) {
+          throw IllegalStateException("Limit reached")
+        }
+      }
+      // Android can start a fresh process directly in the broadcast receiver.
+      val receiver = AlarmReceiver {
+        Alarms(AlarmStore(directory), RecentStore(directory), scheduler, ReceiptStore(directory))
+      }
+      receiver.onReceive(context, Intent().putExtra(AlarmReceiver.EXTRA_ALARM_ID, due.id))
+      waitUntil("the saved alarm plays despite the failed retry") { alarmSoundIsPlaying() }
+    } finally {
+      context.stopService(Intent(context, RingingService::class.java))
+      directory.deleteRecursively()
+    }
+    waitUntil("the alarm sound stops") { !alarmSoundIsPlaying() }
   }
 
   @Test
@@ -222,9 +259,14 @@ class LocalAlarmTest {
   }
 
   private fun declineNotifications() {
+    composeRule.onNodeWithText("Continue").performClick()
     val decline = By.res("com.android.permissioncontroller", "permission_deny_button")
     checkNotNull(device.wait(Until.findObject(decline), 10_000)) { "No notification request" }.click()
     device.wait(Until.gone(decline), 5_000)
+    composeRule.waitUntil(5_000) {
+      composeRule.onAllNodesWithText("OK").fetchSemanticsNodes().isNotEmpty()
+    }
+    composeRule.onNodeWithText("OK").performClick()
   }
 
   private fun lockPhone() {
@@ -270,6 +312,9 @@ class LocalAlarmTest {
 
   private fun chooseTime(time: LocalTime) {
     val hour = time.format(DateTimeFormatter.ofPattern("h"))
+    composeRule
+      .onNodeWithContentDescription("Switch to text input mode for the time input")
+      .performClick()
     composeRule.onNodeWithContentDescription("for hour").performTextReplacement(hour)
     composeRule.onNodeWithContentDescription("for minutes").performTextReplacement("${time.minute}")
     composeRule.onNodeWithText(if (time.hour < 12) "AM" else "PM").performClick()

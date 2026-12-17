@@ -6,16 +6,26 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.UiDevice
+import androidx.work.WorkInfo
+import androidx.work.WorkManager
+import com.harshtandon.alarmmcp.delivery.DeliveryWorker
+import com.harshtandon.alarmmcp.delivery.FINISH
+import com.harshtandon.alarmmcp.delivery.fetchCommands
 import com.harshtandon.alarmmcp.pairing.PairingClient
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.time.Instant
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
@@ -37,6 +47,115 @@ class DeliveryTest {
     repeat(2) { wake(signal) }
     assertEquals("confirmed", JSONObject(driver("result")).getString("status"))
     assertEquals(Instant.parse("2099-01-15T01:30:00Z").toEpochMilli(), clock.nextAlarmClock?.triggerTime)
+    compose.waitUntil(5000) { airportAlarms() == 1 }
+  }
+
+  @Test
+  fun cancellingAfterAllowNeverReachedTheWorkerClearsLocalApproval() {
+    assumeTrue(local)
+    val phone = PairingClient(BuildConfig.WORKER_ORIGIN, context.noBackupFilesDir)
+    driver("drop-allow-request", phone.start())
+    val request = checkNotNull(phone.pending())
+    try {
+      phone.decide(request, true)
+      fail("Expected Allow to fail before reaching the Worker")
+    } catch (_: IOException) {
+      assertTrue(phone.approved(request.requestId))
+    }
+    phone.decide(request, false)
+    val reopened = PairingClient(BuildConfig.WORKER_ORIGIN, context.noBackupFilesDir)
+    assertFalse(reopened.approved(request.requestId))
+    assertFalse(reopened.paired())
+  }
+
+  @Test
+  fun workManagerRegistersAfterAnInterruptedAllow() {
+    assumeTrue(local)
+    allowExactAlarms()
+    val work = WorkManager.getInstance(context)
+    // Let the activity's initial contact finish while the installation is unpaired.
+    compose.waitUntil(10_000) {
+      val jobs = work.getWorkInfosByTag(DeliveryWorker::class.java.name).get(2, TimeUnit.SECONDS)
+      jobs.isNotEmpty() && jobs.all { it.state.isFinished }
+    }
+    val app = context.applicationContext as AgentAlarmApplication
+    val original = app.pushToken
+    val attempts = AtomicInteger()
+    val phone = PairingClient(BuildConfig.WORKER_ORIGIN, context.noBackupFilesDir)
+    driver("drop-allow-request", phone.start())
+    val approval = checkNotNull(phone.pending())
+    assertThrows(IOException::class.java) { phone.decide(approval, true) }
+    try {
+      app.pushToken = {
+        attempts.incrementAndGet()
+        "local-test"
+      }
+      val started = System.nanoTime()
+      fetchCommands(context, register = true)
+      fun state() = work.getWorkInfosForUniqueWork(FINISH).get(2, TimeUnit.SECONDS)
+        .singleOrNull()?.state
+      // Registration and fetch both receive 401 until the Worker knows about Allow.
+      compose.waitUntil(10_000) { state() == WorkInfo.State.ENQUEUED }
+      assertEquals(1, attempts.get())
+      phone.decide(approval, true)
+      // No fresh contact or push. The original retry must register the token.
+      compose.waitUntil(65_000) { state() == WorkInfo.State.SUCCEEDED }
+      assertTrue(System.nanoTime() - started >= TimeUnit.SECONDS.toNanos(30))
+      assertEquals(2, attempts.get())
+      wake(driver("set"))
+      assertEquals("confirmed", JSONObject(driver("result")).getString("status"))
+      compose.waitUntil(5000) { airportAlarms() == 1 }
+    } finally {
+      app.pushToken = original
+    }
+  }
+
+  @Test
+  fun lostAllowReplyPreservesOnlyTheOwnersDecision() {
+    assumeTrue(local)
+    val phone = PairingClient(BuildConfig.WORKER_ORIGIN, context.noBackupFilesDir)
+    driver("enter", phone.start())
+    val cancelled = checkNotNull(phone.pending())
+    phone.decide(cancelled, false)
+    assertFalse(phone.paired())
+
+    driver("lose-allow", phone.start())
+    val request = checkNotNull(phone.pending())
+    assertFalse(phone.approved(request.requestId))
+    try {
+      phone.decide(request, true)
+      fail("Expected Allow reply to be lost")
+    } catch (_: IOException) {
+      // The browser can finish OAuth even though the phone got no confirmation.
+    }
+    val reopened = PairingClient(BuildConfig.WORKER_ORIGIN, context.noBackupFilesDir)
+    assertTrue(reopened.approved(request.requestId))
+    assertFalse(reopened.approved(cancelled.requestId))
+    reopened.decide(request, true)
+    reopened.register("local-test")
+  }
+
+  @Test
+  fun aLostFirstReceiptDoesNotBlockTheSecondAlarm() {
+    assumeTrue(local)
+    allowExactAlarms()
+    pair()
+    val signal = driver("set", "batch")
+    wake(signal)
+    compose.waitUntil(8000) { airportAlarms() == 2 }
+    assertEquals("queued", driver("batch"))
+    wake(signal)
+    awaitRecovery("confirmed")
+    assertEquals(2, airportAlarms())
+  }
+
+  /** Force-stop after [lostAllowReplyPreservesOnlyTheOwnersDecision], leaving the driver running. */
+  @Test
+  fun afterLostAllowAndRestartClaudeCanSetAnAlarm() {
+    assumeTrue(local)
+    allowExactAlarms()
+    wake(driver("set"))
+    assertEquals("confirmed", JSONObject(driver("result")).getString("status"))
     compose.waitUntil(5000) { airportAlarms() == 1 }
   }
 
@@ -77,6 +196,31 @@ class DeliveryTest {
     wake(signal)
     awaitRecovery("confirmed")
     assertEquals(1, airportAlarms())
+  }
+
+  @Test
+  fun aConfirmationThatCannotBeSentIsRetriedWithoutAnotherWakeUp() {
+    assumeTrue(local)
+    allowExactAlarms()
+    pair()
+    val signal = driver("set", "drop")
+    wake(signal)
+    compose.waitUntil(10_000) { airportAlarms() == 1 }
+    driver("restart", "withhold and fail once")
+    // This contact fails to send the confirmation, then fetches successfully.
+    wake(signal)
+    // Android waits at least 30 seconds before the second try.
+    awaitRecovery("confirmed", 120_000)
+    assertEquals(1, airportAlarms())
+  }
+
+  @Test
+  fun aLostConfirmationDoesNotHoldUpOtherRequests() {
+    assumeTrue(local)
+    allowExactAlarms()
+    pair()
+    wake(driver("set", "two"))
+    compose.waitUntil(10_000) { airportAlarms() == 1 && alarms("Station") == 1 }
   }
 
   /** Expects exact alarm access to start denied. Claude was told the request failed. */
@@ -158,7 +302,9 @@ class DeliveryTest {
     return (0 until alarms.length()).map(alarms::getJSONObject)
   }
 
-  private fun airportAlarms() = compose.onAllNodesWithText("Airport").fetchSemanticsNodes().size
+  private fun airportAlarms() = alarms("Airport")
+
+  private fun alarms(label: String) = compose.onAllNodesWithText(label).fetchSemanticsNodes().size
 
   private fun allowExactAlarms() {
     UiDevice.getInstance(instrumentation)
@@ -181,9 +327,9 @@ class DeliveryTest {
   }
 
   /** The driver answers once the phone has sent the lost acknowledgement again, twice. */
-  private fun awaitRecovery(status: String) {
+  private fun awaitRecovery(status: String, timeout: Long = 20_000) {
     var outcome = "waiting"
-    compose.waitUntil(20_000) {
+    compose.waitUntil(timeout) {
       outcome = driver("recovered")
       outcome != "waiting"
     }
