@@ -304,6 +304,36 @@ class DeliveryTest {
     assertFalse(driver("list").contains("Station"))
   }
 
+  /** Turning an alarm off, deleting it and undoing that reach Claude. A repeated request does not. */
+  @Test
+  fun claudeSeesAnAlarmTurnedOffDeletedAndRestored() {
+    assumeTrue(local)
+    allowExactAlarms()
+    pair()
+    val signal = driver("set")
+    wake(signal)
+    assertEquals("confirmed", JSONObject(driver("result")).getString("status"))
+    val created = awaitList { it.size == 1 }.single()
+    val id = created.getString("alarm_id")
+
+    phoneAlarms.setEnabled(id, false)
+    val off = awaitList { it.singleOrNull()?.getBoolean("enabled") == false }.single()
+    assertEquals(2, off.getInt("revision"))
+    assertEquals("user", off.getString("last_modified_by"))
+    assertEquals(created.getString("created_by"), off.getString("last_time_changed_by"))
+    assertNull(clock.nextAlarmClock)
+
+    phoneAlarms.delete(id)
+    awaitList { it.isEmpty() }
+    wake(signal)
+    phoneAlarms.undoDelete()
+    val restored = awaitList { it.size == 1 }.single()
+    assertEquals(4, restored.getInt("revision"))
+    assertFalse(restored.getBoolean("enabled"))
+    assertEquals("Airport", restored.getString("label"))
+    assertNull(clock.nextAlarmClock)
+  }
+
   @Test
   fun changesMadeWhileTheWorkerIsUnreachableReachClaudeLater() {
     assumeTrue(local)

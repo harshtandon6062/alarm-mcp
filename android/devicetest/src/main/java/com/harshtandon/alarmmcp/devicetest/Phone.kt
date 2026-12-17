@@ -58,6 +58,16 @@ internal class Phone {
     checkNotNull(device.wait(Until.findObject(day), TIMEOUT)) { "No alarm is listed" }.click()
   }
 
+  /** Taps the on or off switch of the only alarm in the list. */
+  fun tapSwitch() = alarmSwitch().click()
+
+  fun isSwitchOn(): Boolean = alarmSwitch().isChecked
+
+  private fun alarmSwitch() =
+    checkNotNull(device.wait(Until.findObject(By.pkg(APP).checkable(true)), TIMEOUT)) {
+      "No alarm switch"
+    }
+
   fun typeLabel(label: String) {
     val field = By.clazz("android.widget.EditText")
     checkNotNull(device.wait(Until.findObject(field), TIMEOUT)) { "No label field" }.text = label

@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -33,7 +34,10 @@ import com.harshtandon.alarmmcp.ringing.RingingActivity
 import com.harshtandon.alarmmcp.ringing.RingingService
 import com.harshtandon.alarmmcp.ui.AlarmEditor
 import com.harshtandon.alarmmcp.ui.AlarmListScreen
+import com.harshtandon.alarmmcp.ui.Notice
+import com.harshtandon.alarmmcp.ui.rememberPhoneClock
 import com.harshtandon.alarmmcp.ui.theme.AgentAlarmTheme
+import com.harshtandon.alarmmcp.ui.timeUntil
 import java.time.Instant
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -53,7 +57,23 @@ class MainActivity : ComponentActivity() {
         var editingId by rememberSaveable { mutableStateOf<String?>(null) }
         var saved by remember { mutableStateOf<Alarm?>(null) }
         var problem by remember { mutableStateOf<SaveResult?>(null) }
+        val deleted by alarms.deleted.collectAsStateWithLifecycle()
+        var notice by remember { mutableStateOf<Notice?>(null) }
+        fun say(text: Int, action: Int? = null, onAction: () -> Unit = {}) {
+          notice =
+            Notice(getString(text), action?.let(::getString)) { chosen ->
+              notice = null
+              if (chosen) onAction()
+            }
+        }
+        fun delete(id: String) {
+          saved = null
+          notice = null
+          alarms.delete(id)
+        }
         val exactAlarmsAllowed by alarms.canScheduleExactAlarms.collectAsStateWithLifecycle()
+        val clock by rememberPhoneClock()
+        LaunchedEffect(clock) { alarms.skipPassed() }
         LifecycleResumeEffect(Unit) {
           alarms.refreshExactAlarmAccess()
           fetchCommands(this@MainActivity, register = true)
@@ -75,8 +95,33 @@ class MainActivity : ComponentActivity() {
           }
           return@AgentAlarmTheme
         }
+        val savedNotice =
+          remember(saved, guidingAfterSave) {
+            // A permission explanation would cover this, so confirm the alarm after it.
+            saved?.takeUnless { guidingAfterSave }?.let {
+              Notice(getString(R.string.alarm_set, timeUntil(it.nextRing, Instant.now()))) {
+                saved = null
+              }
+            }
+          }
+        val undoNotice =
+          remember(deleted) {
+            deleted?.let { alarm ->
+              Notice(getString(R.string.alarm_deleted), getString(R.string.undo)) { undo ->
+                if (!undo) return@Notice alarms.forgetDeleted(alarm)
+                when (alarms.undoDelete()) {
+                  SaveResult.NotInFuture -> say(R.string.undo_passed)
+                  SaveResult.SchedulingUnavailable -> say(R.string.undo_unavailable)
+                  // The banner says that no alarm can ring.
+                  SaveResult.ExactAlarmAccessRequired -> Unit
+                  is SaveResult.Saved, null -> Unit
+                }
+              }
+            }
+          }
         AlarmListScreen(
           alarms = current,
+          alarmsCanRing = exactAlarmsAllowed,
           onAddAlarm = {
             editingId = null
             editing = true
@@ -85,14 +130,25 @@ class MainActivity : ComponentActivity() {
             editingId = it.id
             editing = true
           },
+          onToggleAlarm = { alarm, on ->
+            when (alarms.setEnabled(alarm.id, on)) {
+              SaveResult.NotInFuture -> say(R.string.turn_on_passed)
+              SaveResult.SchedulingUnavailable -> say(R.string.turn_on_unavailable)
+              SaveResult.ExactAlarmAccessRequired ->
+                say(R.string.turn_on_needs_exact_alarms, R.string.allow_exact_alarms) {
+                  openExactAlarmSettings()
+                }
+              is SaveResult.Saved, null -> Unit
+            }
+          },
+          onDeleteAlarm = { delete(it.id) },
           onConnectAssistant =
             { guidingBeforePairing = true }.takeIf { BuildConfig.WORKER_ORIGIN.isNotEmpty() },
-          // A permission explanation would cover this, so confirm the alarm after it.
-          saved = saved.takeUnless { guidingAfterSave },
-          onSavedShown = { saved = null },
+          // Undo is offered again after a newer message.
+          notice = savedNotice ?: notice ?: undoNotice,
           banner = {
             // With nothing to ring and no assistant to schedule anything, nothing is blocked yet.
-            val needed = paired || current.any { it.nextRing.isAfter(Instant.now()) }
+            val needed = paired || current.any { it.enabled && it.nextRing.isAfter(clock.now) }
             if (needed && !exactAlarmsAllowed) BlockedBanner { openExactAlarmSettings() }
           },
         )
@@ -108,13 +164,22 @@ class MainActivity : ComponentActivity() {
               val result =
                 editingId?.let { alarms.edit(it, at, label) } ?: alarms.save(at, label)
               if (result is SaveResult.Saved) {
-                saved = result.alarm
                 editing = false
                 problem = null
-                guidingAfterSave = true
+                if (result.alarm.enabled) {
+                  saved = result.alarm
+                  guidingAfterSave = true
+                } else {
+                  say(R.string.alarm_saved_off)
+                }
               } else {
                 problem = result
               }
+            },
+            onDelete = {
+              editing = false
+              problem = null
+              editingId?.let(::delete)
             },
             onCancel = {
               editing = false

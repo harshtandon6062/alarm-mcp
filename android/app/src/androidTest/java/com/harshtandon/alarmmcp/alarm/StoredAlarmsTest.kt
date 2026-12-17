@@ -63,7 +63,7 @@ class StoredAlarmsTest {
     for (opened in listOf(alarms, open())) {
       val loaded = opened.current.value.associateBy { it.id }
       assertEquals(ids, loaded.keys)
-      assertTrue(loaded.values.all { it.revision == 1 })
+      assertTrue(loaded.values.all { it.revision == 1 && it.enabled })
       for (id in listOf("manual", "snoozed")) {
         assertEquals(List(3) { "user" }, loaded.getValue(id).authors())
         assertTrue(loaded.getValue(id).lastModifiedAt in written..Instant.now())

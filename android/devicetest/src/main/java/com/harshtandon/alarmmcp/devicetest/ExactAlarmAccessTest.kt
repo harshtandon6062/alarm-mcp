@@ -41,10 +41,12 @@ class ExactAlarmAccessTest {
     phone.denyExactAlarms()
     phone.openApp()
     phone.see(BLOCKED)
+    assertFalse("Promised a ring while blocked", phone.shows(NEXT_ALARM))
     phone.tap("Allow exact alarms")
     phone.allowInSettings()
 
     phone.waitUntilGone(BLOCKED)
+    phone.see(NEXT_ALARM)
     assertEquals(ringsAt, phone.nextAlarm())
     assertEquals(1, phone.scheduledRings())
   }
@@ -109,6 +111,46 @@ class ExactAlarmAccessTest {
     assertFalse(phone.shows(BLOCKED))
   }
 
+  @Test
+  fun anAlarmCannotBeTurnedOnWithoutAccessAndReturnedAccessLeavesItOff() {
+    val ringsAt = saveAlarm()
+    phone.tapSwitch()
+    waitUntil("the ring is cancelled") { phone.scheduledRings() == 0 }
+    phone.denyExactAlarms()
+    phone.openApp()
+    phone.tapSwitch()
+    phone.see("This alarm is still off.")
+    assertFalse(phone.isSwitchOn())
+
+    phone.tap("Allow exact alarms")
+    phone.allowInSettings()
+    phone.openApp()
+    assertFalse(phone.isSwitchOn())
+    assertEquals(0, phone.scheduledRings())
+
+    phone.tapSwitch()
+    waitUntil("the alarm is scheduled") { phone.nextAlarm() == ringsAt }
+    assertEquals(1, phone.scheduledRings())
+  }
+
+  @Test
+  fun undoingADeletionWithoutAccessRestoresTheAlarmToRingOnceAccessReturns() {
+    val ringsAt = saveAlarm()
+    phone.denyExactAlarms()
+    phone.openApp()
+    phone.tapAlarm()
+    phone.tapIcon("Delete alarm")
+    phone.waitUntilGone(BLOCKED)
+    phone.tap("Undo")
+    phone.see(BLOCKED)
+    assertEquals(0, phone.scheduledRings())
+
+    phone.tap("Allow exact alarms")
+    phone.allowInSettings()
+    waitUntil("the alarm is scheduled") { phone.nextAlarm() == ringsAt }
+    assertEquals(1, phone.scheduledRings())
+  }
+
   /** Saves the editor's suggested time, about an hour from now. */
   private fun saveAlarm(): Long {
     phone.openApp()
@@ -121,5 +163,6 @@ class ExactAlarmAccessTest {
 
   private companion object {
     const val BLOCKED = "Alarms won’t ring until"
+    const val NEXT_ALARM = "Next alarm in"
   }
 }

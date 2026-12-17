@@ -1,7 +1,9 @@
 package com.harshtandon.alarmmcp.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
@@ -12,45 +14,65 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Snackbar
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxValue
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.harshtandon.alarmmcp.R
 import com.harshtandon.alarmmcp.alarm.Alarm
-import java.time.Instant
+
+/** A brief message at the bottom of the list. [onEnd] says whether the person chose [action]. */
+class Notice(val text: String, val action: String? = null, val onEnd: (Boolean) -> Unit)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AlarmListScreen(
   alarms: List<Alarm>,
+  alarmsCanRing: Boolean,
   onAddAlarm: () -> Unit,
   onEditAlarm: (Alarm) -> Unit,
+  onToggleAlarm: (Alarm, Boolean) -> Unit,
+  onDeleteAlarm: (Alarm) -> Unit,
   onConnectAssistant: (() -> Unit)?,
-  saved: Alarm?,
-  onSavedShown: () -> Unit,
+  notice: Notice?,
   banner: @Composable () -> Unit = {},
 ) {
   val clock by rememberPhoneClock()
   val snackbars = remember { SnackbarHostState() }
-  if (saved != null) {
-    val text =
-      stringResource(R.string.alarm_set, remember(saved) { timeUntil(saved.nextRing, Instant.now()) })
-    LaunchedEffect(saved) {
-      snackbars.showSnackbar(text)
-      onSavedShown()
-    }
+  LaunchedEffect(notice) {
+    if (notice == null) return@LaunchedEffect
+    val result =
+      snackbars.showSnackbar(
+        notice.text,
+        notice.action,
+        duration = if (notice.action == null) SnackbarDuration.Short else SnackbarDuration.Long,
+      )
+    notice.onEnd(result == SnackbarResult.ActionPerformed)
   }
   Scaffold(
     topBar = {
@@ -70,7 +92,12 @@ fun AlarmListScreen(
         Icon(painterResource(R.drawable.ic_add), contentDescription = stringResource(R.string.add_alarm))
       }
     },
-    snackbarHost = { SnackbarHost(snackbars) },
+    snackbarHost = {
+      // A long action needs its own line, above all in large text.
+      SnackbarHost(snackbars) {
+        Snackbar(it, actionOnNewLine = (it.visuals.actionLabel?.length ?: 0) > SHORT_ACTION)
+      }
+    },
   ) { padding ->
     Column(modifier = Modifier.fillMaxSize().padding(padding)) {
       banner()
@@ -94,7 +121,8 @@ fun AlarmListScreen(
             }
           }
         }
-        alarms.firstOrNull { it.nextRing.isAfter(clock.now) }?.let { next ->
+        val next = alarms.firstOrNull { it.enabled && it.nextRing.isAfter(clock.now) }
+        if (next != null && alarmsCanRing) {
           item {
             Text(
               stringResource(R.string.next_alarm, timeUntil(next.nextRing, clock.now)),
@@ -104,7 +132,13 @@ fun AlarmListScreen(
           }
         }
         items(alarms, key = { it.id }) { alarm ->
-          AlarmRow(alarm, clock, onEdit = { onEditAlarm(alarm) })
+          AlarmRow(
+            alarm,
+            clock,
+            onEdit = { onEditAlarm(alarm) },
+            onToggle = { onToggleAlarm(alarm, it) },
+            onDelete = { onDeleteAlarm(alarm) },
+          )
         }
       }
     }
@@ -112,19 +146,85 @@ fun AlarmListScreen(
 }
 
 @Composable
-private fun AlarmRow(alarm: Alarm, clock: PhoneClock, onEdit: () -> Unit) {
-  ListItem(
-    modifier = Modifier.clickable(onClickLabel = stringResource(R.string.edit_alarm), onClick = onEdit),
-    headlineContent = {
-      Text(localTime(alarm.nextRing, clock), style = MaterialTheme.typography.displaySmall)
-    },
-    supportingContent = {
-      Column {
-        if (alarm.label != null) Text(alarm.label, style = MaterialTheme.typography.titleMedium)
-        Text(dayAndDate(alarm.nextRing.atZone(clock.zone).toLocalDate(), clock))
-      }
-    },
-    trailingContent =
-      if (alarm.snoozedUntil != null) ({ Text(stringResource(R.string.snoozed)) }) else null,
-  )
+private fun AlarmRow(
+  alarm: Alarm,
+  clock: PhoneClock,
+  onEdit: () -> Unit,
+  onToggle: (Boolean) -> Unit,
+  onDelete: () -> Unit,
+) {
+  // The list remembers a row that was swiped away. Undo raises the revision, so the row starts over.
+  val swipe = key(alarm.revision) { rememberSwipeToDismissBoxState() }
+  SwipeToDismissBox(
+    state = swipe,
+    onDismiss = { onDelete() },
+    backgroundContent = { DeleteBackground(swipe.dismissDirection) },
+  ) {
+    val time = localTime(alarm.nextRing, clock)
+    val day = dayAndDate(alarm.nextRing.atZone(clock.zone).toLocalDate(), clock)
+    val deleteLabel = stringResource(R.string.delete_alarm)
+    ListItem(
+      modifier =
+        Modifier.clickable(onClickLabel = stringResource(R.string.edit_alarm), onClick = onEdit)
+          .semantics {
+            // For people who cannot swipe, as is Delete in the editor.
+            customActions =
+              listOf(
+                CustomAccessibilityAction(deleteLabel) {
+                  onDelete()
+                  true
+                }
+              )
+          },
+      headlineContent = { Text(time, style = MaterialTheme.typography.displaySmall) },
+      supportingContent = {
+        Column {
+          if (alarm.label != null) Text(alarm.label, style = MaterialTheme.typography.titleMedium)
+          Text(day)
+          if (alarm.enabled && alarm.snoozedUntil != null) {
+            Text(stringResource(R.string.snoozed), color = MaterialTheme.colorScheme.primary)
+          }
+        }
+      },
+      trailingContent = {
+        val name = listOfNotNull(time, day, alarm.label).joinToString()
+        Switch(
+          checked = alarm.enabled,
+          onCheckedChange = onToggle,
+          modifier = Modifier.semantics { contentDescription = name },
+          enabled = alarm.nextRing.isAfter(clock.now),
+        )
+      },
+      colors = if (alarm.enabled) ListItemDefaults.colors() else subduedColors(),
+    )
+  }
 }
+
+/** Plainly quieter than an alarm that will ring, and still easy to read. */
+@Composable
+private fun subduedColors() =
+  MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f).let {
+    ListItemDefaults.colors(headlineColor = it, supportingColor = it)
+  }
+
+@Composable
+private fun DeleteBackground(direction: SwipeToDismissBoxValue) {
+  if (direction == SwipeToDismissBoxValue.Settled) return
+  Box(
+    modifier =
+      Modifier.fillMaxSize()
+        .background(MaterialTheme.colorScheme.errorContainer)
+        .padding(horizontal = 24.dp),
+    contentAlignment =
+      if (direction == SwipeToDismissBoxValue.StartToEnd) Alignment.CenterStart
+      else Alignment.CenterEnd,
+  ) {
+    Icon(
+      painterResource(R.drawable.ic_delete),
+      contentDescription = null,
+      tint = MaterialTheme.colorScheme.onErrorContainer,
+    )
+  }
+}
+
+private const val SHORT_ACTION = 8

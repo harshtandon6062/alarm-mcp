@@ -72,6 +72,7 @@ fun AlarmEditor(
   problem: SaveResult?,
   onAllowExactAlarms: () -> Unit,
   onSave: (Instant, String?) -> Unit,
+  onDelete: () -> Unit,
   onCancel: () -> Unit,
 ) {
   val clock by rememberPhoneClock()
@@ -142,7 +143,17 @@ fun AlarmEditor(
         TopAppBar(
           title = {
             Text(stringResource(if (alarm == null) R.string.new_alarm else R.string.edit_alarm))
-          }
+          },
+          actions = {
+            if (alarm != null) {
+              IconButton(onClick = onDelete) {
+                Icon(
+                  painterResource(R.drawable.ic_delete),
+                  contentDescription = stringResource(R.string.delete_alarm),
+                )
+              }
+            }
+          },
         )
       },
       bottomBar = {
