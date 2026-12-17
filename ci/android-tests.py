@@ -173,17 +173,13 @@ def exercise(cases, execute):
 def main(cases):
     if os.getenv('GITHUB_ACTIONS') != 'true' or os.getenv('RUNNER_ENVIRONMENT') != 'github-hosted':
         raise SystemExit('Only for a disposable GitHub-hosted runner')
-    try:
-        adb('wait-for-device', timeout=180)
-        for _ in range(150):
-            if adb('shell', 'getprop', 'sys.boot_completed') == '1':
-                break
-            time.sleep(2)
-        else:
-            raise RuntimeError('Emulator boot timed out')
-    except (RuntimeError, sp.SubprocessError):
-        diagnostics()
-        raise
+    adb('wait-for-device', timeout=180)
+    for _ in range(150):
+        if adb('shell', 'getprop', 'sys.boot_completed') == '1':
+            break
+        time.sleep(2)
+    else:
+        raise RuntimeError('Emulator boot timed out')
     if adb('emu', 'avd', 'name').splitlines()[0] != 'alarm-ci':
         raise RuntimeError('Wrong emulator')
     adb('shell', 'input', 'keyevent', 'KEYCODE_WAKEUP')

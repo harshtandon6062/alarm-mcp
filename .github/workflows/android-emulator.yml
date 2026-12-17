@@ -57,7 +57,11 @@ jobs:
           trap 'kill "$pid" 2>/dev/null || true' EXIT
           python3 -u ci/android-tests.py selected || {
             status=$?
-            if kill -0 "$pid" 2>/dev/null; then echo 'Emulator process still running'; else wait "$pid" || echo "Emulator process exited with status $?"; fi
+            if kill -0 "$pid" 2>/dev/null; then echo 'Emulator process still running'; else
+              wait "$pid" || echo "Emulator process exited with status $?"
+              # Before any app is installed the emulator's own startup lines hold no test data.
+              grep -E '(FATAL|ERROR|WARNING|PANIC)' "$RUNNER_TEMP/emulator.log" | cut -c1-300 | head -40 || true
+            fi
             exit "$status"
           }
       - name: Retain filtered diagnostics

@@ -57,19 +57,16 @@ class RunnerTest(unittest.TestCase):
         self.assertEqual(runner.filtered(startup).splitlines(),
                          ['FATAL', 'ERROR |', 'requires hardware acceleration', 'Permission denied'])
 
-    def test_a_device_that_never_appears_leaves_readable_diagnostics(self):
+    def test_diagnostics_reach_the_job_log(self):
         with tempfile.TemporaryDirectory() as tmp:
             Path(tmp, 'emulator.log').write_text('FATAL | /dev/kvm: Permission denied secret')
             output = io.StringIO()
-            env = dict(GITHUB_ACTIONS='true', RUNNER_ENVIRONMENT='github-hosted', RUNNER_TEMP=tmp)
-            with patch.dict(os.environ, env), contextlib.redirect_stdout(output), \
-                    patch.object(runner, 'adb', side_effect=runner.sp.TimeoutExpired('adb', 180)):
-                with self.assertRaises(runner.sp.TimeoutExpired):
-                    runner.main([])
+            with patch.dict(os.environ, RUNNER_TEMP=tmp), contextlib.redirect_stdout(output), \
+                    patch.object(runner, 'adb', side_effect=runner.sp.TimeoutExpired('adb', 10)):
+                runner.diagnostics()
             for text in (output.getvalue(), Path(tmp, 'filtered-android.txt').read_text()):
                 self.assertIn('Permission denied', text)
                 self.assertNotIn('secret', text)
-
 
 if __name__ == '__main__':
     unittest.main()
