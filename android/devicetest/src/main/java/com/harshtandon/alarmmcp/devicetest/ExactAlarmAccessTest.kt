@@ -66,9 +66,10 @@ class ExactAlarmAccessTest {
 
   @Test
   fun aSnoozedAlarmIsRestoredAtItsSnoozedTimeOnce() {
-    phone.atTime(saveAlarm() - 3_000) {
+    val ringsAt = saveAlarm()
+    phone.atTime(ringsAt - 3_000) {
       phone.tap("Snooze")
-      waitUntil("the snooze is scheduled") { phone.nextAlarm() != null }
+      waitUntil("the snooze is scheduled") { (phone.nextAlarm() ?: 0) > ringsAt }
       val snoozedUntil = phone.nextAlarm()
 
       phone.denyExactAlarms()
