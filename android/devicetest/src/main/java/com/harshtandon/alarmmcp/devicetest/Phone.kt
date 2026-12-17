@@ -7,6 +7,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.Until
+import java.util.regex.Pattern
 
 /** A person using Agent Alarm and Android settings on a phone. */
 internal class Phone {
@@ -49,6 +50,17 @@ internal class Phone {
   fun tap(label: String) {
     val target = By.text(label)
     checkNotNull(device.wait(Until.findObject(target), TIMEOUT)) { "No “$label”" }.click()
+  }
+
+  /** Opens the only alarm in the list, which shows its day below its time. */
+  fun tapAlarm() {
+    val day = By.text(Pattern.compile("(Today|Tomorrow) · .*"))
+    checkNotNull(device.wait(Until.findObject(day), TIMEOUT)) { "No alarm is listed" }.click()
+  }
+
+  fun typeLabel(label: String) {
+    val field = By.clazz("android.widget.EditText")
+    checkNotNull(device.wait(Until.findObject(field), TIMEOUT)) { "No label field" }.text = label
   }
 
   fun tapIcon(description: String) {

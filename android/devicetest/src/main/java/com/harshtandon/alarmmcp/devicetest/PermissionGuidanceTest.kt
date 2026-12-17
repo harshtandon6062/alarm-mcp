@@ -73,7 +73,7 @@ class PermissionGuidanceTest {
 
     phone.see(FULL_SCREEN)
     phone.tap("Not now")
-    phone.see("Alarms will still ring and show a notification with a Dismiss button.")
+    phone.see("Alarms will still ring and show a notification with Snooze and Dismiss buttons.")
     phone.tap("OK")
     phone.waitUntilGone(FULL_SCREEN)
     assertEquals(1, phone.scheduledRings())

@@ -122,6 +122,10 @@ fun AlarmEditor(
     shownRing = nextRing
   }
 
+  val scroll = rememberScrollState()
+  // The message is at the top, which may be out of view from the label field.
+  LaunchedEffect(problem) { if (problem != null) scroll.animateScrollTo(0) }
+
   Dialog(
     onDismissRequest = onCancel,
     properties =
@@ -160,7 +164,7 @@ fun AlarmEditor(
         modifier =
           Modifier.fillMaxSize()
             .padding(padding)
-            .verticalScroll(rememberScrollState())
+            .verticalScroll(scroll)
             .padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -170,7 +174,10 @@ fun AlarmEditor(
         }
         if (problem == SaveResult.ExactAlarmAccessRequired) {
           Text(
-            stringResource(R.string.exact_alarm_access_required),
+            stringResource(
+              if (alarm == null) R.string.exact_alarm_access_required
+              else R.string.edit_needs_exact_alarms
+            ),
             color = MaterialTheme.colorScheme.error,
           )
           TextButton(onClick = onAllowExactAlarms) {

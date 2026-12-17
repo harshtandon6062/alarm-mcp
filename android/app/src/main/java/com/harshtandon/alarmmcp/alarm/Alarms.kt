@@ -221,15 +221,20 @@ class Alarms internal constructor(
     if (!scheduledAt.isAfter(now())) return SaveResult.NotInFuture
     val edited = existing.copy(scheduledAt = scheduledAt, label = label, snoozedUntil = null)
     try {
-      if (!scheduler.canScheduleExactAlarms()) return SaveResult.ExactAlarmAccessRequired
+      if (!scheduler.canScheduleExactAlarms()) {
+        accessWithdrawn()
+        return SaveResult.ExactAlarmAccessRequired
+      }
       // This replaces the alarm's earlier ring, which Android keeps if it refuses the new one.
       scheduler.schedule(edited)
     } catch (_: SecurityException) {
+      accessWithdrawn()
       return SaveResult.ExactAlarmAccessRequired
     } catch (failure: Exception) {
       logRegistrationFailure(failure)
       return SaveResult.SchedulingUnavailable
     }
+    restore.remove(id)
     update(state.value.map { if (it.id == id) edited else it })
     return SaveResult.Saved(edited)
   }
