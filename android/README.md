@@ -336,13 +336,50 @@ Once an assistant is paired, the phone sends its whole current list to the Worke
 
 Each alarm now records its revision, who last changed it and when, and who last chose its time. Alarms saved by earlier builds load with revision 1 and their creator as the author.
 
-`DeliveryTest` has two more methods for the local driver, each after `pm clear`: `claudeReadsThePhonesCurrentAlarmsAndTheirAuthors` and `anAlarmRemovedWhileTheWorkerIsUnreachableLeavesClaudesListLater`. The second waits through a real 30-second retry. `StoredAlarmsTest` needs no driver.
+A snoozed alarm also carries `snoozed_until`, its next ring. Snoozing, and restoring alarms after a restart or an access change, leaves the revision and every author and modification field alone. An edit raises the revision and records the person as its author. They become the author of the time only if the time changed. The editor shows a snoozed alarm's next ring, so saving any edit to one makes that its time and the person the author of it.
 
-The phone does not send `snoozed_until` yet because snoozing (#10) is not integrated. Once it is:
+A failure to send the list never delays or undoes an alarm. Until the Worker accepts the connection it answers 401, and the phone does not retry.
 
-1. In `shared()` in `SnapshotWorker.kt`, add `.put("snoozed_until", alarm.snoozedUntil?.toString())`. `JSONObject` leaves the field out when the value is null.
-2. Keep `Alarms.snooze()` from changing `revision`, `lastModifiedBy`, `lastModifiedAt` or `lastTimeChangedBy`. Its `copy(snoozedUntil = until)` already does.
-3. Keep `snoozedUntil` beside the authorship fields in `Alarm` and `AlarmStore`. Nothing else is needed to send it, since a snooze changes the observed list.
-4. Check on a device that `list_alarms` shows the next ring after a snooze, with the same revision, and that dismissing removes the alarm.
+| Method | Checks |
+| --- | --- |
+| `DeliveryTest#claudeReadsThePhonesCurrentAlarmsAndTheirAuthors` | Claude reads the alarms and their authors |
+| `DeliveryTest#claudeSeesAnEditASnoozeAndATimeoutButNeverRecent` | An edit, a snooze and a missed alarm leaving the list reach Claude, and Recent does not |
+| `DeliveryTest#changesMadeWhileTheWorkerIsUnreachableReachClaudeLater` | Offline changes arrive through a real 30-second retry |
+| `EditTest#editingRaisesTheRevisionAndRecordsWhoChangedWhat` | Revision and authors after an edit |
+| `SnoozeTest#snoozingAndRestoringAreNotChangesToTheAlarm` | Snoozing and restoring change neither |
+| `StoredAlarmsTest` | Alarms saved by earlier builds still load |
 
-On 16 December 2026 both debug APKs built with JDK 17, and `lintDebug` reported 0 errors and 13 warnings, none in Kotlin code. The device tests above have not been run yet.
+The `DeliveryTest` methods need the local driver and `pm clear` before each.
+
+#### Emulator checks after merging #22
+
+On 17 December 2026 the debug, instrumentation and release APKs built with JDK 17, the release APK unsigned. Both unit tests passed. `lintDebug` reported 0 errors and 14 warnings, none in Kotlin code.
+
+Every selected method passed on the final app build on the muted API 36 emulator. The ten-minute timeout was left out because #10 covers it.
+
+| Checks | Passed |
+| --- | ---: |
+| `DeliveryTest` | 15/15 |
+| `AlarmDeliveryTest`, `SnoozeTest`, `EditTest`, `StoredAlarmsTest` | 22/22 |
+| `ApprovalTest`, `PairingScreenTest`, `ConnectAssistantTest` | 11/11 |
+| `AssistantAlarmAccessTest`, `ExactAlarmAccessTest`, `PermissionGuidanceTest` | 10/10 |
+| `RingingTest` | 7/7 selected |
+| `LocalAlarmTest` | 8/8 |
+| `CreateAndEditAlarmTest` | 21/21 |
+
+| Session (IST) | Result |
+| --- | --- |
+| 13:06:15 to 13:07:33 | Run before the edit change. The new `EditTest` and `claudeSees…` methods failed as intended, both on the revision. |
+| 13:13:57 to 13:21:47 | 56 passed and 4 failed. The runner stopped early after the lock-screen failure. |
+| 13:26:56 to 13:36:40 | 36 passed and 8 failed. |
+| 13:41:50 to 13:42:49 | The 8 passed. |
+
+No app code changed after the failures:
+
+- Three `PairingScreenTest` methods failed because their stub Worker rejected `/phone/sync`. It now accepts it.
+- `snoozingPostponesTheWholeGroupByTenMinutesAgainAndAgain` passed its checks but failed while unlocking. Android dropped the request for the PIN screen while the alarm screen was closing, and the test had left another alarm due three seconds later. The test no longer does that, and neither does the volume button test. Unlocking now asks again if the PIN screen does not appear.
+- In the third session all 8 `PairingScreenTest` methods failed behind the lock screen. The runner had cleared the PIN left by the previous failure before Android accepted it. They passed on a normally unlocked emulator.
+
+Available memory stayed at or above 7.5 GiB. Package temperature peaked at 98 °C. AC power stayed connected and no safety threshold triggered. The kernel journal showed one KVM `Unhandled WRMSR(0xc2)` at each boot.
+
+This used the local Worker. The list has not been checked with live Claude or on a physical phone.
