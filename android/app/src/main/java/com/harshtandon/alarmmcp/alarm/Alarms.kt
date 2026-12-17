@@ -86,7 +86,7 @@ class Alarms internal constructor(
     if (!allowed) return accessWithdrawn()
     exactAlarms.value = true
     for (alarm in state.value) {
-      if (alarm.id !in restore || !alarm.scheduledAt.isAfter(now())) continue
+      if (alarm.id !in restore || !alarm.nextRing.isAfter(now())) continue
       try {
         // Replace the same Android alarm without changing its original receipt or application time.
         scheduler.schedule(alarm)
