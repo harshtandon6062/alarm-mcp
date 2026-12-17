@@ -146,7 +146,9 @@ Requests 1 and 3 were delivered by push between phone readings that showed it lo
 
 The phone contacts the Worker on a push, when the app opens or resumes, after pairing, when Firebase replaces the token and after a restart. It never polls. Before a deadline the [Worker repeats its wake-ups](../worker/README.md#delivery-retries-18). Afterwards nothing would ask the phone again, so a confirmation that failed to send could wait until someone opened the app.
 
-A contact cut short by an outage therefore leaves one follow-up, which runs when the phone is online. It stops on success or after five tries, using WorkManager's default backoff that starts at 30 seconds. The next contact can start another. A refusal from the Worker (HTTP 4xx other than 408 and 429) is final and leaves no follow-up. One confirmation that cannot be sent no longer stops the phone from applying the other requests it fetched.
+A temporary failure leaves one follow-up for the phone. WorkManager waits at least 30 seconds and requires a network connection. Further attempts use exponential backoff starting at 30 seconds. The follow-up stops on success, after five tries, or when the last local approval is gone. A later natural contact can start another. The phone sends saved receipts before fetching. One failed confirmation leaves the others free to proceed.
+
+Allow can succeed on the pairing service before the Worker installs the grant. The browser can repair that grant when it finishes pairing. A 401 while registering the push token therefore uses the same bounded follow-up. The phone checks pairing again after obtaining the token. A 401 during fetch or acknowledgement does not start a retry. HTTP 408 and 429 remain retryable.
 
 | `DeliveryTest` method | Before it |
 | --- | --- |
@@ -155,4 +157,4 @@ A contact cut short by an outage therefore leaves one follow-up, which runs when
 
 Several delayed wake-ups can start overlapping fetches. Each goes through the same synchronized `Alarms.answer()`. It returns the saved receipt for a repeat, even after dismissal, and rejects a first application at or after the deadline.
 
-On 16 December 2026, `assembleDebug assembleDebugAndroidTest` passed with JDK 17. `lintDebug` reported 0 errors and 11 warnings. `testDebugUnitTest` found no JVM test sources. The seven `DeliveryTest` methods and a reboot with a request waiting still need a device run on this branch. The [live evidence](#unattended-claude-runs-6) predates the retries.
+On 17 December 2026, both debug APKs built with JDK 17. `testDebugUnitTest` passed both registration tests using a loopback HTTP server. They cover a temporary 401 followed by success and cancellation before a replacement token arrives. `lintDebug` reported 0 errors and 13 warnings. The eleven `DeliveryTest` methods, WorkManager scheduling and the fetch after a reboot still need device verification on this branch. The [live evidence](#unattended-claude-runs-6) predates the retries.
