@@ -41,7 +41,8 @@ class DeliveryWorker(context: Context, parameters: WorkerParameters) : Worker(co
     // The Worker stops offering a request at its deadline, so never wait to be asked again.
     app.alarms.undelivered().forEach(::send)
     attempt {
-      val commands = phone.fetch()
+      val reply = phone.fetch()
+      val commands = reply.getJSONArray("commands")
       for (index in 0 until commands.length()) {
         val command = commands.getJSONObject(index)
         val grant = command.getString("grant_id")
@@ -60,8 +61,9 @@ class DeliveryWorker(context: Context, parameters: WorkerParameters) : Worker(co
         val receipt = app.alarms.answer(alarm) ?: continue
         send(receipt)
       }
-      // Confirmations go first because an assistant may be waiting for one.
-      shareAlarmsNow(app, phone)
+      // Confirmations go first because an assistant may be waiting for one. The list is sent even
+      // if nothing changed, because an assistant may have asked for it.
+      shareAlarmsNow(app, phone, reply.asOf)
     }
     if (!interrupted || !phone.paired()) return Result.success()
     if (FINISH in tags) return if (runAttemptCount < 4) Result.retry() else Result.failure()

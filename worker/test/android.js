@@ -2,16 +2,12 @@
 // The test process stands in for Claude's browser and the FCM transport.
 import { createServer } from "node:http";
 import { isDeepStrictEqual } from "node:util";
-import {
-  browser,
-  exchange,
-  rpc,
-  send,
-  google,
-  restart,
-  dispose,
-} from "./client.js";
-let client, result, wake, token;
+
+// Lets a test move the Worker's clock.
+process.env.WORKER_ENTRY = "test/worker.js";
+const { browser, exchange, rpc, send, google, restart, dispose, skip } =
+  await import("./client.js");
+let client, reading, result, wake, token;
 let dropAllowRequest = false,
   loseAllow = false,
   batch = false;
@@ -120,6 +116,20 @@ const server = createServer(async (req, res) => {
       });
       return res.end(JSON.stringify(structuredContent));
     }
+    // Claude reads again two minutes later. Returns the push this sends.
+    if (req.url === "/test/read-later") {
+      await skip([...allowed].at(-1).slice("Bearer ".length), 120000);
+      const signal = new Promise((resolve) => (wake = resolve));
+      reading = rpc(token, "tools/call", {
+        name: "list_alarms",
+        arguments: {},
+      });
+      return res.end(
+        await Promise.race([signal, reading.then(() => "no push")]),
+      );
+    }
+    if (req.url === "/test/read")
+      return res.end(JSON.stringify((await reading).structuredContent));
     if (req.url === "/test/offline") {
       offline = body.toString() === "true";
       return res.end("ok");

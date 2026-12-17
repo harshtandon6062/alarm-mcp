@@ -93,7 +93,7 @@ export const connection = {
             ? Response.json({ status: "registered" })
             : error(400);
         if (path === "/phone/fetch")
-          return Response.json({ commands: await commands.pending() });
+          return Response.json(await commands.pending());
         return (await commands.ack(await request.json().catch(() => null)))
           ? Response.json({ status: "received" })
           : error(400);

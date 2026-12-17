@@ -1,8 +1,6 @@
 # Agent Alarm v1 · Approved tickets for [specification #1](https://github.com/harshtandon6062/alarm-mcp/issues/1)
 
-Numbers below are planning references. A means GPT-6.3 Astra and O means Claude Opus 5.5. Each ticket includes tests for its observable result. Each dependency means integrated and verified. Start every eligible ticket immediately. Review gates control integration. See [early parallel work](agents/implementation.md#early-parallel-work) for approved start exceptions.
-
-Before parallel coding, commit the approved baseline and agree on shared Android and Worker examples for commands, responses, conflicts and failures. Confirm real device and service access early.
+Use GitHub issue numbers for assignments. The original numbered plan and A/O assignments below are historical. Duet now coordinates cloud tasks under the [cloud workflow](agents/implementation.md). Each dependency requires verified integration. See [STATUS.md](../STATUS.md) for current work.
 
 ## Milestone 1 · Prove the overnight alarm
 
@@ -33,7 +31,9 @@ Before parallel coding, commit the approved baseline and agree on shared Android
 20. [#22](https://github.com/harshtandon6062/alarm-mcp/issues/22) **Finish permissions and pairing guidance** (O). Needs M1. Guide first save or first connection, handle denied permissions, clear resolved banners and show copyable setup details, countdown and approval disclosures.
 21. [#23](https://github.com/harshtandon6062/alarm-mcp/issues/23) **Finish appearance and Settings** (O). Needs 18, 20. Offer system, light and dark themes, connection activity, permissions links, help, reporting and policy links.
 
-**Gate M2** [#24](https://github.com/harshtandon6062/alarm-mcp/issues/24) requires 10, 19 and 21 and their prerequisites. Verify the complete product and resolve both reviews.
+[Additional ticket #29](https://github.com/harshtandon6062/alarm-mcp/issues/29) **Share minimal alarm outcomes with the creating assistant**. Needs GitHub #9, #12, #14, #16 and #20. Keep Recent private. Apply grant isolation and due-time-based expiry.
+
+**Gate M2** [#24](https://github.com/harshtandon6062/alarm-mcp/issues/24) requires plan items 10, 19 and 21, GitHub #29 and their prerequisites. Verify the complete product and resolve both reviews.
 
 ## Milestone 3 · Release readiness
 

@@ -1,33 +1,45 @@
-# Implementing Agent Alarm
+# Implementing Agent Alarm in the cloud
 
-Use Matt Pocock’s installed skills. Obtain explicit approval before deviating. Use the shared glossary, current ADRs and product decisions. ADR 0004 supersedes 0003.
+Harsh sets scope, priorities and approvals. Duet coordinates implementation and integration after an explicit start. T3 can advise or review on request. See [current status](../../STATUS.md), [product](../product.md), [ticket graph](../proposed-tickets.md), [tracker](issue-tracker.md) and [domain decisions](domain.md).
 
-## Preparation
+## Assign and recover
 
-Use to-spec after planning approval. Use to-tickets to propose standard-sized, independently verifiable vertical slices. Show the numbered dependency graph for approval before filing GitHub sub-issues. After approval and publication use handoff to start a fresh T3 orchestration thread. Verify the environment, including Android Studio, SDK, Google Play emulator and a real Android phone. Ensure the project instructions and shared decisions are present in a committed baseline before creating worktrees. Agree on shared command examples before parallel coding.
+1. On start or recovery, check for a pause, existing tasks, branch tips, open issues, native dependencies, labels and Actions results. An open prerequisite counts when integrated and verified. Never assign the same work twice. Before writing, check existing claims, post a claim with task ID, base SHA and branch, then re-read the comments. The earliest valid active claim wins. Stop on a duplicate. Mark the winner in-progress. A replacement needs Duet to confirm the old task has stopped and explicitly name its successor on the issue. Recover and verify pushed commits first.
+2. Give each ticket one fresh cloud checkout and branch from a named integration commit, except when continuing saved work such as #9. Start with #9 alone. Then parallelize independent work within available credit. Finish #12 before #29. Serialize overlapping edits and integrations. Each machine sees only pushed work.
+3. Include explicit reads of CLAUDE.md, AGENTS.md, STATUS.md, this workflow and relevant .claude/skills/<skill>/SKILL.md files in every task brief. The sandbox did not auto-load them. Follow skill techniques within this cloud workflow. One task replaces one local worktree. Duet starts separate tasks for implementation, integration and review. Do not rely on nested background agents, local paths or installing skills mid-session. Test one public behavior at a time through MCP, Android or the end-to-end flow. Demonstrate failure first and record independent expected results. Report missing evidence explicitly.
+4. Push checkpoint commits to the assigned branch with issue references such as (#9). Avoid automatic closing keywords, force pushes and credentials. Record base, head, tests and gaps on the issue. Open a draft PR to integration and mark the ticket needs-integration when verified. Only a dedicated integration task may edit STATUS.md or push integration, including setup changes. Honor steering immediately. On pause, stop assigning work, checkpoint safely, and require explicit resumption. When a task reports, check for steering and advance eligible work within the authorized scope. If status writes fail, return the report to Harsh.
+5. After five minutes without progress, diagnose and try one bounded recovery. Escalate a repeated stall or ten minutes without progress. A deliberate timeout test is expected work. Stop immediately on host instability. Report the last good step and what remains. Never relax a failing test to unblock a merge.
 
-## Execution
+## Build and verify
 
-Use implement-spec with GPT-6.3 Astra coordinating. Delegate hands-on work including debugging. Rank implementation tickets by difficulty across the spec. Give the harder half to GPT-6.3 Astra and the remainder to Claude Opus 5.5. Use a fresh agent, branch and worktree per ticket based on the integration branch. Run tdd one observable behaviour at a time. Use wizard for human-only setup and keep secrets out of the repository.
+Use Node 22.19+ on cloud machines. Worker-only tasks skip Android setup. For Android, select or install JDK 17 first (on Ubuntu, `sudo apt-get update && sudo apt-get install -y openjdk-17-jdk-headless`). Set JAVA_HOME to that JDK and prepend its bin directory to PATH. Use the Android command-line tools under ANDROID_HOME. If missing, install the official tools into `$ANDROID_HOME/cmdline-tools/latest`. Check license coverage for this machine with Harsh before accepting terms. Never automatically accept new agreements.
 
-Launch every initially unblocked ticket and start each newly unblocked ticket immediately after its prerequisites are integrated and verified. Coordinate expensive builds and emulator use. Implementers incorporate the latest integration branch before reporting completion. Dedicated merger agents integrate changes one at a time and verify the result. Reference issue numbers in commits without automatic closing keywords. Keep main unchanged during implementation until final approval.
+```sh
+java -version
+export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
+sdkmanager 'platform-tools' 'platforms;android-36' 'build-tools;36.0.0'
+```
 
-## Early parallel work
+Run the relevant commands from the repository root.
 
-The owner approved starting independent work before the first review. Keep GitHub blockers as integration requirements. Use the following exceptions for starting work in isolated branches. Do not merge these milestone 2 branches until #7 passes.
+```sh
+(cd worker && npm ci && npm test && npm run test:expiry)
+(cd android && ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest :devicetest:assembleDebug :app:testDebugUnitTest :app:lintDebug)
+python3 ci/android-tests.py list
+```
 
-- Once #2 and #3 are integrated and verified, start #4 alongside #8 (list and editor), #10 (ringing and snooze) and #22 (permission and pairing guidance). Give #4 priority for changes to scheduling and delivery. Keep #8 focused on the editor and list, #10 on ringing, and #22 on access prompts and connection screens. Coordinate shared Android entry points at merge time.
-- Once #4 and #5 are integrated and verified, start #13 (current list) and #18 (delivery retries) alongside #6. Keep #6 on the milestone 1 build. Changes to request lookup and delivery must retain the tested #5 behaviour.
-- Use one worktree per ticket. Serialize Android builds and emulator sessions with `flock /tmp/agent-alarm-gradle.lock`, releasing it between checks. Use software graphics with Vulkan disabled and KVM enabled. Give milestone 1 tests priority. Before each early branch merges, incorporate the reviewed integration tip and rerun affected checks.
+Use local fixtures only. See [Android](../../android/README.md) and [Worker](../../worker/README.md). Never run destructive instrumentation on a personal phone. Harsh handles account access and real-device testing.
 
-## Escalation
+## GitHub Actions
 
-Include these instructions in every delegation. Bound network operations and builds. After five minutes without measurable progress, check the cause and attempt one safe recovery, preserving downloads and edits. If the retry stalls, ten minutes pass without progress, or human access is required, report the blocker immediately through a parent-visible question or handback. Include the last successful step, evidence, attempted recovery and independent work still possible. Report host instability immediately and stop the affected operation. A planned timed test or waiting for the shared emulator lock is distinct from a stalled process.
+Use only after the owner confirms included minutes and a spending cap. Keep at most one emulator running across the project. Schedule one run at a time. Concurrent pending jobs can replace each other. Never count a skipped, missing or cancelled run as a pass.
 
-## Recovery
+Open a same-repo draft PR from `cloud/**` or `duet/**` into `integration/agent-alarm`. Subscribe to PR checks for wake-up. The [workflow](../../.github/workflows/android-emulator.yml) reads one PR title marker on open, reopen or new commits. Use `[emulator-full]` for acceptance, `[emulator-editor]` for editor debugging or `[emulator-class:alarm.ControlTest]` for one discovered class. Changing the title alone does not run CI. Push a checkpoint or empty commit after setting the marker. Remove it before unrelated pushes. Verify the merge ref, tested tree, base and head. Report missing permissions or license prompts. No secrets are needed.
 
-Use native T3 auto-resume. At the first real usage limit verify delegated recovery. Preserve worktrees and unfinished edits. On resume reconcile GitHub dependencies, integration commits, checks, T3 threads and worktrees. Continue interrupted work in the original thread and worktree only after checking it has not resumed or completed. Avoid duplicate assignments, separate progress files and scheduled reminders by default. Escalate unsupported recovery before changing strategy.
+Use the disposable API 36 Google Play runner. The script expects one test per instrumentation call. It preserves paired restart phases and the assistant permission fixture, runs a local Worker and includes the real ten-minute timeout. Compare logs with the discovered inventory. Read logs and fix failures in the same task. Keep diagnostics free of personal data and credentials. Report minutes used.
 
-## Reviews
+## Integration and review
 
-Prove unattended delivery first, then complete v1, then validate release readiness. At each milestone run code-review with fresh parallel reviewers against the milestone scope. Resolve findings and verify fixes before unlocking the next milestone. Also review the entire integration branch against the original baseline and full specification. Use Astra for standards and Opus for specification coverage. Delegate final fixes to a fresh implementer and rerun checks. Record outcomes and close tickets only after final review and fixes per the [tracker conventions](issue-tracker.md). Report the integration branch and clean up completed implementation worktrees.
+A dedicated integration task updates the candidate from the latest integration tip and reruns affected checks before acceptance. Resolve conflicts there. For a new combined tree, open a marked draft PR for the candidate and verify it before updating integration. Reuse evidence only for identical trees. Verify the remote tip has not advanced and use a normal non-force push. Verify the resulting tree and record the merge SHA and check links. Only one integration writer may operate. To avoid a second full run, have the integration task prepare STATUS.md on the candidate branch before requesting final checks, after the ticket owner hands off. Record the actual acceptance SHA on the issue and mark integrated. Do not merge to main.
+
+Milestone 1 passed. Complete #24 before milestone 3 and #28 before release. Use two fresh review tasks at each gate for standards and specification coverage. Keep findings separate, assign fixes to a fresh task and verify them. Review the whole integration against 88a91e9 and #1 at the final gate. Record results before closing tickets. Real-phone release checks remain mandatory. Obtain Harsh's approval for spending, deployment, main changes and publication.

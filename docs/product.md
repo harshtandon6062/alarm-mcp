@@ -28,6 +28,12 @@ Confirm disconnection and explain what survives. Immediately reject that grant o
 
 While paired, synchronize only the latest current alarm list and metadata for assistant access. Keep Recent exclusively on the phone. Delete the server snapshot and metadata when the last grant is revoked. Upload a fresh snapshot on subsequent pairing. Keep pending requests through resolution or expiry, then retain minimal identifiers and outcomes for seven days. Discard payloads as soon as delivery and reconciliation allow. Retain minimal duplicate protection for the entire valid replay window, even beyond seven days. After final disconnection retain only minimal security and duplicate protection records. Missing evidence cannot establish failure. Exclude labels, metadata and personal details from logs and analytics.
 
+### Assistant access to alarm outcomes (#29)
+
+Keep Recent exclusively on the phone. Separately, the paired assistant that created an alarm may read a minimal record of how it ended on that installation. Share only the alarm ID, optional external reference, outcome and time of the outcome. The outcomes are deleted, dismissed, missed, skipped and cancelled. Exclude labels, custom metadata, manually created alarms and other grants’ outcomes.
+
+Keep each record until seven days after the alarm was due to ring. Remove it earlier when the creating grant is disconnected. A new pairing cannot read previous grants’ records. These outcomes inform the assistant and do not prohibit a fresh intentional creation. Existing request replay protection still applies.
+
 ## Interface
 
 First launch shows Agent Alarm, Settings, a short empty state, Connect assistant and a fixed + action. Request no permissions on launch. Keep Connect assistant available through Settings. Show time until the next enabled alarm when one exists.

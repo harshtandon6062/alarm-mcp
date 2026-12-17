@@ -28,7 +28,8 @@ class SnapshotWorker(context: Context, parameters: WorkerParameters) : Worker(co
     val app = applicationContext as AgentAlarmApplication
     val phone = PairingClient(BuildConfig.WORKER_ORIGIN, app.noBackupFilesDir)
     return try {
-      sendSnapshot(app, phone)
+      // The next contact collects any requests in this reply.
+      if (phone.paired()) sendSnapshot(app, phone, phone.fetch().asOf)
       Result.success()
     } catch (_: PairingClient.Refused) {
       Result.failure()
@@ -53,17 +54,24 @@ internal fun shareAlarms(context: Context) {
 }
 
 /** Blocking. An outage is retried apart from assistants' requests and never blocks them. */
-internal fun shareAlarmsNow(app: AgentAlarmApplication, phone: PairingClient) {
+internal fun shareAlarmsNow(app: AgentAlarmApplication, phone: PairingClient, asOf: Any?) {
   try {
-    sendSnapshot(app, phone)
+    sendSnapshot(app, phone, asOf)
   } catch (failure: IOException) {
     if (failure !is PairingClient.Refused) shareAlarms(app)
   }
 }
 
-private fun sendSnapshot(app: AgentAlarmApplication, phone: PairingClient) {
+/** The Worker's time when it sent this reply. */
+internal val JSONObject.asOf: Any? get() = opt("as_of")
+
+/**
+ * [asOf] comes from a reply received before this copy is taken. The Worker then knows how current
+ * the copy is, however late it arrives.
+ */
+private fun sendSnapshot(app: AgentAlarmApplication, phone: PairingClient, asOf: Any?) {
   // Alarms stay on this phone until the person allows an assistant.
-  if (phone.paired()) phone.sync(nextSnapshot(app))
+  if (phone.paired()) phone.sync(nextSnapshot(app).put("as_of", asOf))
 }
 
 /** Numbers each copy in the order it was taken so a delayed one never replaces a newer one. */
