@@ -96,6 +96,9 @@ def run_case(name, method, zone):
         perm = 'android.permission.POST_NOTIFICATIONS'
         adb('shell', 'pm', 'revoke', PKG, perm)
         adb('shell', 'pm', 'clear-permission-flags', PKG, perm, 'user-set', 'user-fixed')
+    # Right after boot, and after each reset above, Android still has broadcasts queued. A test
+    # that waits for the app to react to a broadcast would otherwise wait behind them.
+    adb('shell', 'am', 'wait-for-broadcast-barrier', timeout=180)
     options = []
     if name == DELIVERY:
         options = ['-e', 'localWorker', 'true']

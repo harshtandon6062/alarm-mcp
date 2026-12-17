@@ -85,6 +85,23 @@ class RunnerTest(unittest.TestCase):
                 self.assertIn('Permission denied', text)
                 self.assertNotIn('secret', text)
 
+    def test_each_case_starts_after_queued_broadcasts_are_delivered(self):
+        calls = []
+        def adb(*args, timeout=30):
+            calls.append(args)
+            if args[:3] == ('shell', 'pm', 'clear'):
+                return 'Success'
+            if 'instrument' in args:
+                return 'OK (1 test)\nINSTRUMENTATION_STATUS_CODE: 0\nINSTRUMENTATION_CODE: -1'
+            return ''
+        with patch.object(runner, 'adb', side_effect=adb):
+            runner.run_case('devicetest.ExactAlarmAccessTest', 'aCase', 'Etc/UTC')
+        barrier = calls.index(('shell', 'am', 'wait-for-broadcast-barrier'))
+        start = next(i for i, call in enumerate(calls) if 'instrument' in call)
+        self.assertGreater(barrier, max(i for i, call in enumerate(calls) if call[:2] in (
+            ('shell', 'pm'), ('shell', 'appops'), ('shell', 'cmd'), ('shell', 'settings'))))
+        self.assertLess(barrier, start)
+
     def test_the_process_behind_an_anr_is_named(self):
         self.assertEqual(runner.filtered('ANR in com.google.android.gms.persistent (secret)').splitlines(),
                          ['ANR in', 'ANR process com.google.android.gms.persistent'])
