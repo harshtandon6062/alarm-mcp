@@ -94,7 +94,9 @@ class RunnerTest(unittest.TestCase):
                 '  mFocusedApp=ActivityRecord{secret}')
         self.assertEqual(runner.focus(dump), 'Application Not Responding: com.android.systemui')
         self.assertEqual(runner.focus('mCurrentFocus=null'), 'none')
-        self.assertEqual(runner.focus('mCurrentFocus=Window{1 u0 <b>odd</b>}'), 'unreadable')
+        self.assertEqual(runner.focus('mCurrentFocus=Window{1 u0 System UI isn\u2019t responding}'),
+                         'System UI isn?t responding')
+        self.assertEqual(runner.focus('no focus line'), 'absent')
 
     def test_diagnostics_name_the_window_in_front(self):
         with tempfile.TemporaryDirectory() as tmp:

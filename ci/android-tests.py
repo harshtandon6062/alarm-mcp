@@ -124,13 +124,13 @@ def filtered(raw):
 
 
 def focus(dump):
-    # Window titles are app names or system dialog titles; anything else is not printed.
-    found = re.search(r'mCurrentFocus=(?:Window\{\w+ u\d+ ([^}]*)\}|(null))', dump)
+    # Window titles are app names or system dialog titles. Unusual characters become "?".
+    found = re.search(r'mCurrentFocus=(?:Window\{\w+ u\d+ ([^}]{0,200})\}|(null))', dump)
     if not found:
-        return 'unreadable'
+        return 'absent'
     if found[2]:
         return 'none'
-    return found[1] if re.fullmatch(r'[\w .:/$-]{1,120}', found[1]) else 'unreadable'
+    return re.sub(r'[^\w .:/$-]', '?', found[1])[:120]
 
 
 def diagnostics():
@@ -231,6 +231,10 @@ def main(cases):
     # "isn't responding" dialog then covers whichever test is running. Without the dialog Android
     # closes the stuck app instead, and an ANR in Agent Alarm still fails its test.
     adb('shell', 'settings', 'put', 'global', 'hide_error_dialogs', '1')
+    # Software graphics on two cores leave Android little time for anything else, so turn off
+    # window and transition animations as Android's testing guide advises.
+    for scale in ('window_animation_scale', 'transition_animation_scale', 'animator_duration_scale'):
+        adb('shell', 'settings', 'put', 'global', scale, '0')
     zone = adb('shell', 'getprop', 'persist.sys.timezone') or 'Etc/UTC'
     for apk in ('app/build/outputs/apk/debug/app-debug.apk',
                 'app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk',
