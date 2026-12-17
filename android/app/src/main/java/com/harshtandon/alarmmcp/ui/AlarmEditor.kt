@@ -14,6 +14,8 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -23,13 +25,12 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TimeInput
 import androidx.compose.material3.TimePicker
-import androidx.compose.material3.TimePickerDialogDefaults
-import androidx.compose.material3.TimePickerDisplayMode
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -37,12 +38,18 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.core.view.WindowCompat
 import com.harshtandon.alarmmcp.R
 import com.harshtandon.alarmmcp.alarm.Alarm
 import com.harshtandon.alarmmcp.alarm.SaveResult
@@ -124,6 +131,7 @@ fun AlarmEditor(
         decorFitsSystemWindows = false,
       ),
   ) {
+    ReadableStatusBarIcons()
     Scaffold(
       modifier = Modifier.fillMaxSize().imePadding(),
       topBar = {
@@ -170,17 +178,20 @@ fun AlarmEditor(
           }
         }
         if (typing) TimeInput(state = timeState) else TimePicker(state = timeState)
-        TimePickerDialogDefaults.DisplayModeToggle(
-          onDisplayModeChange = { typing = !typing },
-          displayMode = if (typing) TimePickerDisplayMode.Input else TimePickerDisplayMode.Picker,
-        )
+        // Material 3 1.4.0 has a toggle for this, but it announces the mode already in use.
+        IconButton(onClick = { typing = !typing }) {
+          Icon(
+            painterResource(if (typing) R.drawable.ic_clock else R.drawable.ic_keyboard),
+            contentDescription = stringResource(if (typing) R.string.use_dial else R.string.type_time),
+          )
+        }
         val dateText = dayAndDate(date, clock)
         val chooseDateLabel = stringResource(R.string.choose_date, dateText)
         OutlinedButton(
           onClick = { choosingDate = true },
           modifier = Modifier.fillMaxWidth().semantics { contentDescription = chooseDateLabel },
         ) {
-          Text(dateText)
+          Text(dateText, textAlign = TextAlign.Center)
         }
         if (!inFuture) {
           Text(stringResource(R.string.time_not_in_future), color = MaterialTheme.colorScheme.error)
@@ -230,6 +241,17 @@ fun AlarmEditor(
     ) {
       DatePicker(state = pickerState, modifier = Modifier.padding(top = 8.dp))
     }
+  }
+}
+
+/** The editor has its own window, which would otherwise show white icons on a light background. */
+@Composable
+private fun ReadableStatusBarIcons() {
+  val view = LocalView.current
+  val lightBackground = MaterialTheme.colorScheme.surface.luminance() > 0.5f
+  SideEffect {
+    val window = (view.parent as? DialogWindowProvider)?.window ?: return@SideEffect
+    WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = lightBackground
   }
 }
 

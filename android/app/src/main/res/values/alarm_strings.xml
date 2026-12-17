@@ -3,6 +3,8 @@
     <string name="edit_alarm">Edit alarm</string>
     <string name="today">Today · %1$s</string>
     <string name="tomorrow">Tomorrow · %1$s</string>
+    <string name="type_time">Switch to text input mode for the time input</string>
+    <string name="use_dial">Switch to clock mode for the time input</string>
     <string name="label_optional">Label (optional)</string>
     <string name="label_too_long">Use 100 characters or fewer.</string>
     <string name="next_alarm">Next alarm in %1$s</string>

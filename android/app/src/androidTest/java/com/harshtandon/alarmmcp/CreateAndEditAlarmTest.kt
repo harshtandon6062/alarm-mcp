@@ -98,8 +98,8 @@ class CreateAndEditAlarmTest {
   fun theClockDialSetsTheTimeInThe12HourClock() {
     openNewAlarm()
 
-    composeRule.onNodeWithContentDescription("7 o'clock").performClick()
-    composeRule.onNodeWithContentDescription("25 minutes").performClick()
+    tapDial("7 o'clock")
+    tapDial("25 minutes")
     composeRule.onNodeWithText("PM").performClick()
 
     save()
@@ -112,8 +112,8 @@ class CreateAndEditAlarmTest {
     shell("settings put system time_12_24 24")
     openNewAlarm()
 
-    composeRule.onNodeWithContentDescription("19 hours").performClick()
-    composeRule.onNodeWithContentDescription("25 minutes").performClick()
+    tapDial("19 hours")
+    tapDial("25 minutes")
     dateButton("Today", LocalDate.now()).assertIsDisplayed()
     typeTime("21", "40", period = null)
 
@@ -487,6 +487,13 @@ class CreateAndEditAlarmTest {
     composeRule.onNodeWithContentDescription("for hour").performTextReplacement(hour)
     composeRule.onNodeWithContentDescription("for minutes").performTextReplacement(minute)
     if (period != null) composeRule.onNodeWithText(period).performClick()
+  }
+
+  /** The dial moves on to minutes a moment after the person picks an hour. */
+  private fun tapDial(number: String) {
+    val node = composeRule.onNodeWithContentDescription(number)
+    composeRule.waitUntil(5_000) { node.isDisplayed() }
+    node.performClick()
   }
 
   private fun useKeyboard() {
