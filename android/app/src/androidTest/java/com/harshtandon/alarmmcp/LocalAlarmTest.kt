@@ -264,7 +264,7 @@ class LocalAlarmTest {
     composeRule.onNodeWithText("Continue").performClick()
     val decline = By.res("com.android.permissioncontroller", "permission_deny_button")
     checkNotNull(device.wait(Until.findObject(decline), 10_000)) { "No notification request" }.click()
-    device.wait(Until.gone(decline), 5_000)
+    check(device.wait(Until.gone(decline), 5_000)) { "The notification request stayed open" }
     composeRule.waitUntil(5_000) {
       composeRule.onAllNodesWithText("OK").fetchSemanticsNodes().isNotEmpty()
     }

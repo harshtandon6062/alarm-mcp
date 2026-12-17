@@ -144,7 +144,7 @@ def diagnostics():
     except (OSError, sp.SubprocessError):
         lines.append('Logcat unavailable')
     try:
-        lines.append('Focus ' + focus(adb('shell', 'dumpsys', 'window', 'windows', timeout=10)))
+        lines.append('Focus ' + focus(adb('shell', 'dumpsys', 'window', 'displays', timeout=10)))
     except (OSError, sp.SubprocessError):
         lines.append('Focus unavailable')
     with (directory / 'filtered-android.txt').open('a') as out:
