@@ -1,4 +1,5 @@
 """Run each instrumentation method on a disposable GitHub runner. No live services."""
+from datetime import datetime
 from pathlib import Path
 import os
 import re
@@ -105,13 +106,51 @@ def run_case(name, method, zone):
     if name == ASSISTANT:
         options = ['-e', 'assistantAlarm', 'true']
     key = f'{name}#{method}'
-    output = adb('shell', 'am', 'instrument', '-w', '-r', *options, '-e', 'class',
-                 PKG + '.' + key, runner + '/androidx.test.runner.AndroidJUnitRunner',
-                 timeout=780 if method.startswith('tenUnattended') else 240)
+    unattended = method.startswith('tenUnattended')
+    try:
+        output = adb('shell', 'am', 'instrument', '-w', '-r', *options, '-e', 'class',
+                     PKG + '.' + key, runner + '/androidx.test.runner.AndroidJUnitRunner',
+                     timeout=780 if unattended else 240)
+    finally:
+        if unattended:
+            # Android's own record of the sound, so the ten minutes need not be read from the test.
+            print('Alarm sound played ' + alarm_sound_now())
     if not all(marker in output for marker in (
             'OK (1 test)', 'INSTRUMENTATION_STATUS_CODE: 0', 'INSTRUMENTATION_CODE: -1')):
         print(filtered(output))
         raise RuntimeError('Failed or skipped ' + key)
+
+
+def alarm_sound_now():
+    try:
+        uid = re.search(r'uid:(\d+)', adb('shell', 'cmd', 'package', 'list', 'packages', '-U', PKG))
+        return alarm_sound(adb('shell', 'dumpsys', 'audio'), int(uid.group(1))) if uid else 'not found'
+    except (OSError, sp.SubprocessError):
+        return 'unavailable'
+
+
+def alarm_sound(dump, uid):
+    """How long the app's newest alarm sound played, from the audio service's event log."""
+    stamp = r'(\d\d-\d\d \d\d:\d\d:\d\d:\d{3})'
+    players = re.findall(stamp + rf' new player piid:(\d+) uid/pid:{uid}/\d+ .*usage=USAGE_ALARM', dump)
+    if not players:
+        return 'not found'
+    piid = players[-1][1]
+    events = re.findall(stamp + rf' player piid:{piid} event:(\w+)', dump)
+
+    def moment(text, year=2000):
+        # The log has no year. 2000 allows February 29.
+        return datetime.strptime(f'{year}-{text}', '%Y-%m-%d %H:%M:%S:%f')
+
+    start = next((moment(at) for at, event in events if event == 'started'), None)
+    if start is None:
+        return 'not started'
+    # A sound that plays into a new year ends in January of the year after.
+    ends = [moment(at) if moment(at) >= start else moment(at, 2001)
+            for at, event in events if event in ('paused', 'stopped', 'released', 'idle')]
+    if not ends:
+        return 'still playing'
+    return f'{(min(ends) - start).total_seconds():.1f} s'
 
 
 def filtered(raw):

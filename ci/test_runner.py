@@ -133,5 +133,56 @@ class RunnerTest(unittest.TestCase):
         self.assertEqual(runner.keyboard(''), 'unknown')
 
 
+    def test_the_alarm_sound_is_timed_from_the_audio_log(self):
+        dump = (
+            'playback activity as reported through PlayerBase:\n'
+            '12-17 22:01:00:000 new player piid:7 uid/pid:10154/300 type:android.media.MediaPlayer'
+            ' attr:AudioAttributes: usage=USAGE_ALARM content=CONTENT_TYPE_SONIFICATION session:1\n'
+            '12-17 22:01:01:000 player piid:7 event:started port id:3\n'
+            '12-17 22:01:30:000 player piid:7 event:released\n'
+            '12-17 23:59:50:000 new player piid:9 uid/pid:10154/300 type:android.media.MediaPlayer'
+            ' attr:AudioAttributes: usage=USAGE_ALARM content=CONTENT_TYPE_SONIFICATION session:2\n'
+            '12-17 23:59:51:500 player piid:9 event:started port id:3\n'
+            '12-17 23:59:51:600 new player piid:8 uid/pid:10077/41 type:android.media.MediaPlayer'
+            ' attr:AudioAttributes: usage=USAGE_ALARM content=CONTENT_TYPE_SONIFICATION session:3\n'
+            '12-17 23:59:52:000 player piid:8 event:started port id:3\n'
+            '12-18 00:09:52:000 player piid:9 event:stopped port id:3\n'
+            '12-18 00:09:52:100 player piid:9 event:released\n')
+        # Only the newest of the app's alarm sounds, across midnight, ignoring other apps.
+        self.assertEqual(runner.alarm_sound(dump, 10154), '600.5 s')
+        self.assertEqual(runner.alarm_sound(dump, 10999), 'not found')
+        self.assertEqual(runner.alarm_sound(dump.replace('event:stopped', 'event:paused')
+                                            .replace('event:released', 'event:idle'), 10154),
+                         '600.5 s')
+        self.assertEqual(runner.alarm_sound(dump.split('12-18 00:09')[0], 10154), 'still playing')
+        year_end = dump.replace('12-17 23:59', '12-31 23:59').replace('12-18 00:09', '01-01 00:09')
+        self.assertEqual(runner.alarm_sound(year_end, 10154), '600.5 s')
+
+    def test_the_ten_minute_case_reports_how_long_the_alarm_sound_played(self):
+        def adb(*args, timeout=30):
+            if args[:2] == ('shell', 'pm') and args[2] == 'clear':
+                return 'Success'
+            if 'instrument' in args:
+                return 'FAILURES!!! (secret)'
+            if args[:3] == ('shell', 'cmd', 'package'):
+                return 'package:com.harshtandon.alarmmcp uid:10154\n'
+            if args == ('shell', 'dumpsys', 'audio'):
+                return ('12-17 22:01:00:000 new player piid:7 uid/pid:10154/3 type:x'
+                        ' attr:AudioAttributes: usage=USAGE_ALARM session:1\n'
+                        '12-17 22:01:01:000 player piid:7 event:started\n'
+                        '12-17 22:11:01:250 player piid:7 event:stopped\n')
+            return ''
+        output = io.StringIO()
+        with patch.object(runner, 'adb', side_effect=adb), contextlib.redirect_stdout(output):
+            with self.assertRaises(RuntimeError):
+                runner.run_case('ringing.RingingTest', 'tenUnattendedMinutesStop', 'Etc/UTC')
+        self.assertIn('Alarm sound played 600.2 s', output.getvalue())
+        self.assertNotIn('secret', output.getvalue())
+        output = io.StringIO()
+        with patch.object(runner, 'adb', side_effect=adb), contextlib.redirect_stdout(output):
+            with self.assertRaises(RuntimeError):
+                runner.run_case('ringing.RingingTest', 'anotherCase', 'Etc/UTC')
+        self.assertNotIn('Alarm sound', output.getvalue())
+
 if __name__ == '__main__':
     unittest.main()
