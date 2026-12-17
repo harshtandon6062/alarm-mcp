@@ -1,0 +1,43 @@
+name: Android emulator
+on:
+  push:
+    branches: ['cloud/**', 'duet/**', 't3/control-alarms-locally']
+permissions:
+  contents: read
+jobs:
+  instrument:
+    if: contains(github.event.head_commit.message, '[emulator-full]') || contains(github.event.head_commit.message, '[emulator-editor]')
+    concurrency:
+      group: agent-alarm-emulator
+      cancel-in-progress: false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 110
+    env:
+      SUITE: ${{ contains(github.event.head_commit.message, '[emulator-full]') && 'full' || 'editor' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.23.3'
+      - name: Install Android 36 tools and build test packages
+        run: |
+          set -eu
+          sudo chown "$(id -u)" /dev/kvm
+          sdkmanager 'platforms;android-36' 'build-tools;36.0.0' 'emulator' 'system-images;android-36;google_apis_playstore;x86_64'
+          npm ci --prefix worker
+          cd android
+          ./gradlew --no-daemon --max-workers=2 -Pkotlin.compiler.execution.strategy=in-process :app:assembleDebug :app:assembleDebugAndroidTest :devicetest:assembleDebug
+      - name: Run on disposable Google Play emulator
+        run: |
+          set -eu
+          echo no | avdmanager create avd -n alarm-ci -k 'system-images;android-36;google_apis_playstore;x86_64' --device pixel_6
+          "$ANDROID_HOME/emulator/emulator" -avd alarm-ci -port 5554 -no-window -no-audio -no-snapshot -no-boot-anim -no-metrics -gpu swiftshader -feature -Vulkan -accel on -cores 2 -memory 2048 > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          python3 -u ci/android-tests.py "$SUITE"

@@ -4,13 +4,11 @@ Start with `integration/agent-alarm`. The original `main` branch is a planning b
 
 Read [AGENTS.md](AGENTS.md), [glossary](GLOSSARY.md), [product decisions](docs/product.md), [active ADRs](docs/adr), [command examples](docs/command-examples.md) and the [ticket graph](docs/proposed-tickets.md). ADR 0004 supersedes 0003. See [GitHub specification #1](https://github.com/harshtandon6062/alarm-mcp/issues/1) and its sub-issues. Open issues can already be integrated because closure follows final review.
 
-## Handoff on 17 December 2026
+## Cloud handoff
 
-The integrated code at `d08ab30` includes #2 through #8, #10, #13, #18 and #22. Milestone 1 passed. See the [Android checks](android/README.md) and [Worker checks](worker/README.md). Live deployments may lag the source.
+Read [STATUS.md](STATUS.md) and the [cloud workflow](docs/agents/implementation.md) before assigning work. Check that this is the named integration or ticket branch. The default branch contains only the planning baseline. If the clone began on main, read these instructions and skill files explicitly after checkout.
 
-Ticket #9 is separate on `t3/control-alarms-locally` at `a102a61`, based on `a02f67f`. The laptop froze after 112 of 126 emulator checks passed. Reconcile the list refresh from #13 and verify the 14 unfinished tests and affected behaviour before integration. Never run the automated device suite on a personal phone. It can change permissions, clear data and set a test PIN.
-
-The owner approved limited outcome sharing for #14. See the product document. Cloud orchestration is still under discussion. Check the current assignment before launching tasks. If the local workflow calls for unavailable worktrees or subagents, report that limitation.
+Use JDK 17, Android SDK 36 and Node 22.19+. Read the [Android checks](android/README.md) and [Worker checks](worker/README.md). Use only disposable hosted runners for instrumentation. Never run these tests on a personal phone. They change permissions, clear data and set a test PIN. Live deployments may lag the source.
 
 ## Skills
 
