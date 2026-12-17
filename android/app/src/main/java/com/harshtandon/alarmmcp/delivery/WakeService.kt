@@ -13,6 +13,7 @@ import androidx.work.WorkManager
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
 import com.harshtandon.alarmmcp.BuildConfig
+import java.util.concurrent.TimeUnit
 
 class WakeService : FirebaseMessagingService() {
   override fun onMessageReceived(message: RemoteMessage) {
@@ -49,6 +50,8 @@ internal fun finishContact(context: Context) {
   val request = OneTimeWorkRequestBuilder<DeliveryWorker>()
     .addTag(FINISH)
     .addTag("register")
+    // Give the browser time to complete Allow before the first retry.
+    .setInitialDelay(30, TimeUnit.SECONDS)
     .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
     .build()
   WorkManager.getInstance(context).enqueueUniqueWork(FINISH, ExistingWorkPolicy.KEEP, request)

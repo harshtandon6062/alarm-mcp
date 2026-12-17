@@ -67,7 +67,7 @@ class DeliveryWorker(context: Context, parameters: WorkerParameters) : Worker(co
         send(receipt)
       }
     }
-    if (!interrupted) return Result.success()
+    if (!interrupted || !phone.paired()) return Result.success()
     if (FINISH in tags) return if (runAttemptCount < 4) Result.retry() else Result.failure()
     finishContact(app)
     return Result.failure()

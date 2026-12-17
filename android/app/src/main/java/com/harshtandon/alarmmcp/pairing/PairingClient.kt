@@ -104,12 +104,16 @@ internal class PairingClient(
       connection.setRequestProperty("Content-Type", "application/json")
       connection.setRequestProperty("Authorization", "Bearer ${installationKey()}")
       connection.outputStream.use { it.write(body.toString().toByteArray()) }
-      if (connection.responseCode == 400) throw InvalidRequest()
-      if (connection.responseCode == 409) throw CodeInUse()
-      if (connection.responseCode in 400..499 && connection.responseCode !in listOf(408, 429)) {
+      val status = connection.responseCode
+      if (status == 400 && action == "allow") throw InvalidRequest()
+      if (status == 409 && action == "start") throw CodeInUse()
+      // Allow can be saved before the grant is installed. Browser completion
+      // repairs the grant, so let the bounded follow-up register again.
+      if (status == 401 && action == "register") throw IOException("Registration pending")
+      if (status in 400..499 && status != 408 && status != 429) {
         throw Refused()
       }
-      if (connection.responseCode != 200) throw IOException("Pairing unavailable")
+      if (status != 200) throw IOException("Pairing unavailable")
       return connection.inputStream.bufferedReader().use { JSONObject(it.readText()) }
     } finally {
       connection.disconnect()
