@@ -150,6 +150,11 @@ class RunnerTest(unittest.TestCase):
             '12-18 00:09:52:100 player piid:9 event:released\n')
         # Only the newest of the app's alarm sounds, across midnight, ignoring other apps.
         self.assertEqual(runner.alarm_sound(dump, 10154), '600.5 s')
+        # Some Android versions write u/pid as the current player list does.
+        self.assertEqual(runner.alarm_sound(dump.replace('uid/pid', 'u/pid'), 10154), '600.5 s')
+        # Without a match, the shape of the app's lines is shown, with letters only.
+        self.assertEqual(runner.alarm_sound('12-17 piid:3 u:10999 usage=USAGE_ALARM (note!)', 10999),
+                         'not found; 12-17 piid:3 u:10999 usage=USAGE_ALARM note')
         self.assertEqual(runner.alarm_sound(dump, 10999), 'not found')
         self.assertEqual(runner.alarm_sound(dump.replace('event:stopped', 'event:paused')
                                             .replace('event:released', 'event:idle'), 10154),

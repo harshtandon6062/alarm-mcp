@@ -132,9 +132,12 @@ def alarm_sound_now():
 def alarm_sound(dump, uid):
     """How long the app's newest alarm sound played, from the audio service's event log."""
     stamp = r'(\d\d-\d\d \d\d:\d\d:\d\d[:.]\d{3})'
-    players = re.findall(stamp + rf' new player piid:(\d+) uid/pid:{uid}/\d+ .*usage=USAGE_ALARM', dump)
+    players = re.findall(stamp + rf' new player piid:(\d+) u(?:id)?/pid:{uid}/\d+ .*usage=USAGE_ALARM', dump)
     if not players:
-        return 'not found'
+        # Show the shape of the app's audio lines so the pattern can be corrected.
+        shapes = [' '.join(re.sub(r'[^A-Za-z0-9 :/._=-]', '', line).split())[:200]
+                  for line in dump.splitlines() if 'piid' in line and str(uid) in line]
+        return '; '.join(['not found'] + shapes[-3:])
     piid = players[-1][1]
     events = re.findall(stamp + rf' player piid:{piid} event:(\w+)', dump)
 
