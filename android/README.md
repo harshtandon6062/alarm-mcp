@@ -78,8 +78,8 @@ banner tests, which failed on an earlier build.
 
 Every permission and pairing screen, the banner and the editor's messages were checked in
 light appearance, dark appearance and at 200% text. No text was cut off, contrast was
-readable, and every control was visible or could be reached by scrolling. While access is
-missing, the list still shows "Next alarm in…" below the banner. TalkBack, versions before
+readable, and every control was visible or could be reached by scrolling. The list still
+showed "Next alarm in…" below the banner, which #9 has since fixed. TalkBack, versions before
 Android 16 and a physical phone have not been tested.
 
 ## Checks for #2
@@ -156,7 +156,7 @@ The editor opens on the clock dial. Tests that type a time first select "Switch 
 | Edit, cancel, and recreate the screen mid-edit | `tappingAnAlarmEditsItInPlace`, `cancellingLeavesAnAlarmAsItWas`, `anUnsavedAlarmSurvivesTheScreenBeingRecreated` |
 | A repeated assistant request leaves a manual edit alone | `aRepeatedRequestDoesNotUndoAManualEdit` |
 | Order, time and countdown of a snoozed alarm use its next ring | `aSnoozedAlarmIsListedAndCountedDownByItsNextRing` |
-| Editing a snoozed alarm starts at its next ring and ends the snooze | `renamingASnoozedAlarmKeepsItsNextRingAndEndsTheSnooze`, `aNewTimeForASnoozedAlarmReplacesTheSnooze`, `EditTest#editingEndsTheSnoozeAndKeepsTheRequestThatCreatedTheAlarm` |
+| Editing a snoozed alarm starts at its next ring. A new time ends the snooze and a new label alone does not ([changed in #9](#controlling-alarms-9)) | `renamingASnoozedAlarmKeepsItsSnoozeAndItsOwnTime`, `aNewTimeForASnoozedAlarmReplacesTheSnooze`, `EditTest#editingEndsTheSnoozeAndKeepsTheRequestThatCreatedTheAlarm` |
 | An open, untouched editor follows an alarm that rings and is snoozed | `anUntouchedEditorFollowsAnAlarmThatRingsAndIsSnoozed` |
 | An edit Android refuses says so and leaves the alarm and its snooze as they were | `anEditAndroidRefusesSaysSoAndLeavesTheAlarmSet`, `EditTest#anEditAndroidRefusesLeavesTheAlarmAndItsSnoozeAsTheyWere` |
 
@@ -179,6 +179,61 @@ Run on 17 December 2026 on the API 36 software emulator with the en-US locale. T
 The first run found two problems that are now fixed: Material 3 1.4.0's keyboard toggle announced the mode already in use, so the editor has its own, and the status bar icons were white on the light background. It also found checks that could not pass. The dial tests did not wait for the dial to move on to minutes, and two editor tests looked at a text field that the time picker hides. The 24-hour test missed that changing the setting from the shell does not notify the app.
 
 Screenshots of the list, editor, calendar and snoozed alarms were checked in light appearance, and the list and editor also in dark appearance and at 200% text. Text stayed readable, and Cancel and Save stayed above the keyboard. In landscape the dial, date and label need scrolling. TalkBack and a physical phone have not been tested.
+
+## Controlling alarms (#9)
+
+Each alarm has a switch. Disabled alarms are listed last in quieter text. A row can be swiped either way to delete it. Screen readers offer Delete alarm as an action on the row, and the editor has a Delete alarm button. Undo is offered for about ten seconds.
+
+| Behaviour | Test method |
+| --- | --- |
+| Turn an alarm off and on, schedule it once, and leave disabled alarms out of the countdown | `ControlAlarmsTest#theSwitchTurnsAnAlarmOffAndOnAndMovesItBelowTheOthers`, `ControlTest#turningAnAlarmBackOnSchedulesItOnce` |
+| Cancel a snooze ring when its alarm is turned off | `ControlTest#turningASnoozedAlarmOffCancelsTheSnoozeRingUntilItIsTurnedOnAgain` |
+| Leave an alarm off, and say why, when it cannot be scheduled | `ControlAlarmsTest#anAlarmAndroidRefusesToScheduleStaysOffAndSaysSo`, `ExactAlarmAccessTest#anAlarmCannotBeTurnedOnWithoutAccessAndReturnedAccessLeavesItOff` |
+| Move a disabled alarm to Recent as Skipped without a ring or notification | `ControlAlarmsTest#aDisabledAlarmIsSkippedSilentlyWithTheAppOpenOrClosed` |
+| Swipe or use the editor to delete, then undo | `ControlAlarmsTest#swipingEitherWayDeletesAnAlarmAndUndoBringsItBack`, `ControlAlarmsTest#deletingInTheEditorOffersUndoEvenAfterTheScreenIsRecreated` |
+| Never bring a deleted alarm back for a repeated request | `ControlTest#aDeletedAlarmDoesNotRingOrReturnWhenItsRequestIsRepeated` |
+| Never ring late after Undo | `ControlAlarmsTest#undoAfterTheAlarmsTimeSaysItWasNotRestoredAndNeverRings` |
+| Keep a disabled alarm off when it is edited | `ControlAlarmsTest#editingADisabledAlarmKeepsItOff` |
+| Rename a snoozed alarm without changing its time, snooze or the author of the time | `EditTest#renamingASnoozedAlarmKeepsItsTimeItsSnoozeAndWhoChoseTheTime` |
+| Hide "Next alarm in…" while alarms are blocked | `ExactAlarmAccessTest#aBannerOffersTheFixWhileASavedAlarmCannotRing` |
+| Send toggles, deletions and Undo to Claude | `DeliveryTest#claudeSeesAnAlarmTurnedOffDeletedAndRestored` |
+| Names, 48 dp touch areas and deleting without a swipe at 200% text | `ControlAlarmsTest#theControlsHaveNamesRoomToTapAndAnAlternativeToSwipingInLargeText` |
+
+- A snoozed alarm that is turned off keeps its snooze time, so it can be turned on again until then.
+- Deleting and undoing each raise the revision by one.
+- Once an alarm's time has passed, Undo leaves it deleted and says so. If it was off, it goes to Recent as Skipped.
+- Undo without exact alarm access puts the alarm back as it was, below the banner that says alarms won't ring. It is scheduled when access returns. If Android refuses for another reason, the alarm comes back turned off with a message.
+- Android reports a disabled alarm's time with an ordinary silent broadcast, up to ten minutes late or when the phone next wakes. The open app notices within a minute. If the broadcast is lost, the alarm moves to Recent when the app next starts.
+
+`ControlTest` uses private storage and a controlled clock and phone. #8's `renamingASnoozedAlarmKeepsItsNextRingAndEndsTheSnooze` became `renamingASnoozedAlarmKeepsItsSnoozeAndItsOwnTime` because renaming must no longer end the snooze.
+
+### Emulator checks
+
+Run on 17 December 2026 on the muted API 36 emulator. The app code was the same in both sessions, and only tests changed between them.
+
+| Checks | Passed |
+| --- | ---: |
+| `ControlTest` | 18/18 |
+| `EditTest` | 5/5 |
+| `ControlAlarmsTest` | 9/9 |
+| `ExactAlarmAccessTest` | 3/3 selected of 7 |
+| `DeliveryTest` | 1/1 selected of 16 |
+| `CreateAndEditAlarmTest` | 1/1 selected of 21 |
+
+**The regression suites have not run on the emulator with this change.** The charger was disconnected before that session could start, so no further session was started. `RingingTest`, `LocalAlarmTest`, `PermissionGuidanceTest`, `AssistantAlarmAccessTest`, the pairing tests and the rest of the three partly run suites remain.
+
+| Session (IST) | Result |
+| --- | --- |
+| 14:09:00 to 14:11:32 | 30 passed and 2 failed. The screenshot script stopped early. |
+| 14:16:45 to 14:21:53 | The 2 that failed and 5 more passed, and the screenshots were taken. |
+
+Both failures were faults in the new tests. One waited for the open app without advancing Compose's test clock. The other measured the switch as drawn, 32 dp high, instead of the area that takes a tap.
+
+Available memory stayed at or above 7.6 GiB and package temperature peaked at 97 °C. The charger stayed connected during both sessions and their five-minute pauses. The kernel journal showed one KVM `Unhandled WRMSR(0xc2)` at each boot.
+
+The debug, instrumentation and release APKs built, the release APK unsigned. Both unit tests passed. `lintDebug` reported no errors. `AlarmDeliveryTest`, `SnoozeTest`, `EditTest`, `StoredAlarmsTest` and `ControlTest` also passed on the JVM with small Android stubs. The rules for toggling, skipping, deleting, Undo and renaming a snoozed alarm were written test-first there. The screen tests were not run without the behaviour they check.
+
+The list, swipe, Undo and blocked list were checked in light appearance, dark appearance and at 200% text. The editor was checked in light appearance and in dark appearance at 200% text. TalkBack and a physical phone have not been tested.
 
 ## Remote alarms
 
@@ -336,7 +391,7 @@ Once an assistant is paired, the phone sends its whole current list to the Worke
 
 Each alarm now records its revision, who last changed it and when, and who last chose its time. Alarms saved by earlier builds load with revision 1 and their creator as the author.
 
-A snoozed alarm also carries `snoozed_until`, its next ring. Snoozing, and restoring alarms after a restart or an access change, leaves the revision and every author and modification field alone. An edit raises the revision and records the person as its author. They become the author of the time only if the time changed. The editor shows a snoozed alarm's next ring, so saving any edit to one makes that its time and the person the author of it.
+A snoozed alarm also carries `snoozed_until`, its next ring. Snoozing, and restoring alarms after a restart or an access change, leaves the revision and every author and modification field alone. An edit raises the revision and records the person as its author. They become the author of the time only if the time changed. The editor shows a snoozed alarm's next ring. Saving that time unchanged keeps the alarm's own time, its snooze and the author of the time.
 
 A failure to send the list never delays or undoes an alarm. Until the Worker accepts the connection it answers 401, and the phone does not retry.
 
