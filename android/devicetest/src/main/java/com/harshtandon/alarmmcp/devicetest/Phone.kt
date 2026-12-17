@@ -97,7 +97,13 @@ internal class Phone {
     val target = By.res("com.android.permissioncontroller", button)
     checkNotNull(device.wait(Until.findObject(target), TIMEOUT)) { "No notification request" }
       .click()
-    check(device.wait(Until.gone(target), TIMEOUT)) { "The notification request stayed open" }
+    // On the hosted emulator Android's request sometimes drops a tap that arrives while its window
+    // is still settling. Tap again while it stays open, at most three taps in all.
+    var taps = 1
+    while (!device.wait(Until.gone(target), 5_000)) {
+      check(taps++ < 3) { "The notification request stayed open" }
+      device.findObject(target)?.click()
+    }
   }
 
   /** Turns on the single switch of an Android special access page, then returns to the app. */
