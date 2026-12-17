@@ -54,8 +54,8 @@ kotlin {
 }
 
 dependencies {
-  testImplementation("junit:junit:4.13.2")
-  testImplementation("org.json:json:20250517")
+  testImplementation(libs.junit)
+  testImplementation(libs.json)
   implementation("com.google.firebase:firebase-messaging:24.1.2")
   implementation("androidx.work:work-runtime:2.10.1")
   constraints {
