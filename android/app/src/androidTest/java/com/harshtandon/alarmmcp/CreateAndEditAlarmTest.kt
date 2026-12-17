@@ -24,6 +24,7 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
+import androidx.lifecycle.Lifecycle
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
@@ -109,7 +110,10 @@ class CreateAndEditAlarmTest {
 
   @Test
   fun theClockDialAndKeyboardFollowThe24HourClock() {
+    // As when the person leaves for Android's settings and comes back.
+    composeRule.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
     shell("settings put system time_12_24 24")
+    composeRule.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
     openNewAlarm()
 
     tapDial("19 hours")
@@ -449,15 +453,14 @@ class CreateAndEditAlarmTest {
 
   private fun assertEditorShows(instant: Instant) {
     composeRule.onNode(hourField(instant)).assertIsDisplayed()
-    composeRule.onNode(timeField("for minutes", instant, "mm")).assertIsDisplayed()
+    // The time picker shows a button in place of the field that is not being typed in.
+    val minute = instant.atZone(ZoneId.systemDefault()).minute
+    composeRule.onNodeWithContentDescription("$minute minutes").assertIsDisplayed()
   }
 
-  private fun hourField(instant: Instant) = timeField("for hour", instant, "hh")
-
-  private fun timeField(description: String, instant: Instant, pattern: String): SemanticsMatcher {
-    val local = instant.atZone(ZoneId.systemDefault())
-    return hasContentDescription(description) and
-      hasText(local.format(DateTimeFormatter.ofPattern(pattern)))
+  private fun hourField(instant: Instant): SemanticsMatcher {
+    val hour = instant.atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("hh"))
+    return hasContentDescription("for hour") and hasText(hour)
   }
 
   /** Leaves time for a check that counts minutes before the clock moves to the next one. */
