@@ -190,9 +190,28 @@ Allow can succeed on the pairing service before the Worker installs the grant. T
 
 | `DeliveryTest` method | Before it |
 | --- | --- |
+| `workManagerRegistersAfterAnInterruptedAllow` | `pm clear` |
 | `aConfirmationThatCannotBeSentIsRetriedWithoutAnotherWakeUp` | `pm clear` |
 | `aLostConfirmationDoesNotHoldUpOtherRequests` | `pm clear` |
 
 Several delayed wake-ups can start overlapping fetches. Each goes through the same synchronized `Alarms.answer()`. It returns the saved receipt for a repeat, even after dismissal, and rejects a first application at or after the deadline.
 
-On 17 December 2026, both debug APKs built with JDK 17. `testDebugUnitTest` passed both registration tests using a loopback HTTP server. They cover a temporary 401 followed by success and cancellation before a replacement token arrives. `lintDebug` reported 0 errors and 13 warnings. The eleven `DeliveryTest` methods, WorkManager scheduling and the fetch after a reboot still need device verification on this branch. The [live evidence](#unattended-claude-runs-6) predates the retries.
+On 17 December 2026, both debug APKs built with JDK 17. `testDebugUnitTest` passed both registration tests using a loopback HTTP server. They cover a temporary 401 followed by success and cancellation before a replacement token arrives. `lintDebug` reported 0 errors and 13 warnings.
+
+#### Emulator checks after merging #10
+
+All 27 methods passed on the first run at `e70fa9b` on the muted API 36 emulator. Each method produced an instrumentation result and logcat record.
+
+The session ran from 11:03:02.657 to 11:07:10.098 IST on 17 December 2026. The runner finished normally and the five-minute cooldown ended cleanly at 11:12:10.389. Available memory stayed at or above 7.75 GiB. Package temperature briefly reached 98 °C. AC power stayed connected. The kernel journal showed one isolated KVM `Unhandled WRMSR(0xc2)` at boot and no further entries. No safety threshold triggered.
+
+| Checks | Passed | Evidence |
+| --- | ---: | --- |
+| `AlarmDeliveryTest` | 8/8 | Interrupted registration, concurrent delivery, restart recovery, refusal and deadline enforcement |
+| `SnoozeTest` | 3/3 | Restart, interrupted registration and a partial snooze failure |
+| `DeliveryTest` | 12/12 | Duplicate pushes, Allow recovery, two-command batches, saved receipts, WorkManager retries and exact alarm refusal |
+| `ApprovalTest` | 2/2 | Connection and scope prompts |
+| `LocalAlarmTest` | 2/2 selected | `anAlarmRingsAtItsTimeOnALockedPhone` and `anAlarmStillRingsWhenAnotherRegistrationFailsOnRestart` |
+
+`workManagerRegistersAfterAnInterruptedAllow` used a synthetic token and the real WorkManager. The driver dropped Allow before it reached the local Worker. Registration and fetch returned 401. After the phone repeated Allow, the delayed job registered the token without a new wake-up. The next push led to a confirmed alarm. The method took 31.802 seconds. A separate test recovered an unsent receipt without another push in 31.645 seconds.
+
+This run covered the first retry. Later backoff intervals, fetching after a phone reboot and live Firebase delivery remain unverified on this build. The [live evidence](#unattended-claude-runs-6) predates the retries.
