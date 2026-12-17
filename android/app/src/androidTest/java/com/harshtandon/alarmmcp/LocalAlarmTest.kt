@@ -143,6 +143,8 @@ class LocalAlarmTest {
         override fun schedule(alarm: Alarm) {
           throw IllegalStateException("Limit reached")
         }
+        override fun scheduleSkip(alarm: Alarm) = Unit
+        override fun cancel(id: String) = Unit
       }
       // Android can start a fresh process directly in the broadcast receiver.
       val receiver = AlarmReceiver {

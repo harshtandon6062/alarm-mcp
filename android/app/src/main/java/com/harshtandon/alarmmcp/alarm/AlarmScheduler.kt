@@ -11,7 +11,13 @@ import com.harshtandon.alarmmcp.ringing.AlarmReceiver
 
 internal interface AlarmScheduler {
   fun canScheduleExactAlarms(): Boolean
+
   fun schedule(alarm: Alarm)
+
+  /** Replaces a disabled alarm's ring with a silent broadcast soon after its time. */
+  fun scheduleSkip(alarm: Alarm)
+
+  fun cancel(id: String)
 }
 
 /** Registers alarms with Android so they ring even when the app is not running. */
@@ -34,6 +40,19 @@ internal class AndroidAlarmScheduler(private val context: Context) : AlarmSchedu
     )
   }
 
+  override fun scheduleSkip(alarm: Alarm) {
+    // Android can refuse the new broadcast, so never leave the ring waiting for it.
+    cancel(alarm.id)
+    alarmManager.setWindow(
+      AlarmManager.RTC,
+      alarm.nextRing.toEpochMilli(),
+      SKIP_WINDOW_MILLIS,
+      ringIntent(alarm.id),
+    )
+  }
+
+  override fun cancel(id: String) = alarmManager.cancel(ringIntent(id))
+
   private fun ringIntent(alarmId: String): PendingIntent =
     PendingIntent.getBroadcast(
       context,
@@ -43,4 +62,9 @@ internal class AndroidAlarmScheduler(private val context: Context) : AlarmSchedu
         .putExtra(AlarmReceiver.EXTRA_ALARM_ID, alarmId),
       PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
+
+  private companion object {
+    /** The shortest window Android honours without exact alarm access. */
+    const val SKIP_WINDOW_MILLIS = 10 * 60 * 1_000L
+  }
 }

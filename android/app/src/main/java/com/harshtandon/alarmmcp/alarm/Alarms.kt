@@ -30,7 +30,7 @@ class Alarms internal constructor(
   private val state = MutableStateFlow<List<Alarm>>(emptyList())
   private val registering = mutableMapOf<String, Alarm>()
 
-  /** Current alarms, including snoozed ones, soonest ring first. */
+  /** Current alarms, including snoozed ones, soonest ring first. Disabled ones come last. */
   val current: StateFlow<List<Alarm>> = state.asStateFlow()
 
   // A permission grant can start the process after Android has discarded every alarm.
@@ -46,13 +46,19 @@ class Alarms internal constructor(
   /** Alarms that ended in the last seven days, latest first. Older ones go when the next one ends. */
   val recent: StateFlow<List<RecentAlarm>> = recentState.asStateFlow()
 
+  private val deletedAlarm = MutableStateFlow<Alarm?>(null)
+
+  /** The alarm the person deleted last, until they undo that or the offer to undo it ends. */
+  val deleted: StateFlow<Alarm?> = deletedAlarm.asStateFlow()
+
   private val receipts = receiptStore.read().associateByTo(mutableMapOf()) { it.alarmId }
 
   init {
     val contents = store.read()
-    state.value = contents.saved.sortedBy { it.nextRing }
+    state.value = contents.saved.sortedWith(LIST_ORDER)
     contents.saved.mapTo(restore) { it.id }
     contents.registering.associateByTo(registering) { it.id }
+    skipPassed()
     // The app can stop after saving an alarm but before saving its receipt.
     val missing = state.value.filter { it.id !in receipts }.mapNotNull(::receiptFor)
     if (missing.isNotEmpty()) keep(missing)
@@ -86,7 +92,7 @@ class Alarms internal constructor(
     if (!allowed) return accessWithdrawn()
     exactAlarms.value = true
     for (alarm in state.value) {
-      if (alarm.id !in restore || !alarm.nextRing.isAfter(now())) continue
+      if (!alarm.enabled || alarm.id !in restore || !alarm.nextRing.isAfter(now())) continue
       try {
         // Replace the same Android alarm without changing its original receipt or application time.
         scheduler.schedule(alarm)
@@ -209,10 +215,17 @@ class Alarms internal constructor(
     registering.remove(alarm.id)
   }
 
-  /** A receiver on the main thread must wait for a background registration to finish. */
+  /**
+   * Returns the alarm that Android delivered if it should ring. A receiver on the main thread must
+   * wait for a background registration to finish.
+   */
   @Synchronized
   internal fun receive(id: String): Alarm? {
-    find(id)?.let { return it }
+    find(id)?.let { alarm ->
+      if (alarm.enabled) return alarm
+      skipPassed()
+      return null
+    }
     val interrupted = registering[id] ?: return null
     registered(interrupted)
     receiptFor(interrupted)?.let { keep(listOf(it)) }
@@ -220,34 +233,65 @@ class Alarms internal constructor(
   }
 
   /**
-   * Changes an alarm's time and label, ends its snooze and records the person as the author. Saving
-   * a snoozed alarm moves its scheduled time to the snoozed one. Everything else stays, including the
-   * request that created it and that request's receipt, so a repeat cannot undo the edit. An edit
-   * that Android refuses changes nothing, and the alarm still rings as it was set.
+   * Changes when an alarm next rings and its label, and records the person as the author. A new time
+   * ends a snooze. The same [ringsAt] as before leaves the scheduled time, any snooze and the author
+   * of the time alone. Everything else stays, including the request that created it and that
+   * request's receipt, so a repeat cannot undo the edit. A disabled alarm stays off. An edit that
+   * Android refuses changes nothing, and the alarm still rings as it was set.
    */
   @Synchronized
-  fun edit(id: String, scheduledAt: Instant, label: String?): SaveResult {
+  fun edit(id: String, ringsAt: Instant, label: String?): SaveResult {
     // The alarm may have rung and been dismissed while the person was editing it.
-    val existing = find(id) ?: return save(scheduledAt, label)
-    if (!scheduledAt.isAfter(now())) return SaveResult.NotInFuture
-    val edited =
-      existing.copy(
-        scheduledAt = scheduledAt,
-        label = label,
-        snoozedUntil = null,
-        revision = existing.revision + 1,
-        lastModifiedBy = USER,
-        lastModifiedAt = now(),
-        lastTimeChangedBy =
-          if (scheduledAt == existing.scheduledAt) existing.lastTimeChangedBy else USER,
-      )
+    val existing = find(id) ?: return save(ringsAt, label)
+    if (!ringsAt.isAfter(now())) return SaveResult.NotInFuture
+    val moved =
+      if (ringsAt == existing.nextRing) existing
+      else existing.copy(scheduledAt = ringsAt, snoozedUntil = null, lastTimeChangedBy = USER)
+    val edited = moved.copy(label = label).changedByPerson()
+    // This replaces the alarm's earlier ring, which Android keeps if it refuses the new one.
+    if (edited.enabled) register(edited)?.let { return it }
+    replace(edited)
+    if (!edited.enabled) expectSkip(edited)
+    return SaveResult.Saved(edited)
+  }
+
+  /**
+   * Turns an alarm on or off for the person before its next ring. Its time, snooze and other details
+   * stay. Returns null if the alarm is gone.
+   */
+  @Synchronized
+  fun setEnabled(id: String, enabled: Boolean): SaveResult? {
+    val existing = find(id) ?: return null
+    if (!existing.nextRing.isAfter(now())) {
+      skipPassed()
+      return SaveResult.NotInFuture
+    }
+    if (existing.enabled == enabled) return SaveResult.Saved(existing)
+    val changed = existing.copy(enabled = enabled).changedByPerson()
+    if (enabled) register(changed)?.let { return it }
+    replace(changed)
+    // Once the list says off, receive ignores a ring that is already on its way.
+    if (!enabled) expectSkip(changed)
+    return SaveResult.Saved(changed)
+  }
+
+  /** Without this broadcast, the alarm moves to Recent when the app next opens. */
+  private fun expectSkip(alarm: Alarm) {
+    try {
+      scheduler.scheduleSkip(alarm)
+    } catch (failure: Exception) {
+      logRegistrationFailure(failure)
+    }
+  }
+
+  /** Gives Android the next ring of a listed alarm, or returns why that failed. */
+  private fun register(alarm: Alarm): SaveResult? {
     try {
       if (!scheduler.canScheduleExactAlarms()) {
         accessWithdrawn()
         return SaveResult.ExactAlarmAccessRequired
       }
-      // This replaces the alarm's earlier ring, which Android keeps if it refuses the new one.
-      scheduler.schedule(edited)
+      scheduler.schedule(alarm)
     } catch (_: SecurityException) {
       accessWithdrawn()
       return SaveResult.ExactAlarmAccessRequired
@@ -255,10 +299,62 @@ class Alarms internal constructor(
       logRegistrationFailure(failure)
       return SaveResult.SchedulingUnavailable
     }
-    restore.remove(id)
-    update(state.value.map { if (it.id == id) edited else it })
-    return SaveResult.Saved(edited)
+    restore.remove(alarm.id)
+    return null
   }
+
+  /** Removes an alarm for the person and offers it in [deleted]. Its receipt stays. */
+  @Synchronized
+  fun delete(id: String) {
+    val existing = find(id) ?: return
+    update(state.value - existing)
+    restore.remove(id)
+    // Once the alarm is gone, receive ignores a ring that is already on its way.
+    try {
+      scheduler.cancel(id)
+    } catch (failure: Exception) {
+      logRegistrationFailure(failure)
+    }
+    deletedAlarm.value = existing.changedByPerson()
+  }
+
+  /**
+   * Puts the [deleted] alarm back as it was, or returns null if there is none. Once its time has
+   * passed it stays deleted, or goes to Recent as Skipped if it was off. Without exact alarm access it
+   * returns like every other blocked alarm, to be scheduled when access does. If Android refuses it
+   * for another reason it returns turned off, because it would not ring.
+   */
+  @Synchronized
+  fun undoDelete(): SaveResult? {
+    val restored = (deletedAlarm.value ?: return null).changedByPerson()
+    deletedAlarm.value = null
+    if (!restored.enabled) {
+      update(state.value + restored)
+      if (restored.nextRing.isAfter(now())) {
+        expectSkip(restored)
+        return SaveResult.Saved(restored)
+      }
+      skipPassed()
+      return SaveResult.NotInFuture
+    }
+    if (!restored.nextRing.isAfter(now())) return SaveResult.NotInFuture
+    val problem = register(restored)
+    val off = problem == SaveResult.SchedulingUnavailable
+    update(state.value + restored.copy(enabled = !off))
+    if (problem == SaveResult.ExactAlarmAccessRequired) restore += restored.id
+    return problem ?: SaveResult.Saved(restored)
+  }
+
+  /** Ends the offer to undo deleting this alarm. A later deletion keeps its own offer. */
+  @Synchronized
+  fun forgetDeleted(alarm: Alarm) {
+    if (deletedAlarm.value == alarm) deletedAlarm.value = null
+  }
+
+  private fun Alarm.changedByPerson() =
+    copy(revision = revision + 1, lastModifiedBy = USER, lastModifiedAt = now())
+
+  private fun replace(alarm: Alarm) = update(state.value.map { if (it.id == alarm.id) alarm else it })
 
   fun find(id: String): Alarm? = state.value.firstOrNull { it.id == id }
 
@@ -299,13 +395,26 @@ class Alarms internal constructor(
   /** Moves alarms that rang unattended to Recent. */
   fun miss(ids: Set<String>) = finish(ids, Outcome.Missed)
 
+  /** Moves alarms that were still off at their time to Recent without a sound or notification. */
+  @Synchronized
+  fun skipPassed() {
+    val passed = state.value.filter { !it.enabled && !it.nextRing.isAfter(now()) }
+    if (passed.isNotEmpty()) finish(passed.map { it.id }.toSet(), Outcome.Skipped)
+  }
+
   @Synchronized
   private fun finish(ids: Set<String>, outcome: Outcome) {
     val endedAt = now()
     val (finished, remaining) = state.value.partition { it.id in ids }
-    val kept =
-      recentState.value.filter { it.id !in ids && it.endedAt.isAfter(endedAt.minus(KEEP_RECENT)) }
-    val recent = finished.map { RecentAlarm(it.id, it.scheduledAt, it.label, outcome, endedAt) } + kept
+    val added = finished.map {
+      // The app may only notice a skipped alarm the next time it opens.
+      val ended = if (outcome == Outcome.Skipped) it.nextRing else endedAt
+      RecentAlarm(it.id, it.scheduledAt, it.label, outcome, ended)
+    }
+    val recent =
+      (added + recentState.value.filter { it.id !in ids })
+        .filter { it.endedAt.isAfter(endedAt.minus(KEEP_RECENT)) }
+        .sortedByDescending { it.endedAt }
     // Record the outcome first so that a failure can never lose the alarm from both lists.
     recentStore.write(recent)
     recentState.value = recent
@@ -313,13 +422,14 @@ class Alarms internal constructor(
   }
 
   private fun update(alarms: List<Alarm>, pending: Collection<Alarm> = registering.values) {
-    val sorted = alarms.sortedBy { it.nextRing }
+    val sorted = alarms.sortedWith(LIST_ORDER)
     store.write(sorted, pending)
     state.value = sorted
   }
 
   private companion object {
     const val USER = "user"
+    val LIST_ORDER = compareBy<Alarm>({ !it.enabled }, { it.nextRing })
     val SNOOZE: Duration = Duration.ofMinutes(10)
     val KEEP_RECENT: Duration = Duration.ofDays(7)
   }

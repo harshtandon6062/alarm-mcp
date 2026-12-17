@@ -28,6 +28,8 @@ class StoredAlarmsTest {
       override fun schedule(alarm: Alarm) {
         rings[alarm.id] = alarm.nextRing
       }
+      override fun scheduleSkip(alarm: Alarm) = Unit
+      override fun cancel(id: String) = Unit
     }
     return Alarms(
       AlarmStore(directory),

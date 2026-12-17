@@ -29,6 +29,8 @@ class AlarmDeliveryTest {
     val scheduler = object : AlarmScheduler {
       override fun canScheduleExactAlarms() = true
       override fun schedule(alarm: Alarm) = register(alarm)
+      override fun scheduleSkip(alarm: Alarm) = Unit
+      override fun cancel(id: String) = Unit
     }
     return Alarms(AlarmStore(directory), RecentStore(directory), scheduler, ReceiptStore(directory)) { now }
   }

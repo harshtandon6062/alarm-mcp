@@ -12,6 +12,8 @@ data class Alarm(
   val createdBy: String = "user",
   val appliedAt: Instant? = null,
   val snoozedUntil: Instant? = null,
+  /** Only the person turns an alarm off or on. A disabled alarm does not ring. */
+  val enabled: Boolean = true,
   /** Goes up by one whenever the person or an assistant changes the alarm. A snooze does not count. */
   val revision: Int = 1,
   /** An assistant's grant ID, or "user" for a change made in the app, like the other authors. */

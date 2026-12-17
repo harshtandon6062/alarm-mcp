@@ -33,6 +33,7 @@ internal class AlarmStore(directory: File) {
         appliedAt = appliedAt,
         snoozedUntil =
           if (item.has("snoozedUntil")) Instant.ofEpochMilli(item.getLong("snoozedUntil")) else null,
+        enabled = item.optBoolean("enabled", true),
         revision = item.optInt("revision", 1),
         lastModifiedBy = item.optString("lastModifiedBy", createdBy),
         lastModifiedAt =
@@ -58,6 +59,7 @@ internal class AlarmStore(directory: File) {
           .put("createdBy", alarm.createdBy)
           .put("appliedAt", alarm.appliedAt?.toString())
           .putOpt("snoozedUntil", alarm.snoozedUntil?.toEpochMilli())
+          .put("enabled", alarm.enabled)
           .put("revision", alarm.revision)
           .put("lastModifiedBy", alarm.lastModifiedBy)
           .put("lastModifiedAt", alarm.lastModifiedAt.toString())
