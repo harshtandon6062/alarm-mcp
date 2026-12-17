@@ -206,7 +206,10 @@ class ControlAlarmsTest {
       composeRule.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
       // Android may wait up to ten minutes to deliver a silent broadcast.
       phone.moveClockTo(later.plus(11, ChronoUnit.MINUTES))
-      phone.waitUntil("Android reports the second alarm") { alarms.recent.value.size == 2 }
+      // The outcome is recorded before the alarm leaves the list, so wait for both.
+      phone.waitUntil("Android reports the second alarm") {
+        alarms.recent.value.size == 2 && alarms.current.value.isEmpty()
+      }
 
       assertEquals(listOf("Station", "Airport"), alarms.recent.value.map { it.label })
       assertTrue(alarms.recent.value.all { it.outcome == Outcome.Skipped })

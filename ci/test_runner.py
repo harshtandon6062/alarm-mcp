@@ -40,7 +40,7 @@ class RunnerTest(unittest.TestCase):
                 raise RuntimeError('private')
         output = io.StringIO()
         with patch.dict(os.environ, GITHUB_STEP_SUMMARY=''), patch.object(runner, 'diagnostics'), \
-                patch.object(runner, 'adb', side_effect=['device', 'true']), contextlib.redirect_stdout(output):
+                patch.object(runner, 'adb', side_effect=['device', 'RUNNING_UNLOCKED']), contextlib.redirect_stdout(output):
             with self.assertRaisesRegex(RuntimeError, 'Incomplete'):
                 runner.exercise([(runner.DELIVERY, runner.LAST), (runner.ASSISTANT, 'blocked'),
                                  ('Other', 'independent')], execute)
@@ -61,6 +61,18 @@ class RunnerTest(unittest.TestCase):
         not_ready = runner.sp.CalledProcessError(1, 'adb')
         with patch.object(runner, 'adb', side_effect=[not_ready, '', '1']):
             self.assertEqual([runner.booted(), runner.booted(), runner.booted()], [False, False, True])
+
+    def test_the_device_counts_as_usable_only_when_online_and_unlocked(self):
+        refused = runner.sp.CalledProcessError(255, 'adb')
+        cases = [(['device', 'RUNNING_UNLOCKED'], True),
+                 (['device', 'RUNNING_LOCKED', 'false'], False),
+                 (['device', refused, 'true'], True),
+                 (['device', refused, refused], False),
+                 (['offline'], False),
+                 ([runner.sp.TimeoutExpired('adb', 30)], False)]
+        for replies, expected in cases:
+            with patch.object(runner, 'adb', side_effect=replies):
+                self.assertEqual(runner.usable(), expected, replies)
 
     def test_diagnostics_reach_the_job_log(self):
         with tempfile.TemporaryDirectory() as tmp:

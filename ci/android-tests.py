@@ -155,7 +155,7 @@ def exercise(cases, execute):
                 failures.append('FAIL ' + key + ' ' + type(error).__name__)
                 print(failures[-1])
                 diagnostics()
-                if adb('get-state') != 'device' or adb('shell', 'cmd', 'user', 'is-user-unlocked', '0') != 'true':
+                if not usable():
                     raise RuntimeError('Device offline or locked') from None
                 continue
             passed.add((name, method))
@@ -168,6 +168,25 @@ def exercise(cases, execute):
                 print('\n```\n' + report + '\n```', file=out)
     if failures or not cases:
         raise RuntimeError('Incomplete instrumentation suite')
+
+
+def usable():
+    # API 36 has no `cmd user is-user-unlocked`, so ask the activity manager and fall back to
+    # the property Android sets once the first user's encrypted storage is unlocked.
+    try:
+        if adb('get-state') != 'device':
+            return False
+    except sp.SubprocessError:
+        return False
+    try:
+        if 'RUNNING_UNLOCKED' in adb('shell', 'am', 'get-started-user-state', '0'):
+            return True
+    except sp.CalledProcessError:
+        pass
+    try:
+        return adb('shell', 'getprop', 'sys.user.0.ce_available') == 'true'
+    except sp.CalledProcessError:
+        return False
 
 
 def booted():
