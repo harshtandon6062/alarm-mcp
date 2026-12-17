@@ -118,7 +118,7 @@ export class Pairing extends DurableObject {
   allow(installation, id) {
     this.cleanup();
     return this.sql.exec(
-      "UPDATE phones SET status='approved' WHERE installation=? AND request_id=? AND status='pending'",
+      "UPDATE phones SET status='approved' WHERE installation=? AND request_id=? AND status IN ('pending','approved')",
       installation,
       id,
     ).rowsWritten;
