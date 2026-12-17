@@ -95,6 +95,20 @@ class PairingScreenTest {
   }
 
   @Test
+  fun anUnconfirmedAllowCanStillBeCancelled() {
+    openApprovalPrompt()
+    worker.dropAllow = true
+    compose.onNodeWithText("Allow").performClick()
+
+    waitFor("Claude may already have access")
+    compose.onNodeWithText("Allow").assertIsEnabled()
+    compose.onNodeWithText("Cancel").assertIsEnabled().performClick()
+
+    waitFor("Connection cancelled.")
+    assertEquals(listOf("cancelled"), worker.decisions)
+  }
+
+  @Test
   fun cancellingLeavesClaudeUnconnected() {
     openApprovalPrompt()
 
