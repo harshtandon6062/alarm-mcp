@@ -11,6 +11,7 @@ import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
+import java.time.temporal.ChronoUnit
 import java.util.Locale
 
 /** The time in the phone's zone and its 12- or 24-hour format. */
@@ -31,11 +32,15 @@ internal fun dayAndDate(date: LocalDate, clock: PhoneClock): String {
 }
 
 /**
- * The days, hours and minutes until an alarm. A started minute counts in full, so an alarm at 7:00
- * is one hour away for as long as the clock shows 6:00.
+ * The days, hours and minutes between the times the clock shows now and at the alarm, so an alarm at
+ * 7:00 is one hour away for as long as the clock shows 6:00. A snoozed alarm can ring partway
+ * through a minute. It is one minute away until it rings.
  */
 internal fun timeUntil(alarmAt: Instant, now: Instant): String {
-  val minutes = Duration.between(now, alarmAt).plusMinutes(1).minusNanos(1).toMinutes()
+  val minutes =
+    Duration.between(now.truncatedTo(ChronoUnit.MINUTES), alarmAt.truncatedTo(ChronoUnit.MINUTES))
+      .toMinutes()
+      .coerceAtLeast(1)
   val parts =
     listOf(
         Measure(minutes / (24 * 60), MeasureUnit.DAY),

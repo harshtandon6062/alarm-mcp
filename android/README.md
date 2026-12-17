@@ -30,7 +30,7 @@ Sound and vibration were read from Android's player and vibrator state, not hear
 
 ## Ringing, snooze and missed alarms (#10)
 
-Alarms that ring together share one sound, dark screen and notification. `RingingTest` creates them as assistant requests, which is the only way to add a label until #8. It moves the emulator's clock to reach each snooze. The timeout test waits ten real minutes.
+Alarms that ring together share one sound, dark screen and notification. `RingingTest` creates them as assistant requests to check that their receipts never change. It moves the emulator's clock to reach each snooze. The timeout test waits ten real minutes.
 
 | Behaviour | Result |
 | --- | --- |
@@ -84,8 +84,14 @@ The editor opens on the clock dial. Tests that type a time first select "Switch 
 | Same ringing instant after a zone change, with the list or editor open | `changingThePhoneZoneMovesTheLocalTimeAndKeepsTheRingingInstant`, `anEditorLeftOpenAcrossAZoneChangeKeepsTheRingingInstant` |
 | Edit, cancel, and recreate the screen mid-edit | `tappingAnAlarmEditsItInPlace`, `cancellingLeavesAnAlarmAsItWas`, `anUnsavedAlarmSurvivesTheScreenBeingRecreated` |
 | A repeated assistant request leaves a manual edit alone | `aRepeatedRequestDoesNotUndoAManualEdit` |
+| Order, time and countdown of a snoozed alarm use its next ring | `aSnoozedAlarmIsListedAndCountedDownByItsNextRing` |
+| Editing a snoozed alarm starts at its next ring and ends the snooze | `renamingASnoozedAlarmKeepsItsNextRingAndEndsTheSnooze`, `aNewTimeForASnoozedAlarmReplacesTheSnooze`, `EditTest#editingEndsTheSnoozeAndKeepsTheRequestThatCreatedTheAlarm` |
+| An open, untouched editor follows an alarm that rings and is snoozed | `anUntouchedEditorFollowsAnAlarmThatRingsAndIsSnoozed` |
+| An edit Android refuses says so and leaves the alarm and its snooze as they were | `anEditAndroidRefusesSaysSoAndLeavesTheAlarmSet`, `EditTest#anEditAndroidRefusesLeavesTheAlarmAndItsSnoozeAsTheyWere` |
 
-On 16 December 2026 both debug APKs built and `lintDebug` reported no errors. These device tests have not run yet. The other device tests have not been repeated since the editor changed.
+`EditTest` uses private storage and a controlled clock and scheduler, like `SnoozeTest`. `anEditAndroidRefusesSaysSoAndLeavesTheAlarmSet` instead fills Android's limit on registered alarms, then cancels the extra ones.
+
+These device tests have not run yet. The other device tests have not been repeated since the editor changed and #10 was merged.
 
 ## Remote alarms
 

@@ -45,7 +45,7 @@ fun AlarmListScreen(
   val snackbars = remember { SnackbarHostState() }
   if (saved != null) {
     val text =
-      stringResource(R.string.alarm_set, remember(saved) { timeUntil(saved.scheduledAt, Instant.now()) })
+      stringResource(R.string.alarm_set, remember(saved) { timeUntil(saved.nextRing, Instant.now()) })
     LaunchedEffect(saved) {
       snackbars.showSnackbar(text)
       onSavedShown()
@@ -91,10 +91,10 @@ fun AlarmListScreen(
           }
         }
       }
-      alarms.firstOrNull { it.scheduledAt.isAfter(clock.now) }?.let { next ->
+      alarms.firstOrNull { it.nextRing.isAfter(clock.now) }?.let { next ->
         item {
           Text(
-            stringResource(R.string.next_alarm, timeUntil(next.scheduledAt, clock.now)),
+            stringResource(R.string.next_alarm, timeUntil(next.nextRing, clock.now)),
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
             style = MaterialTheme.typography.titleMedium,
           )

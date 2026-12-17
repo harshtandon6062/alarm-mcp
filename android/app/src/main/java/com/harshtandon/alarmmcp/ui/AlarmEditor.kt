@@ -69,7 +69,7 @@ fun AlarmEditor(
 ) {
   val clock by rememberPhoneClock()
   val start = remember {
-    alarm?.scheduledAt?.toLocalMinute(clock.zone)
+    alarm?.nextRing?.toLocalMinute(clock.zone)
       ?: clock.now.toLocalMinute(clock.zone).plusHours(1)
   }
   val timeState =
@@ -89,24 +89,30 @@ fun AlarmEditor(
   val date = chosenDate ?: nextDateFor(time, currentDate, clock)
   // An untouched time keeps its exact instant, even when the clock shows that time twice in a night.
   val ringsAt =
-    alarm?.scheduledAt?.takeIf { it.toLocalMinute(clock.zone) == date.atTime(time) }
+    alarm?.nextRing?.takeIf { it.toLocalMinute(clock.zone) == date.atTime(time) }
       ?: date.atTime(time).atZone(clock.zone).toInstant()
   val inFuture = ringsAt.isAfter(clock.now)
   val trimmedLabel = label.trim()
   val labelFits = trimmedLabel.codePointCount(0, trimmedLabel.length) <= Alarm.MAX_LABEL_LENGTH
 
-  // After a zone change, show an untouched alarm at its new local time so saving does not move it.
+  // After a zone change or a snooze, show an untouched alarm's next ring so saving does not move it.
   var shownZone by rememberSaveable { mutableStateOf(clock.zone.id) }
-  LaunchedEffect(clock.zone) {
-    if (shownZone == clock.zone.id) return@LaunchedEffect
-    if (alarm != null && alarm.scheduledAt.toLocalMinute(ZoneId.of(shownZone)) == date.atTime(time)) {
-      val local = alarm.scheduledAt.toLocalMinute(clock.zone)
+  var shownRing by rememberSaveable { mutableStateOf(alarm?.nextRing) }
+  LaunchedEffect(clock.zone, alarm?.nextRing) {
+    val nextRing = alarm?.nextRing
+    if (shownZone == clock.zone.id && shownRing == nextRing) return@LaunchedEffect
+    // The date moves on by itself once the time has passed, so compare what the person chose.
+    val untouched =
+      (chosenDate ?: currentDate)?.atTime(time) == shownRing?.toLocalMinute(ZoneId.of(shownZone))
+    if (nextRing != null && untouched) {
+      val local = nextRing.toLocalMinute(clock.zone)
       timeState.hour = local.hour
       timeState.minute = local.minute
       currentDate = local.toLocalDate()
       chosenDate = null
     }
     shownZone = clock.zone.id
+    shownRing = nextRing
   }
 
   Dialog(
