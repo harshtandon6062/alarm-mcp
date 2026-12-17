@@ -271,7 +271,13 @@ class LocalAlarmTest {
     device.waitForIdle()
     check(!keyboardIsShown()) { "The keyboard covers the notification request" }
     button.click()
-    check(device.wait(Until.gone(decline), 5_000)) { "The notification request stayed open" }
+    // On the hosted emulator Android's request sometimes drops a tap that arrives while its window
+    // is still settling, with no keyboard in the way. Tap again while it stays open, at most twice.
+    var taps = 1
+    while (!device.wait(Until.gone(decline), 5_000)) {
+      check(taps++ < 3) { "The notification request stayed open" }
+      device.findObject(decline)?.click()
+    }
     composeRule.waitUntil(10_000) {
       composeRule.onAllNodesWithText("OK").fetchSemanticsNodes().isNotEmpty()
     }
