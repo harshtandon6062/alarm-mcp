@@ -115,7 +115,8 @@ class RingingTest {
     phone.lock()
     ringTogether("Airport")
 
-    for (button in listOf(KeyEvent.KEYCODE_VOLUME_DOWN, KeyEvent.KEYCODE_VOLUME_UP)) {
+    listOf(KeyEvent.KEYCODE_VOLUME_DOWN, KeyEvent.KEYCODE_VOLUME_UP).forEachIndexed { round, button ->
+      if (round > 0) phone.moveClockTo(nextRing().minusSeconds(3))
       phone.waitForText("Airport", 20_000)
       phone.waitUntil("the alarm sound plays") { phone.alarmSoundsPlaying() > 0 }
       val before = Instant.now()
@@ -123,7 +124,6 @@ class RingingTest {
 
       phone.waitUntil("the alarm sound stops") { phone.alarmSoundsPlaying() == 0 }
       assertFalse("Snoozed for under ten minutes", nextRing().isBefore(before.plusSeconds(600)))
-      phone.moveClockTo(nextRing().minusSeconds(3))
     }
   }
 
