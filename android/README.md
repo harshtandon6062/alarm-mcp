@@ -41,12 +41,28 @@ Alarms that ring together share one sound, dark screen and notification. `Ringin
 | Keep ringing with the controls available after Back | Pass |
 | Snooze all and Dismiss all from the notification over another app | Pass |
 | Keep the ringing screen dark in light appearance | Pass |
-| Stop after ten unattended minutes and post a missed-alarm notification for each | Pass on the build before the label order fix, rerun pending |
+| Stop after ten unattended minutes and post a missed-alarm notification for each | Pass |
 | Leave request receipts unchanged after a snooze, dismissal or miss | Pass |
+| Keep a snooze and its receipt after a restart, without registering the alarm again | Pass |
+| Snooze an alarm whose registration was interrupted before it rang | Pass |
+| Keep an alarm unsnoozed when Android rejects its next ring, and still snooze the others | Pass |
 
-Run on 16 December 2026 on the API 36 software emulator. All but the timeout passed on the build that keeps labels in list order. The host crashed before the timeout test was repeated on it. The tests for group labels, snoozing, volume buttons and notification snoozing failed before their part of the change. The Back, dark screen and receipt checks never failed, and the timeout test was not run without the timeout.
+Run on 17 December 2026 at `d11100a`, which includes milestone 1, on the API 36 software emulator. `SnoozeTest` covers the last three rows with private storage and a controlled clock and scheduler. It simulates a restart by reopening the saved state.
 
-A snooze lasts ten minutes from the moment it is chosen. Volume buttons snooze only while the ringing screen is showing. If exact alarm access is withdrawn, Snooze leaves the alarm ringing because it could not ring again on time.
+| Suite | Passed |
+| --- | ---: |
+| SnoozeTest | 3 of 3 |
+| RingingTest, including ten real minutes unattended | 8 of 8 |
+| AlarmDeliveryTest | 8 of 8 |
+| DeliveryTest | 9 of 9 |
+| LocalAlarmTest | 8 of 8 |
+| ApprovalTest and ConnectAssistantTest | 3 of 3 |
+
+All 39 ran in one session from 10:36:43 to 10:54:34 IST, with host audio disabled and the charger connected. Package temperature peaked at 98 °C and available memory fell to 7.23 GiB. The only kernel message was a single KVM `Unhandled WRMSR` at boot. `lintDebug` reported no errors.
+
+The tests for group labels, snoozing, volume buttons, notification snoozing and a rejected snooze failed before their part of the change. `LocalAlarmTest#anAlarmStillRingsWhenAnotherRegistrationFailsOnRestart` failed after the plain merge with milestone 1 and passed once the service rang every alarm the receiver confirmed. The Back, dark screen, receipt, restart and interrupted registration checks never failed, and the timeout test was not run without the timeout.
+
+A snooze lasts ten minutes from the moment it is chosen. Volume buttons snooze only while the ringing screen is showing. If exact alarm access is withdrawn or Android rejects the next ring, Snooze leaves that alarm ringing because it could not ring again on time. The ringing service handling a partly snoozed group has not been tested.
 
 Completed and missed alarms are saved on the phone with only their ID, time, label and outcome. Entries older than seven days are removed when the next alarm ends. Nothing shows them until #12. Restoring snoozes after a reboot is tracked in #11. A physical phone has not been tested.
 
