@@ -17,7 +17,11 @@ test("only an allowed request can repair a missing phone grant before token exch
   const request = await pending("160002", cancelled.key);
   assert.equal((await request.decide("allow")).status, 500);
   assert.equal((await phone(request.key, "fetch")).status, 401);
+  const register = () =>
+    phone(request.key, "register", { token: "local-device" });
+  assert.equal((await register()).status, 401);
   const client = await exchange(request);
+  assert.equal((await register()).status, 200);
   assert.equal(
     (await initialize(client.access_token))._meta.grant_id,
     request.request_id,
