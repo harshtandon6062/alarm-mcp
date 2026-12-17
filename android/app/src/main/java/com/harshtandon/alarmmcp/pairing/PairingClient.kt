@@ -79,6 +79,8 @@ internal class PairingClient(
     grant.matches(Regex("[a-f0-9-]{36}")) && File(approvals, grant).isFile
 
   fun register(token: String) {
+    // The last local approval may have been cancelled while Firebase supplied the token.
+    if (!paired()) return
     post("register", JSONObject().put("token", token))
   }
 

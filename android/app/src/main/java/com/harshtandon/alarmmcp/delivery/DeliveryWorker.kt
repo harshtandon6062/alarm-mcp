@@ -38,6 +38,7 @@ class DeliveryWorker(context: Context, parameters: WorkerParameters) : Worker(co
         val token = Tasks.await(messaging.token, 5, TimeUnit.SECONDS)
         attempt { phone.register(token) }
       }
+      if (!phone.paired()) return Result.success()
     }
     // One receipt that cannot be sent must not block the others or new requests.
     fun send(receipt: Receipt) = attempt {

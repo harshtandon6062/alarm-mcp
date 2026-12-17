@@ -177,7 +177,6 @@ const server = createServer(async (req, res) => {
       return res.end();
     }
     console.log("Phone request", response.status);
-    res.writeHead(response.status);
     const text = await response.text();
     if (
       req.url === "/phone/fetch" &&
@@ -187,6 +186,7 @@ const server = createServer(async (req, res) => {
       if (batch && JSON.parse(text).commands.length !== 2) throw Error();
       delivery = text;
     }
+    res.writeHead(response.status);
     if (
       req.url === "/phone/ack" &&
       recovering &&
