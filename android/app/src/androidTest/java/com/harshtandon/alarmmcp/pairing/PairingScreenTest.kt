@@ -109,6 +109,25 @@ class PairingScreenTest {
   }
 
   @Test
+  fun aLostAllowReplyCanBeRetriedAfterRestoringTheScreen() {
+    val restoration = StateRestorationTester(compose)
+    restoration.setContent { Screen() }
+    enterCode()
+    worker.loseAllowReply = true
+    compose.onNodeWithText("Allow").performClick()
+    waitFor("Claude may already have access")
+
+    restoration.emulateSavedInstanceStateRestore()
+
+    waitFor("Claude may already have access")
+    worker.loseAllowReply = false
+    compose.onNodeWithText("Allow").performClick()
+    waitFor("Claude is approved")
+    assertEquals(1, worker.codes.size)
+    assertEquals(listOf("approved", "approved"), worker.decisions)
+  }
+
+  @Test
   fun cancellingLeavesClaudeUnconnected() {
     openApprovalPrompt()
 
@@ -123,6 +142,10 @@ class PairingScreenTest {
 
   private fun openApprovalPrompt() {
     open()
+    enterCode()
+  }
+
+  private fun enterCode() {
     generateCode()
     worker.codeEntered = true
     compose.onNodeWithText("Check for request").performScrollTo().performClick()

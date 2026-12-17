@@ -73,8 +73,9 @@ fun PairingScreen(
   var code by rememberSaveable { mutableStateOf<String?>(null) }
   var expiresAt by rememberSaveable { mutableLongStateOf(0) }
   var secondsLeft by remember { mutableLongStateOf(0) }
-  var approval by remember(client) { mutableStateOf<Approval?>(null) }
-  var message by remember(client) { mutableStateOf("") }
+  var approval by rememberSaveable { mutableStateOf<Approval?>(null) }
+  var message by rememberSaveable { mutableStateOf("") }
+  var allowUnconfirmed by rememberSaveable { mutableStateOf(false) }
   var busy by remember(client) { mutableStateOf(false) }
   var approved by rememberSaveable { mutableStateOf(false) }
 
@@ -88,9 +89,14 @@ fun PairingScreen(
       } catch (cancelled: CancellationException) {
         throw cancelled
       } catch (_: Exception) {
-        approval = null
-        code = null
-        message = "Couldn’t verify the connection. Check your network and generate a new code."
+        // Keep both choices for a pending request. Expiry may have cleared it during the call.
+        if (allowUnconfirmed) return@launch
+        if (approval != null) {
+          message = "Couldn’t confirm cancellation. Check your network and try again."
+        } else if (message.isEmpty()) {
+          code = null
+          message = "Couldn’t verify the connection. Check your network and generate a new code."
+        }
       } finally {
         busy = false
       }
@@ -107,7 +113,11 @@ fun PairingScreen(
       // The Worker drops the code and any request made with it at the same time.
       code = null
       approval = null
-      message = "This code has expired. Generate a new one."
+      message = if (allowUnconfirmed) {
+        "This code has expired. Claude may already have access. Check the connection in Claude."
+      } else {
+        "This code has expired. Generate a new one."
+      }
     }
   }
 
@@ -125,6 +135,7 @@ fun PairingScreen(
       }
       pending != null -> ApprovalPrompt(pending.assistant, busy) { allow ->
         submit {
+          if (allow) allowUnconfirmed = true
           try {
             withContext(Dispatchers.IO) { client.decide(pending, allow) }
           } finally {
@@ -134,7 +145,8 @@ fun PairingScreen(
           approval = null
           code = null
           approved = allow
-          if (!allow) message = "Connection cancelled."
+          allowUnconfirmed = false
+          message = if (allow) "" else "Connection cancelled."
         }
       }
       else -> {
@@ -152,13 +164,16 @@ fun PairingScreen(
           Text("3. Come back and check for Claude’s request. Nothing is shared until you allow it.")
           Button(enabled = !busy, onClick = {
             submit {
-              approval = withContext(Dispatchers.IO) { client.pending() }
+              val request = withContext(Dispatchers.IO) { client.pending() }
+              if (code == null) return@submit
+              approval = request
               if (approval == null) message = "No request yet. Enter the code in Claude, then check again."
             }
           }) { Text("Check for request") }
         }
         Button(enabled = !busy, onClick = {
           code = null
+          allowUnconfirmed = false
           submit {
             // Counting from before the request never shows a code that has already expired.
             val requestedAt = elapsedMillis()
@@ -171,7 +186,12 @@ fun PairingScreen(
         if (code != null) Text("A new code replaces this one.")
       }
     }
-    if (message.isNotEmpty()) Text(message)
+    if (allowUnconfirmed && approval != null && !busy) {
+      Text(
+        "Couldn’t confirm your choice. Claude may already have access. " +
+          "Try Allow again, or Cancel if the request is still pending."
+      )
+    } else if (message.isNotEmpty()) Text(message)
     if (busy) Text("Contacting Agent Alarm…")
     TextButton(enabled = !busy, onClick = onDone) { Text(if (approved) "Done" else "Back") }
   }

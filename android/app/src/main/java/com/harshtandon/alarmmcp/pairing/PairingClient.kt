@@ -2,13 +2,14 @@ package com.harshtandon.alarmmcp.pairing
 
 import java.io.File
 import java.io.IOException
+import java.io.Serializable
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.SecureRandom
 import java.util.Base64
 import org.json.JSONObject
 
-internal data class Approval(val assistant: String, val requestId: String)
+internal data class Approval(val assistant: String, val requestId: String) : Serializable
 
 // Blocking calls. Use Dispatchers.IO and the application's noBackupFilesDir.
 internal class PairingClient(private val origin: String, private val directory: File) {

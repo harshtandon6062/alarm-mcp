@@ -25,6 +25,7 @@ internal class StubWorker : AutoCloseable {
 
   // The local delivery driver also returns 503 when Allow never reaches the Worker.
   @Volatile var dropAllow = false
+  @Volatile var loseAllowReply = false
 
   private val server = ServerSocket(8787, 50, InetAddress.getByName("127.0.0.1"))
 
@@ -54,13 +55,15 @@ internal class StubWorker : AutoCloseable {
     val body = CharArray(length)
     var read = 0
     while (read < length) read += input.read(body, read, length - read)
-    if (path == "/phone/allow" && dropAllow) {
+    val json = JSONObject(String(body))
+    if (path == "/phone/allow" && (dropAllow || loseAllowReply)) {
+      if (loseAllowReply) decide(json, "approved")
       socket.getOutputStream().write(
         "HTTP/1.1 503 Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n".toByteArray()
       )
       return
     }
-    val reply = reply(path, JSONObject(String(body))).toString()
+    val reply = reply(path, json).toString()
     socket.getOutputStream().apply {
       write(
         ("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\n" +
