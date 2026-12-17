@@ -1,6 +1,14 @@
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { connect, rpc, phone, secret, dispose, restart } from "./client.js";
+import {
+  connect,
+  rpc,
+  phone,
+  share,
+  secret,
+  dispose,
+  restart,
+} from "./client.js";
 
 after(dispose);
 
@@ -28,7 +36,7 @@ test("Claude reads the phone's latest alarms with their revisions, authors and s
   const client = await connect("130001");
   const before = Date.now();
   assert.equal(
-    (await phone(client.key, "sync", { version: 1, alarms: [airport] })).status,
+    (await share(client, { version: 1, alarms: [airport] })).status,
     200,
   );
   const { synced_at, ...rest } = await list(client);
@@ -40,10 +48,10 @@ test("Claude reads the phone's latest alarms with their revisions, authors and s
 
 test("a delayed older copy never replaces the current list", async () => {
   const client = await connect("130002");
-  await phone(client.key, "sync", { version: 2, alarms: [] });
+  await share(client, { version: 2, alarms: [] });
   const current = await list(client);
   assert.equal(
-    (await phone(client.key, "sync", { version: 1, alarms: [airport] })).status,
+    (await share(client, { version: 1, alarms: [airport] })).status,
     200,
   );
   assert.deepEqual(await list(client), current);
@@ -54,7 +62,7 @@ test("only a well-formed list from the paired phone is kept, without Recent or o
   const extra = { ...airport, label: undefined, outcome: "Missed" };
   assert.equal(
     (
-      await phone(client.key, "sync", {
+      await share(client, {
         version: 1,
         alarms: [extra],
         recent: [airport],
@@ -78,7 +86,7 @@ test("only a well-formed list from the paired phone is kept, without Recent or o
     { version: 2, alarms: [{ ...airport, label: "a".repeat(101) }] },
     { version: 2, alarms: [{ ...airport, scheduled_at: "tomorrow" }] },
   ])
-    assert.equal((await phone(client.key, "sync", bad)).status, 400);
+    assert.equal((await share(client, bad)).status, 400);
   assert.equal(
     (await phone(secret(), "sync", { version: 2, alarms: [] })).status,
     401,
@@ -118,7 +126,7 @@ const applied = ({ request_id, alarm_id }) => ({
 
 test("a confirmed change missing from the list makes it outdated until the phone sends a newer one", async () => {
   const client = await connect("130004");
-  await phone(client.key, "sync", { version: 1, alarms: [] });
+  await share(client, { version: 1, alarms: [] });
   const result = set(client);
   const command = await fetchOne(client);
   assert.ok(!("warning" in (await list(client))));
@@ -130,7 +138,7 @@ test("a confirmed change missing from the list makes it outdated until the phone
   assert.equal(outdated.request.status, "confirmed");
 
   // The person already dismissed it, so a current list does not have it either.
-  await phone(client.key, "sync", { version: 2, alarms: [] });
+  await share(client, { version: 2, alarms: [] });
   const current = await list(client, { request_id: command.request_id });
   assert.deepEqual(current.alarms, []);
   assert.ok(!("warning" in current));
@@ -142,7 +150,7 @@ test(
   { skip: !process.env.REAL_TIME },
   async () => {
     const client = await connect("130005");
-    await phone(client.key, "sync", { version: 1, alarms: [airport] });
+    await share(client, { version: 1, alarms: [airport] });
     const fresh = await list(client);
     assert.ok(!("warning" in fresh));
     await new Promise((resolve) => setTimeout(resolve, 61000));
@@ -159,7 +167,7 @@ test("assistants on one phone share its list but not each other's requests", asy
   const command = await fetchOne(owner);
   await phone(owner.key, "ack", applied(command));
   await result;
-  await phone(owner.key, "sync", { version: 1, alarms: [airport] });
+  await share(owner, { version: 1, alarms: [airport] });
   await restart();
   const { request_id } = command;
   const { request, ...shared } = await list(owner, { request_id });
@@ -181,7 +189,7 @@ test("a request missing from a current list stays unconfirmed rather than failed
   const client = await connect("130009");
   const result = set(client);
   const { request_id, alarm_id } = await fetchOne(client);
-  await phone(client.key, "sync", { version: 1, alarms: [] });
+  await share(client, { version: 1, alarms: [] });
   await result;
   const { alarms, warning, request } = await list(client, { request_id });
   assert.deepEqual(alarms, []);
@@ -209,7 +217,7 @@ test(
     const late = applied(command);
     await result;
     await new Promise((resolve) => setTimeout(resolve, due - Date.now() + 50));
-    await phone(client.key, "sync", { version: 1, alarms: [] });
+    await share(client, { version: 1, alarms: [] });
     const { request_id } = command;
     const expired = await list(client, { request_id });
     assert.deepEqual(expired.alarms, []);
@@ -234,14 +242,14 @@ test("the tool description explains every field and which values are a person's"
 test("a snoozed alarm shows its next ring without a new revision", async () => {
   const client = await connect("130012");
   const snoozed = { ...airport, snoozed_until: "2099-01-15T01:40:00Z" };
-  await phone(client.key, "sync", { version: 1, alarms: [airport] });
-  await phone(client.key, "sync", { version: 2, alarms: [snoozed] });
+  await share(client, { version: 1, alarms: [airport] });
+  await share(client, { version: 2, alarms: [snoozed] });
   const current = await list(client);
   assert.deepEqual(current.alarms, [snoozed]);
   assert.ok(!("warning" in current));
   assert.equal(
     (
-      await phone(client.key, "sync", {
+      await share(client, {
         version: 3,
         alarms: [{ ...airport, snoozed_until: "later" }],
       })
@@ -251,7 +259,7 @@ test("a snoozed alarm shows its next ring without a new revision", async () => {
   assert.deepEqual(await list(client), current);
 
   // An alarm that is not snoozed may leave the field out or send null.
-  await phone(client.key, "sync", {
+  await share(client, {
     version: 4,
     alarms: [{ ...airport, snoozed_until: null }, airport],
   });

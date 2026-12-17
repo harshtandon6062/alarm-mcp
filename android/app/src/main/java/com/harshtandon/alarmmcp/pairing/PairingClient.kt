@@ -85,7 +85,8 @@ internal class PairingClient(
     post("register", JSONObject().put("token", token))
   }
 
-  fun fetch() = post("fetch").getJSONArray("commands")
+  /** Waiting requests as `commands`, and the Worker's time as `as_of`. */
+  fun fetch() = post("fetch")
 
   fun acknowledge(result: JSONObject) {
     post("ack", result)

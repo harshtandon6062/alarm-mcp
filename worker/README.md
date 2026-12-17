@@ -111,15 +111,32 @@ After the milestone 1 fixes on 17 December, `npm test` passed 49 checks and skip
 
 ### Current alarms (#13)
 
-The phone posts its whole current list to `/phone/sync` as `{"version":3,"alarms":[…]}`, using the alarm fields in the [command examples](../docs/command-examples.md). It numbers every copy, and the Worker ignores a copy older than the one it has. The Worker keeps only the latest list for an installation and drops fields it does not recognize.
+The phone posts its whole current list to `/phone/sync` as `{"version":3,"as_of":1797501360000,"alarms":[…]}`, using the alarm fields in the [command examples](../docs/command-examples.md). It numbers every copy. The Worker keeps only the latest list for an installation and drops fields it does not recognize.
 
-`list_alarms` returns that list to every assistant paired with the phone, with `synced_at` set to the time the Worker received it. `alarms` and `synced_at` are null until the first sync. The phone cannot report changes while it is offline, so the list carries a warning when either applies.
+`as_of` is the Worker's own clock. `/phone/fetch` returns it, and the phone sends it back with a copy taken afterwards. It shows how current a copy is, however long it took to arrive and whatever the phone's clock says. A copy without it, or with a time still to come, is saved but never counts as current. A late copy with a lower number does not replace the list. Its `as_of` still counts, because the saved copy was taken later.
 
-- It is at least a minute old.
-- The phone has since confirmed a change that the list does not include.
+`list_alarms` returns the list to every assistant paired with the phone, with `synced_at` set to the time the Worker received it. `alarms` and `synced_at` are null until the first sync. The saved list is fresh when all of these hold:
+
+- Its `as_of` is less than a minute old.
+- Its `as_of` is no earlier than the last time a read asked the phone for a list.
+- It includes every change the phone has confirmed, or was taken after the confirmation.
+
+A fresh list returns at once. Otherwise the Worker wakes the phone and waits up to ten seconds. If the phone answers, the call returns its list without a warning. If not, the call returns the last list with a warning. A `request_id` is looked up after the wait, so its outcome includes anything the phone confirmed meanwhile.
+
+#### Wake-ups for reads
+
+- The push is the same as for a request: the generic sync flag and nothing else.
+- A read waits for a push sent in the last ten seconds, or one being prepared, instead of sending another. Reads by several assistants share one in the same way, as does a request made while a read's push is being prepared.
+- Reads never change a request's deadline or its [planned wake-ups](#delivery-retries-18). Nothing is planned for a read, so no push follows once the call has returned.
+- Reads can send five pushes to a phone in a burst, then one every six minutes. This allowance is shared by all its assistants. FCM allows an app [20 of these pushes per phone, then one every three minutes](https://firebase.google.com/docs/cloud-messaging/throttling-and-quotas#collapsible_throttling), so reads leave room for alarm requests.
+- The call returns at once with the warning if no push can help: the allowance is used up, Google has asked us to wait, Google refused the push, or there is no push token or service account. A `Retry-After` received by a read also holds requests.
+
+A phone that does not answer and a missing token both give the saved list with a warning. A phone that has never sent a list gives null alarms. A fault in the Worker's storage still gives `temporarily_unavailable`.
 
 A snoozed alarm carries `snoozed_until`, its next ring, while `scheduled_at` and `revision` stay the same. The field is null or missing for other alarms.
 
 The list never alters a request's outcome. A request stays queued, then expired, until the phone confirms or refuses it, even if a current list lacks its alarm.
 
-On 17 December 2026 `npm run test:expiry` passed all 60 tests after merging #22, and `npm audit` found no vulnerabilities. The ten in `list.test.js` cover delayed and malformed copies, snoozed alarms, sharing between assistants on one phone, isolation between phones and a Worker restart. Two use the wall clock: one waits for a list to become a minute old, the other for a request to expire unconfirmed and then be confirmed by late proof. Wrangler's local dry run bundled the Worker. The phone side is covered by the [Android checks](../android/README.md#current-alarms-13).
+`test/refresh.test.js` covers reads of an older list on the clock described in [delivery retries](#delivery-retries-18), and `test/list.test.js` covers the list itself.
+
+On 17 December 2026 `npm run test:expiry` passed all 76 tests, and `npm audit` found no vulnerabilities. Wrangler's local dry run bundled the Worker. The phone side is covered by the [Android checks](../android/README.md#current-alarms-13). These checks used no live services.

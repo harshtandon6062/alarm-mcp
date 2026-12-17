@@ -334,6 +334,8 @@ This run covered the first retry. Later backoff intervals, fetching after a phon
 
 Once an assistant is paired, the phone sends its whole current list to the Worker after every change, when the app starts and at the end of each contact for requests. A change made offline waits for a connection. If the Worker cannot be reached, the phone tries up to five more times with growing gaps, then sends the list at the next change or contact. Recent alarms are not part of the list.
 
+When an assistant reads an old list, the [Worker wakes the phone](../worker/README.md#wake-ups-for-reads) with the same push as for a request. The phone sends saved receipts, collects waiting requests and then sends its list, even if nothing changed. Before taking any copy it gets the Worker's time from `/phone/fetch` and returns it with the copy as `as_of`. This proves that a late copy is late.
+
 Each alarm now records its revision, who last changed it and when, and who last chose its time. Alarms saved by earlier builds load with revision 1 and their creator as the author.
 
 A snoozed alarm also carries `snoozed_until`, its next ring. Snoozing, and restoring alarms after a restart or an access change, leaves the revision and every author and modification field alone. An edit raises the revision and records the person as its author. They become the author of the time only if the time changed. The editor shows a snoozed alarm's next ring, so saving any edit to one makes that its time and the person the author of it.
@@ -345,6 +347,7 @@ A failure to send the list never delays or undoes an alarm. Until the Worker acc
 | `DeliveryTest#claudeReadsThePhonesCurrentAlarmsAndTheirAuthors` | Claude reads the alarms and their authors |
 | `DeliveryTest#claudeSeesAnEditASnoozeAndATimeoutButNeverRecent` | An edit, a snooze and a missed alarm leaving the list reach Claude, and Recent does not |
 | `DeliveryTest#changesMadeWhileTheWorkerIsUnreachableReachClaudeLater` | Offline changes arrive through a real 30-second retry |
+| `DeliveryTest#claudeReadingAnOldListGetsThePhonesAnswerInTheSameCall` | A read of a two-minute-old list wakes the phone and returns its answer, or the old list with a warning if nothing answers |
 | `EditTest#editingRaisesTheRevisionAndRecordsWhoChangedWhat` | Revision and authors after an edit |
 | `SnoozeTest#snoozingAndRestoringAreNotChangesToTheAlarm` | Snoozing and restoring change neither |
 | `StoredAlarmsTest` | Alarms saved by earlier builds still load |
@@ -382,4 +385,19 @@ No app code changed after the failures:
 
 Available memory stayed at or above 7.5 GiB. Package temperature peaked at 98 °C. AC power stayed connected and no safety threshold triggered. The kernel journal showed one KVM `Unhandled WRMSR(0xc2)` at each boot.
 
-This used the local Worker. The list has not been checked with live Claude or on a physical phone.
+#### Emulator checks of reading an old list
+
+All 50 selected methods passed on the first run at `2718871` on 17 December 2026. That commit's debug, instrumentation and release APKs built with JDK 17, both unit tests passed, and `lintDebug` reported 0 errors and 14 warnings.
+
+| Checks | Passed |
+| --- | ---: |
+| `DeliveryTest` | 16/16 |
+| `AlarmDeliveryTest`, `SnoozeTest`, `EditTest`, `StoredAlarmsTest` | 22/22 |
+| `ApprovalTest`, `PairingScreenTest`, `ConnectAssistantTest` | 11/11 |
+| `AssistantAlarmAccessTest` | 1/1 |
+
+The session ran from 14:43:22 to 14:49:28 IST and ended when the runner finished. The five-minute pause ended cleanly. The laptop was on battery from the start because of a power cut, at 90%. The charger returned at 14:46:07. Available memory stayed at or above 7.6 GiB and package temperature peaked at 84 °C. An earlier session, from 14:26:53 to 14:27:21, stopped before any test because the charger went offline.
+
+The round trip moves the local Worker's clock forward instead of waiting two minutes. The test stands in for FCM by delivering the push itself.
+
+These checks used the local Worker. The list has not been checked with live Claude, real pushes or a physical phone.
