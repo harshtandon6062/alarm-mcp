@@ -38,6 +38,9 @@ jobs:
         run: |
           set -eu
           sudo chown "$(id -u)" /dev/kvm
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
+          printf '%s\n' "$ANDROID_HOME/cmdline-tools/latest/bin" "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          command -v sdkmanager avdmanager
           sdkmanager 'platforms;android-36' 'build-tools;36.0.0' 'emulator' 'system-images;android-36;google_apis_playstore;x86_64'
           npm ci --prefix worker
           cd android
