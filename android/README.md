@@ -579,3 +579,12 @@ Each answer is saved without the change in `updates.json` and repeated for the s
 | `DeliveryTest#claudeChangesOnlyTheRevisionItRead` | End to end through the local Worker: a stale change is refused and a fresh one confirmed with revision 3, keeping the alarm off |
 
 The new tests were written before the code they check, so the instrumentation APK first failed to compile against the old app. On 18 December 2026 the GitHub-hosted API 36 emulator ran `UpdateTest` on the merge of `f6640f4` into `dd59f35`: 8/8 passed on the first attempt ([run 50263753908](https://github.com/harshtandon6062/alarm-mcp/actions/runs/50263753908)).
+
+## The ringing screen in tests (#61)
+
+The Compose test rule draws the frames of every window in the app, the ringing screen included, and only while the test is calling the rule. The ringing tests used to wait with UiAutomator alone, so the ringing screen kept its first frame. When Android delivered two alarms due together a moment apart, the screen opened with one and never showed the other, and `RingingTest#alarmsDueTogetherShareOneSoundAndScreenAndAreDismissedTogether` timed out waiting for "Take passport". Ringing-screen waits now go through `composeRule.waitForText(phone, …)` in `ScreenWaits.kt`, which waits with `composeRule.waitUntil` around the same UiAutomator check and timeouts. No assertion changed.
+
+| Check | Commit | Result |
+| --- | --- | --- |
+| `RingingScreenUpdateTest` before the change | `dd59f35` (#59), and with #51 (#52) | Failed at line 45 both times: the second alarm never appeared ([run 50273363514](https://github.com/harshtandon6062/alarm-mcp/actions/runs/50273363514), [run 50273388049](https://github.com/harshtandon6062/alarm-mcp/actions/runs/50273388049)) |
+| `RingingScreenUpdateTest` with the change | `67a62f3` | 1/1 ([run 50282565720](https://github.com/harshtandon6062/alarm-mcp/actions/runs/50282565720)) |

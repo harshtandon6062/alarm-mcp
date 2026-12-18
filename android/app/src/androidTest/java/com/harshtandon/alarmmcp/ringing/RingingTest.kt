@@ -52,12 +52,12 @@ class RingingTest {
     phone.lock()
     ringTogether("Airport", "Take passport")
 
-    phone.waitForText("Airport")
-    phone.waitForText("Take passport")
+    composeRule.waitForText(phone, "Airport")
+    composeRule.waitForText(phone, "Take passport")
     phone.waitUntil("the alarm sound plays") { phone.alarmSoundsPlaying() > 0 }
     assertEquals("Alarms due together must share one sound", 1, phone.alarmSoundsPlaying())
 
-    phone.waitForText("Dismiss all").click()
+    composeRule.waitForText(phone, "Dismiss all").click()
 
     phone.waitUntil("the alarm sound stops") { phone.alarmSoundsPlaying() == 0 }
     assertTrue("Dismissing must not unlock the phone", phone.isLocked)
@@ -96,9 +96,9 @@ class RingingTest {
     repeat(3) { round ->
       // Moved here, not after the last snooze, so no alarm is about to ring over the PIN entry at the end.
       if (round > 0) phone.moveClockTo(nextRing().minusSeconds(3))
-      val snoozeAll = phone.waitForText("Snooze all", 20_000)
-      phone.waitForText("Airport")
-      phone.waitForText("Take passport")
+      val snoozeAll = composeRule.waitForText(phone, "Snooze all", 20_000)
+      composeRule.waitForText(phone, "Airport")
+      composeRule.waitForText(phone, "Take passport")
       val before = Instant.now()
       snoozeAll.click()
       phone.waitUntil("the alarm sound stops") { phone.alarmSoundsPlaying() == 0 }
@@ -114,7 +114,7 @@ class RingingTest {
   fun snoozedAlarmsStayInTheListWithTheirNextRing() {
     phone.lock()
     ringTogether("Airport", "Take passport")
-    phone.waitForText("Snooze all").click()
+    composeRule.waitForText(phone, "Snooze all").click()
     phone.waitUntil("the alarm sound stops") { phone.alarmSoundsPlaying() == 0 }
 
     phone.unlock()
@@ -133,7 +133,7 @@ class RingingTest {
 
     listOf(KeyEvent.KEYCODE_VOLUME_DOWN, KeyEvent.KEYCODE_VOLUME_UP).forEachIndexed { round, button ->
       if (round > 0) phone.moveClockTo(nextRing().minusSeconds(3))
-      phone.waitForText("Airport", 20_000)
+      composeRule.waitForText(phone, "Airport", 20_000)
       phone.waitUntil("the alarm sound plays") { phone.alarmSoundsPlaying() > 0 }
       val before = Instant.now()
       phone.device.pressKeyCode(button)
@@ -147,15 +147,15 @@ class RingingTest {
   fun backLeavesTheAlarmRingingWithItsControls() {
     phone.lock()
     ringTogether("Airport")
-    phone.waitForText("Airport")
+    composeRule.waitForText(phone, "Airport")
     phone.waitUntil("the alarm sound plays") { phone.alarmSoundsPlaying() > 0 }
 
     phone.device.pressBack()
 
     SystemClock.sleep(3_000)
     assertEquals(1, phone.alarmSoundsPlaying())
-    phone.waitForText("Snooze")
-    phone.waitForText("Dismiss")
+    composeRule.waitForText(phone, "Snooze")
+    composeRule.waitForText(phone, "Dismiss")
   }
 
   @Test
@@ -163,16 +163,16 @@ class RingingTest {
     phone.device.pressHome()
     ringTogether("Airport", "Take passport")
 
-    phone.waitForText("Airport, Take passport")
+    composeRule.waitForText(phone, "Airport, Take passport")
     phone.waitUntil("the alarm sound plays") { phone.alarmSoundsPlaying() > 0 }
     val before = Instant.now()
-    phone.waitForText("Snooze all").click()
+    composeRule.waitForText(phone, "Snooze all").click()
     phone.waitUntil("the alarm sound stops") { phone.alarmSoundsPlaying() == 0 }
     assertFalse("Snoozed for under ten minutes", nextRing().isBefore(before.plusSeconds(600)))
 
     phone.moveClockTo(nextRing().minusSeconds(3))
-    phone.waitForText("Airport, Take passport")
-    phone.waitForText("Dismiss all").click()
+    composeRule.waitForText(phone, "Airport, Take passport")
+    composeRule.waitForText(phone, "Dismiss all").click()
     phone.waitUntil("the alarm sound stops") { phone.alarmSoundsPlaying() == 0 }
     assertNull(context.getSystemService(AlarmManager::class.java).nextAlarmClock)
   }
@@ -203,7 +203,7 @@ class RingingTest {
     }
     phone.device.openNotification()
     try {
-      phone.waitForText("Missed alarm")
+      composeRule.waitForText(phone, "Missed alarm")
       phone.waitForTextContaining("Airport")
       phone.waitForTextContaining("Take passport")
     } finally {
@@ -217,7 +217,7 @@ class RingingTest {
     phone.shell("cmd uimode night no")
     phone.lock()
     ringTogether("Airport")
-    phone.waitForText("Airport")
+    composeRule.waitForText(phone, "Airport")
 
     val screen = InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot()
     val background = screen.getPixel(screen.width / 2, screen.height / 8)
