@@ -524,5 +524,6 @@ The alarm list and the ringing screen collect app state through `collectOnMainTh
 | --- | --- | --- |
 | `ui.ScreenStateTest` before the fix | `aea49de` | Failed at its thread check, as intended |
 | `DeliveryTest` with the fix | `d985b6c` | 17/17 |
+| Full suite with the fix | `3558b0f` | 138/139. `ScreenStateTest` and all of `DeliveryTest` passed. `RingingTest#alarmsDueTogetherShareOneSoundAndScreenAndAreDismissedTogether` failed waiting for "Airport" on the locked alarm screen; it had passed in the nine earlier full runs, so it is being checked on its own |
 
 The debug, instrumentation and `devicetest` APKs built with JDK 17, the unit tests passed and `lintDebug` reported 0 errors. `PairingScreen` still finishes its requests after `withContext(Dispatchers.IO)`, which under the test rule can also resume off the main thread. It has not failed, and this change leaves it as it is.
