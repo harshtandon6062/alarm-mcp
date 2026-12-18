@@ -272,7 +272,11 @@ test("a read shares a request's wake-up and leaves its deadline and retries alon
   assert.equal((await list(client)).warning, warning);
   assert.equal(sent.length, 1);
   await creating;
-  await skip(client.key, start + 20000 - now());
+  // The read waits ten seconds of real time. Starting it at 15 seconds ends
+  // that wait 5 seconds before the request's own retry at 30, so counting the
+  // pushes when it returns never races that retry (#49).
+  assert.ok(now() < start + 15000, "The request took too long");
+  await skip(client.key, start + 15000 - now());
   // Too long ago to wait for, so this read sends its own.
   assert.equal((await list(client)).warning, warning);
   assert.equal(sent.length, 2);
@@ -280,7 +284,7 @@ test("a read shares a request's wake-up and leaves its deadline and retries alon
     await new Promise((resolve) => setTimeout(resolve, 50));
   assert.deepEqual(
     times.map((at) => Math.round((at - start) / 5000) * 5),
-    [0, 20, 30, 90, 210],
+    [0, 15, 30, 90, 210],
   );
   const { commands } = await fetched(client);
   assert.equal(Date.parse(commands[0].deadline), deadline);
