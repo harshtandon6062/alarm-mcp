@@ -90,13 +90,16 @@ test("an edit to a creation the phone never fetched reaches the phone inside tha
     target_request_id: queued.request_id,
     next_action: "none",
   });
-  assert.deepEqual((await list(client, { request_id: queued.request_id })).request, {
-    request_id: queued.request_id,
-    alarm_id: queued.alarm_id,
-    status: "confirmed",
-    revision: 1,
-    next_action: "none",
-  });
+  assert.deepEqual(
+    (await list(client, { request_id: queued.request_id })).request,
+    {
+      request_id: queued.request_id,
+      alarm_id: queued.alarm_id,
+      status: "confirmed",
+      revision: 1,
+      next_action: "none",
+    },
+  );
   // A replay of either key returns its first outcome and sends nothing more.
   assert.deepEqual(
     await update(client, {
@@ -200,4 +203,166 @@ test("an edit cannot remove the creation's time or move it into the past", async
     scheduled_at: "2099-01-15T01:30:00Z",
     label: "Airport",
   });
+});
+
+async function fetchFor(client, found) {
+  for (let i = 0; i < 40; i++) {
+    const commands = await fetched(client);
+    if (commands.some(found)) return commands;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  assert.fail("No command");
+}
+
+test("cancelling a creation the phone never fetched withdraws its folded edit too", async () => {
+  const client = await connect("170005");
+  const queued = await set(client);
+  const target_request_id = queued.request_id;
+  const edit = await update(client, {
+    idempotency_key: "u1",
+    target_request_id,
+    changes: { label: "Taxi" },
+  });
+  const cancelled = await cancel(client, {
+    idempotency_key: "c1",
+    target_request_id,
+  });
+  assert.equal(cancelled.status, "confirmed");
+  assert.equal(cancelled.target_status, "withdrawn");
+  assert.deepEqual(
+    (await list(client, { request_id: edit.request_id })).request,
+    {
+      request_id: edit.request_id,
+      status: "withdrawn",
+      target_request_id,
+      next_action: "none",
+    },
+  );
+  assert.deepEqual(await fetched(client), []);
+});
+
+test("an edit to a creation the phone may have follows it as its own change", async () => {
+  const client = await connect("170006");
+  const queued = await set(client);
+  const target_request_id = queued.request_id;
+  const [creation] = await fetchUntil(client, 1);
+  const editing = update(client, {
+    idempotency_key: "u1",
+    target_request_id,
+    changes: { label: "Taxi" },
+  });
+  const commands = await fetchFor(
+    client,
+    (command) => command.operation === "update_alarm",
+  );
+  const edit = commands.find((command) => command.operation === "update_alarm");
+  // The creation is sent unchanged, and the edit applies after it.
+  assert.deepEqual(commands[0], creation);
+  assert.deepEqual(edit, {
+    operation: "update_alarm",
+    request_id: edit.request_id,
+    alarm_id: queued.alarm_id,
+    grant_id: await grantOf(client),
+    sequence: 2,
+    expected_revision: 1,
+    deadline: "2099-01-15T01:30:00Z",
+    changes: { label: "Taxi" },
+  });
+  await answer(client, creation, { status: "applied", revision: 1 });
+  await answer(client, edit, { status: "applied", revision: 2 });
+  assert.deepEqual(await editing, {
+    request_id: edit.request_id,
+    alarm_id: queued.alarm_id,
+    status: "confirmed",
+    revision: 2,
+    target_request_id,
+    next_action: "none",
+  });
+  // Once the creation has its outcome, the alarm itself is the thing to change.
+  assert.deepEqual(
+    await update(client, {
+      idempotency_key: "u2",
+      target_request_id,
+      changes: { label: "Cab" },
+    }),
+    {
+      status: "failed",
+      code: "request_not_pending",
+      target_request_id,
+      target_status: "confirmed",
+      next_action: "correct_input",
+    },
+  );
+});
+
+test("a cancellation drops its own assistant's unsent edit before the phone sees it", async () => {
+  const client = await connect("170007");
+  const queued = await set(client);
+  const target_request_id = queued.request_id;
+  await fetchUntil(client, 1);
+  const edit = await update(client, {
+    idempotency_key: "u1",
+    target_request_id,
+    changes: { label: "Taxi" },
+  });
+  assert.equal(edit.status, "queued");
+  const cancelling = cancel(client, {
+    idempotency_key: "c1",
+    target_request_id,
+  });
+  const commands = await fetchFor(
+    client,
+    (command) => command.operation === "cancel_alarm",
+  );
+  assert.deepEqual(
+    commands.map((command) => command.operation),
+    ["set_alarm", "cancel_alarm"],
+  );
+  const cancelled = await cancelling;
+  assert.deepEqual(
+    (await list(client, { request_id: edit.request_id })).request,
+    {
+      request_id: edit.request_id,
+      alarm_id: queued.alarm_id,
+      status: "withdrawn",
+      superseded_by: cancelled.request_id,
+      target_request_id,
+      next_action: "none",
+    },
+  );
+});
+
+test("a cancellation leaves another assistant's edit to reach the phone", async () => {
+  const client = await connect("170008");
+  const other = await connect("170009", client.key);
+  const queued = await set(client);
+  const [creation] = await fetchUntil(client, 1);
+  await answer(client, creation, { status: "applied", revision: 1 });
+  const changes = { label: "Taxi" };
+  const target = { alarm_id: queued.alarm_id, expected_revision: 1, changes };
+  const theirs = await update(other, { idempotency_key: "u1", ...target });
+  const mine = await update(client, { idempotency_key: "u2", ...target });
+  assert.equal(theirs.status, "queued");
+  assert.equal(mine.status, "queued");
+  const cancelling = cancel(client, {
+    idempotency_key: "c1",
+    alarm_id: queued.alarm_id,
+    expected_revision: 1,
+  });
+  const commands = await fetchFor(
+    client,
+    (command) => command.operation === "cancel_alarm",
+  );
+  assert.deepEqual(
+    commands.map((command) => [command.operation, command.request_id]),
+    [
+      ["cancel_alarm", commands[0].request_id],
+      ["update_alarm", theirs.request_id],
+    ],
+  );
+  assert.equal(
+    (await list(client, { request_id: mine.request_id })).request.status,
+    "withdrawn",
+  );
+  await cancelling;
 });
