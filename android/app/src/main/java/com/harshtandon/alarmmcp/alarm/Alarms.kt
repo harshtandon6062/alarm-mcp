@@ -146,8 +146,10 @@ class Alarms internal constructor(
   /**
    * Applies an assistant's request once. A repeat gets the first receipt, even after the alarm is
    * gone. A request whose external reference matches a current alarm, whoever made it and even if
-   * it is off, leaves that alarm unchanged and gets it back, or is answered too late after its time.
-   * Any other request returns null after the deadline or when Android could not register the alarm.
+   * it is off, leaves that alarm unchanged and gets it back. Any request read at or after its time
+   * is answered too late and changes nothing (#58), except an interrupted registration, which
+   * Android may still ring. Returns null when Android could not register the alarm for now, or for
+   * that interrupted registration after its time.
    */
   @Synchronized
   internal fun answer(request: Alarm): Receipt? {
@@ -169,11 +171,18 @@ class Alarms internal constructor(
         }
       return receipt.also { keep(listOf(it)) }
     }
+    // Android may already hold an interrupted registration, so only its broadcast can settle it.
+    val interrupted = request.id in registering
     val receipt =
       when (val result = schedule(request)) {
         is SaveResult.Saved -> Receipt(requestId, request.id, result.alarm.appliedAt)
         SaveResult.ExactAlarmAccessRequired -> Receipt(requestId, request.id, appliedAt = null)
-        SaveResult.NotInFuture, SaveResult.SchedulingUnavailable -> return null
+        // Never schedule late, and say so, because the assistant would otherwise be told the alarm
+        // may still ring.
+        SaveResult.NotInFuture ->
+          if (interrupted) return null
+          else Receipt(requestId, request.id, appliedAt = null, tooLate = true)
+        SaveResult.SchedulingUnavailable -> return null
       }
     keep(listOf(receipt))
     return receipt

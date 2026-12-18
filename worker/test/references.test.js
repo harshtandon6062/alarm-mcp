@@ -336,21 +336,8 @@ test("a matching request that reaches the phone after its time is answered too l
     expected,
   );
 
-  // Only a request with an external reference can be answered this way.
-  const plain = set(client, { ...base, idempotency_key: "k3" });
-  const [other] = await fetchCommands(client);
-  assert.equal(
-    (
-      await phone(client.key, "ack", {
-        ...late,
-        request_id: other.request_id,
-        alarm_id: other.alarm_id,
-      })
-    ).status,
-    400,
-  );
-  await phone(client.key, "ack", applied(other));
-  assert.equal((await plain).status, "confirmed");
+  // Since Harsh's decision of 18 December 2026 (#58) a request without an external reference
+  // can be answered this way too. delivery.test.js covers that case.
 });
 
 test("Claude reads each alarm's reference and metadata from the phone's list", async () => {

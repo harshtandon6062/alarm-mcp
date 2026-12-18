@@ -405,3 +405,94 @@ test(
     });
   },
 );
+
+// Harsh's decision of 18 December 2026 (#58): a request the phone reads after its time sets
+// nothing, so the phone says so and the assistant hears it, instead of "may still ring".
+const tooLate = ({ request_id, alarm_id }) => ({
+  request_id,
+  alarm_id,
+  sequence: 1,
+  status: "failed",
+  code: "too_late",
+});
+
+test("a request the phone read too late is reported as not set", async () => {
+  const client = await connect("120013");
+  const call = set(client, { ...args, idempotency_key: "late1" });
+  const command = await fetchOne(client);
+  assert.equal(command.changes.external_id, undefined);
+  assert.equal(
+    (await phone(client.key, "ack", { ...tooLate(command), sequence: 2 }))
+      .status,
+    400,
+  );
+  assert.equal((await phone(client.key, "ack", tooLate(command))).status, 200);
+  const notSet = {
+    request_id: command.request_id,
+    status: "failed",
+    code: "too_late",
+    next_action: "none",
+  };
+  assert.deepEqual(await call, notSet);
+  // The answer stays: a repeat of the reply, a lookup and a replay all keep it.
+  assert.equal((await phone(client.key, "ack", tooLate(command))).status, 200);
+  assert.deepEqual((await lookup(client, command.request_id)).request, notSet);
+  assert.deepEqual(
+    await set(client, { ...args, idempotency_key: "late1" }),
+    notSet,
+  );
+  // The phone set nothing, so no later confirmation can replace the answer.
+  const applied = {
+    request_id: command.request_id,
+    alarm_id: command.alarm_id,
+    sequence: 1,
+    status: "applied",
+    revision: 1,
+    applied_at: new Date().toISOString(),
+  };
+  assert.equal((await phone(client.key, "ack", applied)).status, 400);
+  assert.deepEqual((await lookup(client, command.request_id)).request, notSet);
+});
+
+test(
+  "a too-late reply after the deadline replaces the uncertain expired result",
+  { timeout: 80000, skip: !process.env.REAL_TIME },
+  async () => {
+    const client = await connect("120014");
+    const deadline = Math.ceil((Date.now() + 5000) / 60000) * 60000;
+    const at = new Date(deadline).toISOString();
+    const input = {
+      ...args,
+      idempotency_key: "late2",
+      date: at.slice(0, 10),
+      time: at.slice(11, 16),
+      time_zone: "UTC",
+    };
+    const first = set(client, input);
+    const command = await fetchOne(client);
+    await first;
+    await new Promise((resolve) =>
+      setTimeout(resolve, Math.max(0, deadline - Date.now() + 100)),
+    );
+    // With no reply the outcome stays uncertain.
+    assert.deepEqual((await lookup(client, command.request_id)).request, {
+      request_id: command.request_id,
+      status: "expired",
+      warning: "Application is unconfirmed. The alarm may still ring.",
+      next_action: "none",
+    });
+    // The phone read the request after its time and set nothing.
+    assert.equal(
+      (await phone(client.key, "ack", tooLate(command))).status,
+      200,
+    );
+    const notSet = {
+      request_id: command.request_id,
+      status: "failed",
+      code: "too_late",
+      next_action: "none",
+    };
+    assert.deepEqual((await lookup(client, command.request_id)).request, notSet);
+    assert.deepEqual(await set(client, input), notSet);
+  },
+);

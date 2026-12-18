@@ -26,7 +26,7 @@ If no confirmation arrives in about ten seconds, Claude gets the first message. 
 {"request_id":"r1","alarm_id":"a1","status":"confirmed","revision":1,"next_action":"none"}
 ```
 
-A lost reply uses k1 again. During the first ten seconds an identical replay may return `queued` immediately while the original call still waits for confirmation. Return r1 and its known outcome even after deletion. A duplicate fetch resends the saved acknowledgement without scheduling twice. Reject changed input under k1. A fresh key with the same external reference returns the existing alarm unchanged while it exists, even if the person turned it off and whichever assistant created it. Android sends `existing` with that alarm's ID and current revision, and the result names it. If Android reads such a request after its time, it changes and schedules nothing and sends `too_late`. Once the alarm is deleted, a fresh key creates a new one. Undo can then bring the deleted alarm back only without its reference, which the newer alarm keeps. A replay of k1 still returns r1's first outcome and never recreates a deleted alarm.
+A lost reply uses k1 again. During the first ten seconds an identical replay may return `queued` immediately while the original call still waits for confirmation. Return r1 and its known outcome even after deletion. A duplicate fetch resends the saved acknowledgement without scheduling twice. Reject changed input under k1. A fresh key with the same external reference returns the existing alarm unchanged while it exists, even if the person turned it off and whichever assistant created it. Android sends `existing` with that alarm's ID and current revision, and the result names it. If Android reads such a request after its time, it changes and schedules nothing and sends `too_late`. It does the same for any request it reads after its time, with or without a reference (#58). Once the alarm is deleted, a fresh key creates a new one. Undo can then bring the deleted alarm back only without its reference, which the newer alarm keeps. A replay of k1 still returns r1's first outcome and never recreates a deleted alarm.
 
 ```json
 {"idempotency_key":"k6","date":"2027-01-15","time":"08:00","time_zone":"Asia/Kolkata","external_source":"calendar:personal","external_id":"event7"}
@@ -97,7 +97,7 @@ Only a definitely unsent creation permits immediate withdrawal. Otherwise wait f
 
 ## 5. Failures and authorization
 
-Examples are independent. Either tool can return a temporary failure or invalid input. The other examples cover an unknown time zone, a past time, changed input under an existing key, a verified Android blocker and a missing confirmation at the deadline.
+Examples are independent. Either tool can return a temporary failure or invalid input. The other examples cover an unknown time zone, a past time, changed input under an existing key, a verified Android blocker, a missing confirmation at the deadline and a request the phone read after its time.
 
 ```json
 {"status":"failed","code":"temporarily_unavailable","next_action":"retry"}
@@ -107,8 +107,9 @@ Examples are independent. Either tool can return a temporary failure or invalid 
 {"status":"failed","code":"idempotency_key_reused","next_action":"correct_input"}
 {"request_id":"r7","status":"failed","code":"exact_alarm_access_required","next_action":"user_intervention"}
 {"request_id":"r8","status":"expired","warning":"Application is unconfirmed. The alarm may still ring.","next_action":"none"}
+{"request_id":"r9","status":"failed","code":"too_late","next_action":"none"}
 ```
 
-Retry a temporary failure with the same key and unchanged input. Use a fresh key after correcting invalid input or after the owner restores exact alarm access. A failed request with code `expired` was rejected because the time had passed. Status `expired` means an accepted request remains unconfirmed. At or after the deadline neither side may start delivery or apply the change. Late proof of timely application corrects the result without replay.
+Retry a temporary failure with the same key and unchanged input. Use a fresh key after correcting invalid input or after the owner restores exact alarm access. A failed request with code `expired` was rejected because the time had passed. Status `expired` means an accepted request remains unconfirmed. Code `too_late` means the phone read the request after its time and set nothing; it replaces `expired` once the phone's reply arrives (#58). At or after the deadline neither side may start delivery or apply the change. Late proof of timely application corrects the result without replay.
 
 Reject missing or revoked credentials with HTTP 401. Return the same unavailable result for unknown and unauthorized request IDs. Never trust a caller-supplied installation or grant. Android rejects locally revoked grants even after fetch and sends pending revocations before fetching more work. Revocation leaves existing alarms intact.
