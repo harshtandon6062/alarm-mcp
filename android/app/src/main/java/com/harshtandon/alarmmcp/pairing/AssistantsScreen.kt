@@ -92,6 +92,10 @@ internal fun AssistantsList(
   val dates = remember {
     DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withZone(ZoneId.systemDefault())
   }
+  val times = remember {
+    DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM, FormatStyle.SHORT)
+      .withZone(ZoneId.systemDefault())
+  }
   Column(
     modifier = Modifier.verticalScroll(rememberScrollState()).padding(24.dp),
     verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -107,6 +111,8 @@ internal fun AssistantsList(
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
           Text(assistant.name, style = MaterialTheme.typography.titleMedium)
           Text("Connected ${dates.format(assistant.connectedAt)}")
+          // Only requests that reached this phone count. The phone can't see what was read.
+          Text(assistant.lastActivity?.let { "Last request ${times.format(it)}" } ?: "No requests yet")
           if (assistant.disconnectPending) {
             Text("Disconnect pending", style = MaterialTheme.typography.labelLarge)
             Text(
