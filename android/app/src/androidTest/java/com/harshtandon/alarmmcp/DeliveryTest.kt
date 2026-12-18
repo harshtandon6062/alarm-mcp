@@ -448,6 +448,45 @@ class DeliveryTest {
     assertEquals(before.toString(), listed(unanswered).toString())
   }
 
+  /** Claude cancels its confirmed alarm. The phone removes it and only then confirms. */
+  @Test
+  fun claudeCancelsACurrentAlarmAndThePhoneRemovesIt() {
+    assumeTrue(local)
+    allowExactAlarms()
+    pair()
+    wake(driver("set"))
+    assertEquals("confirmed", JSONObject(driver("result")).getString("status"))
+    val created = awaitList { it.size == 1 }.single()
+    compose.waitUntil(5000) { airportAlarms() == 1 }
+
+    wake(driver("cancel"))
+    val result = JSONObject(driver("cancel-result"))
+    assertEquals("confirmed", result.getString("status"))
+    assertEquals(created.getString("alarm_id"), result.getString("alarm_id"))
+    assertEquals(2, result.getInt("revision"))
+    assertNull(clock.nextAlarmClock)
+    compose.waitUntil(5000) { airportAlarms() == 0 }
+    assertTrue(phoneAlarms.recent.value.isEmpty())
+    awaitList { it.isEmpty() }
+  }
+
+  /** The phone fetched the creation, but the cancellation reaches it first. No alarm is ever set. */
+  @Test
+  fun aCancellationThatOvertakesItsCreationKeepsTheAlarmFromBeingSet() {
+    assumeTrue(local)
+    allowExactAlarms()
+    pair()
+    driver("set")
+    wake(driver("cancel", "pending"))
+    val result = JSONObject(driver("cancel-result"))
+    assertEquals("confirmed", result.getString("status"))
+    assertEquals("withdrawn", result.getString("target_status"))
+    assertEquals("withdrawn", JSONObject(driver("result")).getString("status"))
+    assertNull(clock.nextAlarmClock)
+    assertTrue(phoneAlarms.current.value.isEmpty())
+    assertEquals(0, airportAlarms())
+  }
+
   private val phoneAlarms get() = (context.applicationContext as AgentAlarmApplication).alarms
 
   private fun shareWork() =

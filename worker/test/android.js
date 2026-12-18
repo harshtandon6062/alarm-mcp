@@ -7,7 +7,7 @@ import { isDeepStrictEqual } from "node:util";
 process.env.WORKER_ENTRY = "test/worker.js";
 const { browser, exchange, rpc, send, google, restart, dispose, skip } =
   await import("./client.js");
-let client, reading, result, wake, token;
+let client, reading, result, wake, token, cancelling;
 let dropAllowRequest = false,
   loseAllow = false,
   batch = false;
@@ -114,6 +114,47 @@ const server = createServer(async (req, res) => {
     }
     if (req.url === "/test/result")
       return res.end(JSON.stringify((await result).structuredContent));
+    // Claude cancels the alarm its last request created. With "pending" the
+    // phone may have fetched the creation but not applied it yet. Returns the
+    // wake-up the cancellation sends.
+    if (req.url === "/test/cancel") {
+      const created = body.toString() === "pending";
+      let selector;
+      if (created) {
+        const reply = await send("/phone/fetch", {
+          method: "POST",
+          headers: {
+            authorization: [...allowed].at(-1),
+            "content-type": "application/json",
+          },
+          body: "{}",
+        });
+        const { commands } = await reply.json();
+        const { request_id } = commands.find(
+          (command) => command.operation === "set_alarm",
+        );
+        selector = { target_request_id: request_id };
+      } else {
+        const { alarm_id } = (await result).structuredContent;
+        const { alarms } = (
+          await rpc(token, "tools/call", { name: "list_alarms", arguments: {} })
+        ).structuredContent;
+        const { revision } = alarms.find(
+          (alarm) => alarm.alarm_id === alarm_id,
+        );
+        selector = { alarm_id, expected_revision: revision };
+      }
+      const signal = new Promise((resolve) => (wake = resolve));
+      cancelling = rpc(token, "tools/call", {
+        name: "cancel_alarm",
+        arguments: { idempotency_key: "local-cancel", ...selector },
+      });
+      return res.end(
+        await Promise.race([signal, cancelling.then(() => "no push")]),
+      );
+    }
+    if (req.url === "/test/cancel-result")
+      return res.end(JSON.stringify((await cancelling).structuredContent));
     if (req.url === "/test/list") {
       if (leaked) throw Error("Alarms left the phone before pairing");
       const { structuredContent } = await rpc(token, "tools/call", {

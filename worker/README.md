@@ -8,7 +8,7 @@ npm test
 npm run test:expiry
 ```
 
-The last command includes a five-minute wall-clock check for unused, pending and approved codes. The tests use local workerd, SQLite and KV. They do not contact Claude. The MCP endpoint supports initialization, set_alarm, and list_alarms for current alarms and request lookup. The delivery tests use an ephemeral signing key and intercept both Google OAuth and FCM locally.
+The last command includes a five-minute wall-clock check for unused, pending and approved codes. The tests use local workerd, SQLite and KV. They do not contact Claude. The MCP endpoint supports initialization, set_alarm, list_alarms for current alarms and request lookup, and cancel_alarm. The delivery tests use an ephemeral signing key and intercept both Google OAuth and FCM locally.
 
 ## Phone smoke test
 
@@ -80,6 +80,32 @@ Pair again when upgrading the development scaffold from #3. Earlier approvals la
 Call `list_alarms` with the `request_id` returned by `set_alarm`. The `request` field reports that operation's outcome, including its original revision after confirmation. Unknown IDs and IDs belonging to other grants both return `request.status = "unavailable"`. A confirmed request alone cannot tell you whether the alarm still exists.
 
 The default suite runs a real workerd restart with temporary SQLite and KV storage, discards an MCP response and retries the original key. It also verifies duplicate acknowledgement, pending and failed outcomes, same-phone grant isolation and cross-installation isolation. On 16 December 2026 `npm run test:expiry` passed all 22 tests, including real-time pairing expiry, and Wrangler bundled the Worker locally with both SQLite bindings. The [Android checks](../android/README.md#lost-replies-5) cover the phone side.
+
+### Cancelling alarms (#16)
+
+Call `cancel_alarm` with an `idempotency_key` and one selector:
+
+- `alarm_id` and `expected_revision` from `list_alarms`, for a current alarm. Any paired assistant can cancel any current alarm. If the saved list already shows a newer revision, the call returns a `stale_revision` conflict with `current_revision` at once and never reaches the phone.
+- `target_request_id` from `set_alarm`, for the caller's own creation that is still pending. Other grants get `unknown_request`.
+
+A creation the phone has never fetched is withdrawn at once without contacting the phone. The call returns `confirmed` with `target_status: "withdrawn"`, and the creation's own outcome, from a replay or `list_alarms`, becomes `withdrawn`. Once any fetch has returned the creation, even one whose reply was lost, the Worker treats it as possibly received.
+
+Otherwise the Worker queues a `cancel_alarm` command for the phone with the next sequence for that alarm and waits about ten seconds. Its deadline is the alarm's next ring when the call arrived: the snooze time for a snoozed alarm, otherwise the scheduled time. A later snooze cannot extend it. Until the phone answers the call returns `queued` with a warning that the alarm may still ring. After the deadline it returns `expired` with the same warning as `set_alarm`, never success. A late answer from the phone is refused.
+
+The phone answers with one of these:
+
+| Phone answer | Result |
+| --- | --- |
+| `applied` with the new revision | `confirmed` with that revision |
+| `prevented`: the phone never applied the creation and refuses it from then on | For a cancellation of a creation that is still open, `confirmed` with `target_status: "withdrawn"`, and the creation is withdrawn. Otherwise `conflict` with `alarm_not_found` and `next_action: "none"` |
+| `absent`: the phone applied the alarm once and it is gone | `conflict` with `alarm_not_found` and `next_action: "none"`. An open creation stays open, so its own receipt still settles it |
+| `conflict` with `stale_revision` | `conflict` with `current_revision` and `next_action: "correct_input"` |
+
+"Withdrawn" always means the creation was prevented, never that an alarm was removed. An alarm that was set is only reported cancelled when the phone confirms its removal, and until then the call keeps its warning that the alarm may still ring (Harsh's decision B2, recorded in `docs/adr/0008-assistant-cancellation.md`).
+
+Idempotency keys are shared with `set_alarm`, so a key used by one tool is `idempotency_key_reused` in the other. A creation that already ended cannot be withdrawn and returns `request_not_pending` with its status. An alarm the Worker does not know returns `unknown_alarm`. These failures are not saved, so the key can be used again.
+
+`test/cancel.test.js` covers each row above, immediate withdrawal, the queued warning, expiry at the alarm's time and input checks.
 
 ### Delivery retries (#18)
 

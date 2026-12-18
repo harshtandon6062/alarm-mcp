@@ -82,6 +82,29 @@ export const listAlarmsTool = {
   },
 };
 
+export const cancelAlarmTool = {
+  name: "cancel_alarm",
+  description:
+    "Cancel a current alarm or withdraw a pending set_alarm request, with a unique idempotency key. " +
+    "For a current alarm give alarm_id and expected_revision from list_alarms. Confirmed means the phone removed it. " +
+    "For a set_alarm request that is still queued give target_request_id instead. target_status withdrawn means the phone never received it and it will not ring. " +
+    "Status queued means the phone may already have the alarm and the cancellation awaits confirmation: report the warning that the alarm may still ring. " +
+    "Status expired means confirmation was missing at the alarm's next ring, so the alarm may have rung; do not report it as cancelled. " +
+    "A conflict with stale_revision means the alarm changed: read list_alarms again before deciding. A conflict with alarm_not_found means the alarm is already gone. " +
+    "Follow next_action: none means report without resubmitting. For retry after a temporary failure or a lost reply, repeat identical input with the same key.",
+  inputSchema: {
+    type: "object",
+    additionalProperties: false,
+    required: ["idempotency_key"],
+    properties: {
+      idempotency_key: { type: "string", minLength: 1, maxLength: 256 },
+      alarm_id: { type: "string", minLength: 1 },
+      expected_revision: { type: "integer", minimum: 1 },
+      target_request_id: { type: "string", minLength: 1 },
+    },
+  },
+};
+
 const isText = (value) => typeof value === "string" && value !== "";
 const isInstant = (value) => isText(value) && !Number.isNaN(Date.parse(value));
 const isReference = (value) =>
@@ -160,6 +183,9 @@ const unsent = () => ({ attempts: 0, last: Date.now() });
 // Work the phone still has to answer. Takes the current time.
 const waiting =
   "outcome IS NULL AND grant_id IN (SELECT id FROM grants) AND deadline>?";
+const MAY_RING =
+  "The alarm may still ring until the phone confirms the cancellation.";
+const TARGET_MAY_RING = "The original alarm may still ring.";
 
 // A separate SQLite database for each authenticated installation.
 export class Commands extends DurableObject {
@@ -176,6 +202,15 @@ export class Commands extends DurableObject {
     this.sql.exec(`CREATE TABLE IF NOT EXISTS requests (
  request_id TEXT PRIMARY KEY, alarm_id TEXT UNIQUE, grant_id TEXT, key TEXT,
  deadline INTEGER, payload TEXT, digest BLOB, outcome TEXT, UNIQUE(grant_id,key))`);
+    // Creations the phone may have received. Only the others can be withdrawn
+    // without asking the phone.
+    this.sql.exec(
+      "CREATE TABLE IF NOT EXISTS offered (request_id TEXT PRIMARY KEY)",
+    );
+    this.sql.exec(`CREATE TABLE IF NOT EXISTS cancels (
+ request_id TEXT PRIMARY KEY, alarm_id TEXT, grant_id TEXT, key TEXT,
+ target_request_id TEXT, expected_revision INTEGER, sequence INTEGER,
+ deadline INTEGER, digest BLOB, outcome TEXT, UNIQUE(grant_id,key))`);
   }
   approve(id) {
     this.sql.exec("INSERT OR IGNORE INTO grants VALUES (?)", id);
@@ -198,7 +233,8 @@ export class Commands extends DurableObject {
   wakeUpAt() {
     const { kv } = this.ctx.storage;
     const [{ deadline }] = this.sql.exec(
-      `SELECT MIN(deadline) AS deadline FROM requests WHERE ${waiting}`,
+      `SELECT MIN(deadline) AS deadline FROM (SELECT deadline FROM requests WHERE ${waiting} UNION ALL SELECT deadline FROM cancels WHERE ${waiting})`,
+      Date.now(),
       Date.now(),
     );
     if (!deadline || !kv.get("fcm") || !this.env.FCM_SERVICE_ACCOUNT)
@@ -298,6 +334,7 @@ export class Commands extends DurableObject {
     return true;
   }
   ack(data) {
+    if (data?.operation === "cancel_alarm") return this.ackCancel(data);
     if (
       !data ||
       typeof data.request_id !== "string" ||
@@ -584,6 +621,8 @@ export class Commands extends DurableObject {
       if (!existing.matches) return invalid("idempotency_key_reused");
       return this.result(existing);
     }
+    if (this.usedKey("cancels", grant_id, idempotency_key))
+      return invalid("idempotency_key_reused");
     if (instant.epochMilliseconds <= Date.now()) return invalid("expired");
     const scheduled_at = instant.toString();
     const request_id = crypto.randomUUID(),
@@ -630,7 +669,7 @@ export class Commands extends DurableObject {
   }
   // as_of lets the phone show that the list it sends next was taken after this.
   pending() {
-    const commands = this.sql
+    const creations = this.sql
       .exec(
         // In the order they were accepted, so the first of two requests for one
         // external reference creates the alarm and the second finds it.
@@ -640,6 +679,11 @@ export class Commands extends DurableObject {
       .toArray()
       .map(({ payload, ...ids }) => {
         const changes = JSON.parse(payload);
+        // From now on the phone may have it, even if this reply is lost.
+        this.sql.exec(
+          "INSERT OR IGNORE INTO offered VALUES (?)",
+          ids.request_id,
+        );
         return {
           ...ids,
           operation: "set_alarm",
@@ -649,6 +693,353 @@ export class Commands extends DurableObject {
           changes,
         };
       });
-    return { as_of: Date.now(), commands };
+    const cancels = this.sql
+      .exec(
+        `SELECT request_id,alarm_id,grant_id,sequence,expected_revision,deadline FROM cancels WHERE ${waiting}`,
+        Date.now(),
+      )
+      .toArray()
+      .map(({ deadline, ...ids }) => ({
+        ...ids,
+        operation: "cancel_alarm",
+        deadline: Temporal.Instant.fromEpochMilliseconds(deadline).toString(),
+        changes: {},
+      }));
+    return { as_of: Date.now(), commands: [...creations, ...cancels] };
+  }
+  usedKey(table, grant_id, key) {
+    return (
+      this.sql
+        .exec(
+          `SELECT 1 FROM ${table} WHERE grant_id=? AND key=?`,
+          grant_id,
+          key,
+        )
+        .toArray().length > 0
+    );
+  }
+  // The current alarm as far as the Worker knows: the shared list, or a
+  // creation the phone confirmed after the list was sent.
+  known(alarm_id) {
+    const listed = this.ctx.storage.kv
+      .get("snapshot")
+      ?.alarms.find((alarm) => alarm.alarm_id === alarm_id);
+    if (listed)
+      return {
+        revision: listed.revision,
+        // A later snooze cannot extend this deadline.
+        deadline: Date.parse(listed.snoozed_until ?? listed.scheduled_at),
+      };
+    const [created] = this.sql.exec(
+      "SELECT deadline,outcome FROM requests WHERE alarm_id=?",
+      alarm_id,
+    );
+    if (created?.outcome && JSON.parse(created.outcome).status === "confirmed")
+      return { revision: 1, deadline: created.deadline };
+    return null;
+  }
+  async cancel(grant_id, input) {
+    const invalid = (code = "invalid_input") => ({
+      status: "failed",
+      code,
+      next_action: "correct_input",
+    });
+    const { properties } = cancelAlarmTool.inputSchema;
+    if (
+      !input ||
+      typeof input !== "object" ||
+      Array.isArray(input) ||
+      Object.keys(input).some((key) => !Object.hasOwn(properties, key))
+    )
+      return invalid();
+    const { idempotency_key, alarm_id, expected_revision, target_request_id } =
+      input;
+    const byAlarm =
+      isText(alarm_id) &&
+      Number.isSafeInteger(expected_revision) &&
+      expected_revision > 0 &&
+      target_request_id === undefined;
+    const byRequest =
+      isText(target_request_id) &&
+      alarm_id === undefined &&
+      expected_revision === undefined;
+    if (
+      !isText(idempotency_key) ||
+      !idempotency_key.trim() ||
+      idempotency_key.length > 256 ||
+      !(byAlarm || byRequest)
+    )
+      return invalid();
+    const digest = await crypto.subtle.digest(
+      "SHA-256",
+      new TextEncoder().encode(
+        JSON.stringify([
+          alarm_id ?? null,
+          expected_revision ?? null,
+          target_request_id ?? null,
+        ]),
+      ),
+    );
+    const [existing] = this.sql.exec(
+      "SELECT *,digest=? AS matches FROM cancels WHERE grant_id=? AND key=?",
+      digest,
+      grant_id,
+      idempotency_key,
+    );
+    if (existing) {
+      if (!existing.matches) return invalid("idempotency_key_reused");
+      return this.cancelResult(existing);
+    }
+    if (this.usedKey("requests", grant_id, idempotency_key))
+      return invalid("idempotency_key_reused");
+    const unknown = invalid(byRequest ? "unknown_request" : "unknown_alarm");
+    const [grant] = this.sql.exec("SELECT id FROM grants WHERE id=?", grant_id);
+    if (!grant) return unknown;
+    // A creation still on its way is cancelled through its request.
+    const [target] = byRequest
+      ? this.sql.exec(
+          "SELECT * FROM requests WHERE request_id=? AND grant_id=?",
+          target_request_id,
+          grant_id,
+        )
+      : this.sql.exec(
+          "SELECT * FROM requests WHERE alarm_id=? AND grant_id=? AND outcome IS NULL",
+          alarm_id,
+          grant_id,
+        );
+    if (byRequest && !target) return unknown;
+    const now = Date.now();
+    const request_id = crypto.randomUUID();
+    const save = (row) => {
+      this.sql.exec(
+        "INSERT INTO cancels VALUES (?,?,?,?,?,?,?,?,?,?)",
+        request_id,
+        row.alarm_id,
+        grant_id,
+        idempotency_key,
+        row.target_request_id ?? null,
+        row.expected_revision ?? null,
+        row.sequence ?? null,
+        row.deadline ?? null,
+        digest,
+        row.outcome ? JSON.stringify(row.outcome) : null,
+      );
+      return row.outcome;
+    };
+    let command;
+    if (target) {
+      if (target.outcome || target.deadline <= now)
+        return {
+          status: "failed",
+          code: "request_not_pending",
+          target_request_id: target.request_id,
+          target_status: this.result(target).status,
+          next_action: "correct_input",
+        };
+      const [offered] = this.sql.exec(
+        "SELECT 1 FROM offered WHERE request_id=?",
+        target.request_id,
+      );
+      if (!offered) {
+        const withdrawn = this.withdraw(target.request_id);
+        return save({
+          alarm_id: target.alarm_id,
+          target_request_id: target.request_id,
+          outcome: {
+            request_id,
+            status: "confirmed",
+            target_request_id: target.request_id,
+            target_status: withdrawn.status,
+            next_action: "none",
+          },
+        });
+      }
+      command = {
+        alarm_id: target.alarm_id,
+        target_request_id: target.request_id,
+        expected_revision: 1,
+        deadline: this.known(target.alarm_id)?.deadline ?? target.deadline,
+      };
+    } else {
+      if (this.outdated()) await this.refresh();
+      const alarm = this.known(alarm_id);
+      if (!alarm) return unknown;
+      if (alarm.deadline <= now) return invalid("expired");
+      if (alarm.revision > expected_revision)
+        return save({
+          alarm_id,
+          expected_revision,
+          outcome: {
+            request_id,
+            alarm_id,
+            status: "conflict",
+            code: "stale_revision",
+            current_revision: alarm.revision,
+            next_action: "correct_input",
+          },
+        });
+      command = { alarm_id, expected_revision, deadline: alarm.deadline };
+    }
+    const [{ last }] = this.sql.exec(
+      "SELECT MAX(sequence) AS last FROM cancels WHERE alarm_id=?",
+      command.alarm_id,
+    );
+    save({ ...command, sequence: (last ?? 1) + 1 });
+    this.ctx.storage.kv.put("wake", unsent());
+    this.planWakeUp();
+    const row = { ...command, request_id, outcome: null };
+    return new Promise((resolve) => {
+      const timeout = setTimeout(
+        () => {
+          this.waiters.delete(request_id);
+          resolve(this.cancelResult(row));
+        },
+        Math.min(WAIT_MS, command.deadline - Date.now()),
+      );
+      this.waiters.set(request_id, (result) => {
+        clearTimeout(timeout);
+        this.waiters.delete(request_id);
+        resolve(result);
+      });
+    });
+  }
+  // Ends a creation the phone will never apply.
+  withdraw(request_id) {
+    const outcome = { request_id, status: "withdrawn", next_action: "none" };
+    this.sql.exec(
+      "UPDATE requests SET outcome=?,payload=NULL WHERE request_id=? AND outcome IS NULL",
+      JSON.stringify(outcome),
+      request_id,
+    );
+    this.planWakeUp();
+    this.waiters.get(request_id)?.(outcome);
+    return outcome;
+  }
+  cancelResult({ request_id, alarm_id, target_request_id, deadline, outcome }) {
+    if (outcome)
+      return typeof outcome === "string" ? JSON.parse(outcome) : outcome;
+    if (deadline <= Date.now())
+      return {
+        request_id,
+        status: "expired",
+        warning: "Application is unconfirmed. The alarm may still ring.",
+        next_action: "none",
+      };
+    return target_request_id
+      ? {
+          request_id,
+          status: "queued",
+          target_request_id,
+          warning: TARGET_MAY_RING,
+          next_action: "none",
+        }
+      : {
+          request_id,
+          alarm_id,
+          status: "queued",
+          warning: MAY_RING,
+          next_action: "none",
+        };
+  }
+  // The phone's answer to a cancellation: removed, never had the alarm (and
+  // will refuse it from now on), or found it changed.
+  ackCancel(data) {
+    const { request_id, alarm_id, status } = data;
+    if (typeof request_id !== "string" || typeof alarm_id !== "string")
+      return false;
+    const [row] = this.sql.exec(
+      "SELECT * FROM cancels WHERE request_id=? AND alarm_id=?",
+      request_id,
+      alarm_id,
+    );
+    if (
+      !row ||
+      data.sequence !== row.sequence ||
+      typeof data.applied_at !== "string" ||
+      !(Date.parse(data.applied_at) < row.deadline)
+    )
+      return false;
+    const target = row.target_request_id
+      ? { request_id: row.target_request_id }
+      : this.sql
+          .exec(
+            "SELECT request_id FROM requests WHERE alarm_id=? AND outcome IS NULL",
+            alarm_id,
+          )
+          .toArray()[0];
+    const targeted = row.target_request_id && {
+      target_request_id: row.target_request_id,
+    };
+    let result;
+    if (
+      status === "applied" &&
+      Number.isSafeInteger(data.revision) &&
+      data.revision > row.expected_revision
+    )
+      result = {
+        request_id,
+        alarm_id,
+        status: "confirmed",
+        revision: data.revision,
+        ...targeted,
+        next_action: "none",
+      };
+    else if (status === "prevented" || status === "absent") {
+      // Only a phone that never applied the creation can promise it was prevented. "absent" means
+      // the alarm existed and is gone, so its creation stays open for its own receipt.
+      const [creation] =
+        target && status === "prevented"
+          ? this.sql.exec(
+              "SELECT outcome FROM requests WHERE request_id=?",
+              target.request_id,
+            )
+          : [];
+      const withdrawn =
+        creation &&
+        (!creation.outcome ||
+          JSON.parse(creation.outcome).status === "withdrawn");
+      result = withdrawn
+        ? {
+            request_id,
+            status: "confirmed",
+            target_request_id: target.request_id,
+            target_status: "withdrawn",
+            next_action: "none",
+          }
+        : {
+            request_id,
+            alarm_id,
+            status: "conflict",
+            code: "alarm_not_found",
+            ...targeted,
+            next_action: "none",
+          };
+    } else if (
+      status === "conflict" &&
+      data.code === "stale_revision" &&
+      Number.isSafeInteger(data.current_revision)
+    )
+      result = {
+        request_id,
+        alarm_id,
+        status: "conflict",
+        code: "stale_revision",
+        current_revision: data.current_revision,
+        ...targeted,
+        next_action: "correct_input",
+      };
+    else return false;
+    if (row.outcome) return row.outcome === JSON.stringify(result);
+    this.sql.exec(
+      "UPDATE cancels SET outcome=? WHERE request_id=?",
+      JSON.stringify(result),
+      request_id,
+    );
+    if (result.target_status === "withdrawn") this.withdraw(target.request_id);
+    if (result.status === "confirmed" && result.revision)
+      this.expect(alarm_id, result.revision);
+    this.planWakeUp();
+    this.waiters.get(request_id)?.(result);
+    return true;
   }
 }

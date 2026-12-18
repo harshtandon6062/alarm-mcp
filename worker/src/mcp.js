@@ -1,4 +1,4 @@
-import { listAlarmsTool, setAlarmTool } from "./commands.js";
+import { cancelAlarmTool, listAlarmsTool, setAlarmTool } from "./commands.js";
 import { insufficientScope } from "@cloudflare/workers-oauth-provider";
 
 function invalid(code, message, id = null) {
@@ -57,11 +57,13 @@ export const mcp = {
       return Response.json({
         jsonrpc: "2.0",
         id,
-        result: { tools: [setAlarmTool, listAlarmsTool] },
+        result: { tools: [setAlarmTool, listAlarmsTool, cancelAlarmTool] },
       });
     if (
       method === "tools/call" &&
-      [setAlarmTool.name, listAlarmsTool.name].includes(params?.name)
+      [setAlarmTool.name, listAlarmsTool.name, cancelAlarmTool.name].includes(
+        params?.name,
+      )
     ) {
       const { installation_id, grant_id } = ctx.props;
       let result;
@@ -70,7 +72,9 @@ export const mcp = {
         result =
           params.name === setAlarmTool.name
             ? await commands.create(grant_id, params.arguments)
-            : await commands.list(grant_id, params.arguments);
+            : params.name === cancelAlarmTool.name
+              ? await commands.cancel(grant_id, params.arguments)
+              : await commands.list(grant_id, params.arguments);
       } catch (error) {
         // RPC errors can include private arguments. Keep the error class and
         // source locations for debugging without logging messages or values.
