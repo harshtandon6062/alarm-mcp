@@ -22,4 +22,9 @@ internal data class Receipt(
   val existingRevision: Int? = null,
   /** Whether the phone read the request after its time. Nothing was changed or scheduled. */
   val tooLate: Boolean = false,
+  /**
+   * Whether the phone told the Worker, after the request's deadline, that it never had the request
+   * (#19). Nothing was changed or scheduled, and a late copy of the request never will be.
+   */
+  val notDelivered: Boolean = false,
 )
