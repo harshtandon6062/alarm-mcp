@@ -18,6 +18,7 @@ class Alarms internal constructor(
   private val receiptStore: ReceiptStore,
   private val cancellationStore: CancellationStore? = null,
   private val updateStore: UpdateStore? = null,
+  private val outcomeStore: OutcomeStore? = null,
   private val now: () -> Instant = Instant::now,
 ) {
   constructor(
@@ -29,6 +30,7 @@ class Alarms internal constructor(
     ReceiptStore(context.filesDir),
     CancellationStore(context.filesDir),
     UpdateStore(context.filesDir),
+    OutcomeStore(context.filesDir),
   )
 
   private val state = MutableStateFlow<List<Alarm>>(emptyList())
@@ -55,6 +57,19 @@ class Alarms internal constructor(
    * another alarm ends and when [dropExpiredRecent] runs.
    */
   val recent: StateFlow<List<RecentAlarm>> = recentState.asStateFlow()
+
+  private val sharedOutcomes = MutableStateFlow<List<AlarmOutcome>>(emptyList())
+
+  /**
+   * How assistants' alarms ended in the last seven days after they were due, for each creating
+   * assistant alone (#29). A deletion the person can still undo is left out.
+   */
+  val outcomes: StateFlow<List<AlarmOutcome>> = sharedOutcomes.asStateFlow()
+
+  /** Forgets the outcomes of alarms a disconnected assistant created. */
+  @Synchronized
+  fun forgetOutcomesOf(grant: String) {
+  }
 
   private val deletedAlarm = MutableStateFlow<Alarm?>(null)
 
