@@ -552,4 +552,4 @@ Each answer is saved without the change in `updates.json` and repeated for the s
 | `UpdateTest#commandsFromTheWorkerBecomeRequests` | Well-formed commands are read and malformed ones ignored |
 | `DeliveryTest#claudeChangesOnlyTheRevisionItRead` | End to end through the local Worker: a stale change is refused and a fresh one confirmed with revision 3, keeping the alarm off |
 
-The new tests were written before the code they check, so the instrumentation APK first failed to compile against the old app.
+The new tests were written before the code they check, so the instrumentation APK first failed to compile against the old app. On 18 December 2026 the GitHub-hosted API 36 emulator ran `UpdateTest` on the merge of `f6640f4` into `dd59f35`: 8/8 passed on the first attempt ([run 50263753908](https://github.com/harshtandon6062/alarm-mcp/actions/runs/50263753908)).
