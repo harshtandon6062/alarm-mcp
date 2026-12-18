@@ -264,6 +264,32 @@ The full emulator run is recorded on #11.
 
 Not tested: a physical phone, an alarm due between the restart and the first unlock (Android tells apps only after unlock, and the alarms are kept in storage that opens only then), and a phone that stays off for hours.
 
+## Recent alarms and reuse (#12)
+
+Below the alarm list, a collapsed Recent section shows the alarms that ended in the last seven days, latest first. Each shows its time, label, day and how it ended: Completed when dismissed, Missed when nobody answered it or the phone was off, and Skipped when it was off at its time. Deleted alarms never appear. Recent stays on the phone. Assistants cannot read or change it. An alarm leaves Recent seven days after it ended, when the app opens, while the list is on screen and when another alarm ends.
+
+Reuse opens a new alarm with only the time and label filled in, on the next date that time comes, and nothing is set until Save. The new alarm is the person's own. It carries none of the original's identity, requester or history, and the original stays in Recent.
+
+| Behaviour | Test method |
+| --- | --- |
+| Forget an ended alarm exactly seven days after it ended, even when nothing else ends, here and in storage | `alarm.RecentTest#anEndedAlarmLeavesRecentSevenDaysLaterEvenWhenNothingElseEnds` |
+| Show nothing older than a week when the app opens after a week | `alarm.RecentTest#openingTheAppAfterAWeekShowsNoOldRecentAlarms` |
+| Count a skipped alarm's seven days from its time | `alarm.RecentTest#aSkippedAlarmCountsItsSevenDaysFromItsTime` |
+| Keep Recent collapsed, then show Completed, Missed and Skipped alarms with their time, and never a deleted one | `RecentAlarmsTest#recentIsCollapsedAndSaysHowEachAlarmEndedButLeavesOutDeletions` |
+| Reuse an assistant's alarm: show New alarm with its time and label on tomorrow's date, set nothing on Cancel or before Save, save a new alarm of the person's own and leave Recent unchanged | `RecentAlarmsTest#reuseCopiesOnlyTheTimeAndLabelOntoTheNextDateAndWaitsForSave` |
+| Reuse an unlabelled alarm whose time is still ahead today: keep today and an empty label | `RecentAlarmsTest#reusingATimeStillAheadTodayKeepsTodayAndAnEmptyLabel` |
+
+The screen tests set the phone's zone so that it is about noon, as `CreateAndEditAlarmTest` does, so 6:30 AM falls tomorrow and 11:30 PM today.
+
+### Checks
+
+On 18 December 2026 on a disposable cloud machine with JDK 17 and Android SDK 36, branched from `integration/agent-alarm` at `6e8de78`, the debug, instrumentation and `devicetest` APKs built, the unit tests passed and `lintDebug` reported no errors. `ci/test_runner.py` passed 18 tests. `ci/android-tests.py list` finds 138 instrumentation methods. The Worker was not changed, and its tests and expiry tests still pass.
+
+- `RecentTest` was written first and run on the JVM with a small `AtomicFile` stand-in. With `dropExpiredRecent` stubbed to do nothing, all three failed because week-old alarms stayed. All three pass with the change.
+- On the GitHub-hosted API 36 emulator, all three `RecentAlarmsTest` methods failed before the screen existed, because there was no Recent section ([run 50221236703](https://github.com/harshtandon6062/alarm-mcp/actions/runs/50221236703)). With the screen built, the collapsed section test passed and both reuse tests failed because they looked for the typed hour field while the editor showed the dial. After the tests switched to typing, as `CreateAndEditAlarmTest` does, all three passed ([run 50224107170](https://github.com/harshtandon6062/alarm-mcp/actions/runs/50224107170)).
+
+Not tested: an alarm withdrawn by an assistant, because cancellation (#16) is not integrated yet. It should never appear in Recent. Also not tested: a physical phone.
+
 ## Remote alarms
 
 The local delivery check needs no Firebase project. For live FCM, register `com.harshtandon.alarmmcp` in the sender's project. Supply the [Firebase Android string resources](https://firebase.google.com/docs/projects/multiprojects) in the ignored `app/src/release/res/values/firebase.xml`. Copy the matching Android client values from the Firebase configuration. The build does not run the Google Services Gradle plugin.
