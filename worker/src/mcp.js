@@ -1,4 +1,9 @@
-import { listAlarmsTool, setAlarmTool, updateAlarmTool } from "./commands.js";
+import {
+  cancelAlarmTool,
+  listAlarmsTool,
+  setAlarmTool,
+  updateAlarmTool,
+} from "./commands.js";
 import { insufficientScope } from "@cloudflare/workers-oauth-provider";
 
 function invalid(code, message, id = null) {
@@ -57,13 +62,23 @@ export const mcp = {
       return Response.json({
         jsonrpc: "2.0",
         id,
-        result: { tools: [setAlarmTool, listAlarmsTool, updateAlarmTool] },
+        result: {
+          tools: [
+            setAlarmTool,
+            listAlarmsTool,
+            cancelAlarmTool,
+            updateAlarmTool,
+          ],
+        },
       });
     if (
       method === "tools/call" &&
-      [setAlarmTool.name, listAlarmsTool.name, updateAlarmTool.name].includes(
-        params?.name,
-      )
+      [
+        setAlarmTool.name,
+        listAlarmsTool.name,
+        cancelAlarmTool.name,
+        updateAlarmTool.name,
+      ].includes(params?.name)
     ) {
       const { installation_id, grant_id } = ctx.props;
       let result;
@@ -72,6 +87,7 @@ export const mcp = {
         const call = {
           [setAlarmTool.name]: "create",
           [listAlarmsTool.name]: "list",
+          [cancelAlarmTool.name]: "cancel",
           [updateAlarmTool.name]: "update",
         }[params.name];
         result = await commands[call](grant_id, params.arguments);

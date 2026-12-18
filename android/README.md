@@ -534,6 +534,30 @@ Metadata is stored as the JSON object the Worker accepted and is never shown in 
 
 The new tests were written before the code they check, so the instrumentation APK first failed to compile against the old app. On 18 December 2026 the GitHub-hosted API 36 emulator ran `CommitmentTest` on the merge of `640f45a` into `6a049af`: 5/5 passed ([run 50198787261](https://github.com/harshtandon6062/alarm-mcp/actions/runs/50198787261)). `DeliveryTest` then ran 17/18 on `eb87d7b` ([run 50200479243](https://github.com/harshtandon6062/alarm-mcp/actions/runs/50200479243)). The new end-to-end test failed because the local driver could not make a second request in one test: it finished the pairing flow again. After the driver kept its token, 18/18 passed on `19ad99a` ([run 50202415353](https://github.com/harshtandon6062/alarm-mcp/actions/runs/50202415353)). No app code changed between those runs. The full suite then ran on `3b7a3d1` ([run 50203936374](https://github.com/harshtandon6062/alarm-mcp/actions/runs/50203936374)). The first attempt passed 107/133: during test 26 the emulator's own watchdog stopped `system_server`, and tests 26 to 51 failed until it recovered. The one re-run of that job passed 133/133, including the real ten-minute timeout. The first [evidence](../docs/evidence/14.tsv) listed that re-run. After Harsh's decisions, the too-late answer and Undo without a taken reference were added test-first: the two new methods first failed to compile against the old app, then `CommitmentTest` passed 6/6 on the merge of `d320e9b` into `6e8de78` ([run 50222426772](https://github.com/harshtandon6062/alarm-mcp/actions/runs/50222426772)). The full suite then ran on `37aec2a` ([run 50223323863](https://github.com/harshtandon6062/alarm-mcp/actions/runs/50223323863)). The first attempt passed 113/139: during test 26 the emulator's watchdog stopped `system_server` again, and the 26 tests run in the next seven seconds failed. The one re-run of that job passed 139/139, and [Evidence](../docs/evidence/14.tsv) now lists that re-run.
 
+### Cancellations (#16)
+
+The phone applies an assistant's `cancel_alarm` command before any creation in the same fetch. It keeps one answer per cancellation in `cancellations.json`, next to the creation receipts, and sends it until the Worker accepts it.
+
+- An unchanged alarm is removed from the list and from Android. It does not go to Recent and Undo is not offered. The answer carries the next revision.
+- If the person changed the alarm after the assistant read it, the alarm stays and the answer is a stale-revision conflict with the current revision.
+- If the phone has no such alarm and never applied its creation, it answers `prevented` and from then on refuses a creation for that alarm ID. A creation the phone had fetched but not applied is therefore never set. The refusal comes before the commitment check (#14), so such a creation never reports an existing alarm either.
+- If the phone applied the alarm once and it is gone, for example because the person deleted it, it answers `absent`. That does not claim the creation was prevented, and a repeated creation still gets its first receipt without setting the alarm again.
+- At or after the deadline the phone applies nothing. The deadline is the alarm's next ring when the assistant asked, so a later snooze cannot extend it.
+- A repeated cancellation gets the first answer. If the app stopped after saving an answer but before removing the alarm, the repeat removes it.
+
+| Method | Checks |
+| --- | --- |
+| `CancelTest#aCancellationRemovesTheAlarmWithoutRingingOrRecent` | Removal, next revision, no Recent or Undo, the same answer after a restart |
+| `CancelTest#aCancellationBeforeItsCreationKeepsTheAlarmFromEverBeingSet` | The answer is `prevented`, and a later creation is refused, also after a restart |
+| `CancelTest#aCancellationThatOvertookACreationAlsoStopsItsCommitmentMatch` | A creation that a cancellation overtook gets no answer, even when it would have matched an existing commitment, and the existing alarm is untouched |
+| `CancelTest#aCancellationAfterThePersonDeletedTheAlarmDoesNotClaimItWasPrevented` | An alarm that was set and deleted gets `absent`, and a repeated creation does not set it again |
+| `CancelTest#aCancellationForAnOlderRevisionLeavesTheChangedAlarmAlone` | A person's edit defeats a stale cancellation |
+| `CancelTest#aCancellationAtOrAfterItsDeadlineIsNotApplied` | Nothing is applied at the deadline |
+| `CancelTest#aSnoozeAfterTheCancellationWasSentCannotExtendItsDeadline` | The deadline stays at the ring the assistant saw. A cancellation made during a snooze uses the next ring |
+| `CancelTest#aDeliveredAnswerIsNotSentAgain` | An accepted answer is not sent again |
+| `DeliveryTest#claudeCancelsACurrentAlarmAndThePhoneRemovesIt` | End to end with the local Worker: Claude cancels a confirmed alarm and gets confirmation only after the phone removed it |
+| `DeliveryTest#aCancellationThatOvertakesItsCreationKeepsTheAlarmFromBeingSet` | End to end: the phone fetched the creation, but the cancellation reaches it first, so no alarm is set and the creation ends as withdrawn |
+
 ### Assistant updates (#15)
 
 An assistant may rename an alarm, change its time, reference time, offset or metadata, or remove any of these, by naming the revision it read. The phone checks that revision itself, because the person may have changed the alarm after the Worker last saw it. Any other revision changes nothing and gets `conflict` with the current revision. A missing alarm gets `conflict` with `alarm_not_found`. The phone never applies a change at or after the request's deadline, never while the alarm is ringing, and a later snooze does not extend the deadline. A new time ends a snooze and makes the assistant the author of the time, while a rename leaves the time's author and any snooze alone. The person's choice to turn the alarm off stays: a disabled alarm moves silently and stays off. If Android refuses a new time without exact alarm access, nothing changes and the answer says so. A rename needs no new ring, so it still applies.

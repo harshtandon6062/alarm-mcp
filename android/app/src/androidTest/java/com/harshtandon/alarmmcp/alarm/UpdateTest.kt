@@ -73,7 +73,7 @@ class UpdateTest {
       RecentStore(directory),
       phone,
       ReceiptStore(directory),
-      UpdateStore(directory),
+      updateStore = UpdateStore(directory),
     ) { now }
 
   private fun request(

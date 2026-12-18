@@ -8,6 +8,8 @@ import com.harshtandon.alarmmcp.BuildConfig
 import com.harshtandon.alarmmcp.alarm.Alarm
 import com.harshtandon.alarmmcp.alarm.AlarmChanges
 import com.harshtandon.alarmmcp.alarm.Change
+import com.harshtandon.alarmmcp.alarm.CancelRequest
+import com.harshtandon.alarmmcp.alarm.Cancellation
 import com.harshtandon.alarmmcp.alarm.Receipt
 import com.harshtandon.alarmmcp.alarm.UpdateAnswer
 import com.harshtandon.alarmmcp.alarm.UpdateRequest
@@ -46,15 +48,36 @@ class DeliveryWorker(context: Context, parameters: WorkerParameters) : Worker(co
       phone.acknowledge(updateAcknowledgement(answer))
       app.alarms.markDelivered(answer)
     }
+    fun send(cancellation: Cancellation) = attempt {
+      phone.acknowledge(acknowledgement(cancellation))
+      app.alarms.markDelivered(cancellation)
+    }
     // The Worker stops offering a request at its deadline, so never wait to be asked again.
     app.alarms.undelivered().forEach(::send)
+    app.alarms.undeliveredCancellations().forEach(::send)
     app.alarms.undeliveredUpdates().forEach(::sendUpdate)
     attempt {
       val reply = phone.fetch()
-      val commands = reply.getJSONArray("commands")
-      for (index in 0 until commands.length()) {
-        val command = commands.getJSONObject(index)
+      val received = reply.getJSONArray("commands")
+      // A cancellation goes first, so its alarm is never set only to be removed again.
+      val commands = (0 until received.length())
+        .map(received::getJSONObject)
+        .sortedBy { it.getString("operation") != "cancel_alarm" }
+      for (command in commands) {
         val grant = command.getString("grant_id")
+        if (phone.approved(grant) && command.getString("operation") == "cancel_alarm") {
+          val cancellation = app.alarms.cancel(
+            CancelRequest(
+              requestId = command.getString("request_id"),
+              alarmId = command.getString("alarm_id"),
+              sequence = command.getInt("sequence"),
+              expectedRevision = command.getInt("expected_revision"),
+              deadline = Instant.parse(command.getString("deadline")),
+            )
+          ) ?: continue
+          send(cancellation)
+          continue
+        }
         if (command.optString("operation") == "update_alarm") {
           if (!phone.approved(grant)) continue
           val request = updateRequest(command) ?: continue
@@ -91,6 +114,23 @@ class DeliveryWorker(context: Context, parameters: WorkerParameters) : Worker(co
     if (FINISH in tags) return if (runAttemptCount < 4) Result.retry() else Result.failure()
     finishContact(app)
     return Result.failure()
+  }
+}
+
+private fun acknowledgement(cancellation: Cancellation): JSONObject {
+  val json = JSONObject()
+    .put("request_id", cancellation.requestId)
+    .put("alarm_id", cancellation.alarmId)
+    .put("operation", "cancel_alarm")
+    .put("sequence", cancellation.sequence)
+    .put("applied_at", cancellation.appliedAt.toString())
+  return when (cancellation.status) {
+    Cancellation.Status.Removed -> json.put("status", "applied").put("revision", cancellation.revision)
+    Cancellation.Status.Prevented -> json.put("status", "prevented")
+    Cancellation.Status.Absent -> json.put("status", "absent")
+    Cancellation.Status.Conflict ->
+      json.put("status", "conflict").put("code", "stale_revision")
+        .put("current_revision", cancellation.revision)
   }
 }
 

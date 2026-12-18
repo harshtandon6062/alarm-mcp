@@ -16,6 +16,7 @@ class Alarms internal constructor(
   private val recentStore: RecentStore,
   private val scheduler: AlarmScheduler,
   private val receiptStore: ReceiptStore,
+  private val cancellationStore: CancellationStore? = null,
   private val updateStore: UpdateStore? = null,
   private val now: () -> Instant = Instant::now,
 ) {
@@ -26,6 +27,7 @@ class Alarms internal constructor(
     RecentStore(context.filesDir),
     AndroidAlarmScheduler(context),
     ReceiptStore(context.filesDir),
+    CancellationStore(context.filesDir),
     UpdateStore(context.filesDir),
   )
 
@@ -58,6 +60,8 @@ class Alarms internal constructor(
 
   private val receipts = receiptStore.read().associateByTo(mutableMapOf()) { it.alarmId }
 
+  private val cancellations =
+    (cancellationStore?.read() ?: emptyList()).associateByTo(mutableMapOf()) { it.requestId }
   private val updates =
     updateStore?.read().orEmpty().associateByTo(mutableMapOf()) { it.requestId }
 
@@ -171,6 +175,8 @@ class Alarms internal constructor(
       check(it.requestId == requestId)
       return it
     }
+    // A cancellation that overtook this creation stops it for good.
+    if (cancellations.values.any { it.alarmId == request.id }) return null
     // An interrupted registration of this request was already the commitment's alarm.
     val existing = if (request.id in registering) null else committed(request)
     if (existing != null) {
@@ -284,6 +290,88 @@ class Alarms internal constructor(
   @Synchronized
   internal fun markDelivered(receipt: Receipt) {
     if (receipts[receipt.alarmId]?.delivered == false) keep(listOf(receipt.copy(delivered = true)))
+  }
+
+  /**
+   * Removes an assistant's alarm once, if it is unchanged since the assistant read it. A repeat
+   * gets the first answer. Returns null at or after the deadline, which a later snooze cannot
+   * extend, or while the alarm is due to ring.
+   */
+  @Synchronized
+  internal fun cancel(request: CancelRequest): Cancellation? {
+    cancellations[request.requestId]?.let { answered ->
+      // The app can stop after saving the answer but before removing the alarm.
+      if (answered.status == Cancellation.Status.Removed) find(answered.alarmId)?.let(::remove)
+      return answered
+    }
+    if (!now().isBefore(request.deadline)) return null
+    val alarm = find(request.alarmId)
+    if (alarm != null && !alarm.nextRing.isAfter(now())) return null
+    val answer =
+      Cancellation(
+        requestId = request.requestId,
+        alarmId = request.alarmId,
+        sequence = request.sequence,
+        status =
+          when {
+            alarm == null && request.alarmId !in receipts -> Cancellation.Status.Prevented
+            alarm == null -> Cancellation.Status.Absent
+            alarm.revision != request.expectedRevision -> Cancellation.Status.Conflict
+            else -> Cancellation.Status.Removed
+          },
+        revision =
+          when {
+            alarm == null -> null
+            alarm.revision != request.expectedRevision -> alarm.revision
+            else -> alarm.revision + 1
+          },
+        appliedAt = now(),
+      )
+    // Record the answer first, so a creation that arrives later finds it even after a crash.
+    keepCancellation(answer)
+    when {
+      answer.status == Cancellation.Status.Removed -> remove(checkNotNull(alarm))
+      alarm == null -> registering[request.alarmId]?.let(::abandon)
+    }
+    return answer
+  }
+
+  /** Answers to cancellations that the Worker may not have. */
+  @Synchronized
+  internal fun undeliveredCancellations(): List<Cancellation> =
+    cancellations.values.filterNot { it.delivered }
+
+  @Synchronized
+  internal fun markDelivered(cancellation: Cancellation) {
+    if (cancellations[cancellation.requestId]?.delivered == false)
+      keepCancellation(cancellation.copy(delivered = true))
+  }
+
+  private fun keepCancellation(cancellation: Cancellation) {
+    cancellations[cancellation.requestId] = cancellation
+    cancellationStore?.write(cancellations.values)
+  }
+
+  /** Takes an assistant's cancelled alarm off the list. It does not go to Recent. */
+  private fun remove(alarm: Alarm) {
+    update(state.value - alarm)
+    restore.remove(alarm.id)
+    unregister(alarm.id)
+  }
+
+  /** Stops a creation whose registration was interrupted. It was never confirmed. */
+  private fun abandon(alarm: Alarm) {
+    discardRegistration(alarm)
+    unregister(alarm.id)
+  }
+
+  private fun unregister(id: String) {
+    // Once the alarm is gone, receive ignores a ring that is already on its way.
+    try {
+      scheduler.cancel(id)
+    } catch (failure: Exception) {
+      logRegistrationFailure(failure)
+    }
   }
 
   private fun receiptFor(alarm: Alarm): Receipt? =
