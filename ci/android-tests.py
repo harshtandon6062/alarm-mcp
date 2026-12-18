@@ -1,6 +1,7 @@
 """Run each instrumentation method on a disposable GitHub runner. No live services."""
 from datetime import datetime
 from pathlib import Path
+import json
 import os
 import re
 import subprocess as sp
@@ -81,6 +82,90 @@ def plan(suite):
     if suite.startswith('class:'):
         order = [suite.removeprefix('class:')]
     return [(name, method) for name in order for method in groups[name]]
+
+
+# Seconds per case on the hosted emulator, from the full run 50311953253 (157 cases, 2 cores).
+# Only used to balance shards, so a stale figure makes shards uneven, never wrong.
+SECONDS = {
+    'ConnectAssistantTest': 9, 'ControlAlarmsTest': 18, 'CreateAndEditAlarmTest': 16,
+    'DeliveryTest': 18, 'LocalAlarmTest': 40, 'RecentAlarmsTest': 16, 'RestartTest': 24,
+    'devicetest.AssistantAlarmAccessTest': 14, 'devicetest.ExactAlarmAccessTest': 22,
+    'devicetest.PermissionGuidanceTest': 22, 'devicetest.RestartRecoveryTest': 116,
+    'pairing.ApprovalTest': 7, 'pairing.PairingScreenTest': 9, 'ringing.RingingTest': 28,
+}
+SLOW = {'tenUnattendedMinutesStopTheGroupAndReportEachAlarmMissed': 625}
+UNMEASURED = 15
+# Five phones: the ten-minute case runs alone and the other shards finish before it.
+SHARDS = 5
+
+
+def seconds(case):
+    name, method = case
+    return SLOW.get(method) or SECONDS.get(name, 1 if name.startswith('alarm.') else UNMEASURED)
+
+
+def together(case):
+    """Cases that must run on one phone, in the full run's order, share a key.
+
+    The delivery cases share one local Worker and the restart pairs reuse the previous case's
+    state, and the assistant check needs the alarm from the last delivery case. The restart
+    check needs its setup case. Other classes stay whole, as their cases have always run in
+    order, except the ten-minute case, which is long enough to balance on its own.
+    """
+    name, method = case
+    if name in (DELIVERY, ASSISTANT):
+        return DELIVERY
+    if name in (BEFORE_REBOOT, REBOOT):
+        return REBOOT
+    if method in SLOW:
+        return case
+    return name
+
+
+def shards(cases, count):
+    """Splits a plan into `count` shards of similar length; every case lands in exactly one."""
+    groups = {}
+    for case in cases:
+        groups.setdefault(together(case), []).append(case)
+    totals = [0] * count
+    members = [set() for _ in range(count)]
+    # Longest group first, each to the shard that is shortest so far.
+    for group in sorted(groups.values(), key=lambda g: -sum(map(seconds, g))):
+        shortest = totals.index(min(totals))
+        totals[shortest] += sum(map(seconds, group))
+        members[shortest].update(group)
+    return [[case for case in cases if case in shard] for shard in members]
+
+
+
+def matrix(suite):
+    """The shard numbers for the workflow's matrix: several phones for a full run only."""
+    return list(range(SHARDS)) if suite == 'full' else [0]
+
+
+def selected(suite, index, count):
+    """The cases one phone runs. The job's shard count must match the plan's."""
+    if count != len(matrix(suite)) or not 0 <= index < count:
+        raise ValueError('Shard does not match the plan')
+    cases = plan(suite)
+    return shards(cases, count)[index] if count > 1 else cases
+
+
+
+def verify(suite, reports):
+    """Combines the phones' reports and fails unless each planned case passed exactly once."""
+    planned = [name + '#' + method for name, method in plan(suite)]
+    rows = [line.split('\t') for text in reports for line in text.splitlines()[1:] if line]
+    seen = [test for _, test in rows]
+    problems = [f'{len(set(planned) - set(seen))} planned cases have no result',
+                f'{len(seen) - len(set(seen))} cases reported more than once',
+                f'{len(set(seen) - set(planned))} cases were not planned',
+                f'{sum(result != "PASS" for result, _ in rows)} cases did not pass']
+    problems = [p for p in problems if not p.startswith('0 ')]
+    if problems or not planned:
+        raise ValueError('; '.join(problems) or 'Nothing planned')
+    order = {test: index for index, test in enumerate(planned)}
+    return 'result\ttest\n' + ''.join(f'{r}\t{t}\n' for r, t in sorted(rows, key=lambda row: order[row[1]]))
 
 
 def adb(*args, timeout=30):
@@ -265,6 +350,7 @@ def diagnostics():
 def exercise(cases, execute):
     passed = set()
     failures = []
+    results = {}
     try:
         for index, (name, method) in enumerate(cases, 1):
             key = name + '#' + method
@@ -273,12 +359,14 @@ def exercise(cases, execute):
                             else (DELIVERY, RESTARTS[method]) if name == DELIVERY and method in RESTARTS
                             else (BEFORE_REBOOT, REBOOTED[1]) if name == REBOOT else None)
             if prerequisite and prerequisite not in passed:
+                results[key] = 'BLOCKED'
                 failures.append('BLOCKED ' + key)
                 print(failures[-1])
                 continue
             try:
                 execute(name, method)
             except (RuntimeError, sp.SubprocessError) as error:
+                results[key] = 'FAIL'
                 failures.append('FAIL ' + key + ' ' + type(error).__name__)
                 print(failures[-1])
                 diagnostics()
@@ -286,10 +374,18 @@ def exercise(cases, execute):
                     raise RuntimeError('Device offline or locked') from None
                 continue
             passed.add((name, method))
+            results[key] = 'PASS'
             print('PASS', key)
     finally:
         report = f'{len(passed)}/{len(cases)} passed\n' + '\n'.join(failures)
         print(report)
+        if os.getenv('RUNNER_TEMP'):
+            # One line per planned case, so the shards' reports can be checked against the plan.
+            with Path(os.environ['RUNNER_TEMP'], 'report.tsv').open('w') as out:
+                print('result\ttest', file=out)
+                for name, method in cases:
+                    key = name + '#' + method
+                    print(results.get(key, 'NOT RUN') + '\t' + key, file=out)
         if os.getenv('GITHUB_STEP_SUMMARY'):
             with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as out:
                 print('\n```\n' + report + '\n```', file=out)
@@ -445,13 +541,45 @@ def main(cases):
 
 if __name__ == '__main__':
     mode, = sys.argv[1:]
-    if mode not in ('full', 'editor', 'list', 'select', 'selected'):
-        raise SystemExit('Expected full, editor, list, select or selected')
-    cases = plan(selection(os.environ['PR_TITLE']) if mode in ('select', 'selected') else mode)
+    if mode not in ('full', 'editor', 'list', 'select', 'selected', 'matrix', 'verify'):
+        raise SystemExit('Expected full, editor, list, select, selected, matrix or verify')
+    suite = selection(os.environ['PR_TITLE']) if mode in ('select', 'selected', 'matrix', 'verify') else mode
+    if mode == 'matrix':
+        print(json.dumps(matrix(suite)))
+        count = len(matrix(suite))
+        if count > 1 and os.getenv('GITHUB_STEP_SUMMARY'):
+            # The plan's estimate per phone, to compare with each shard's real time.
+            with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as out:
+                for index, cases in enumerate(shards(plan(suite), count)):
+                    classes = ', '.join(dict.fromkeys(name.rsplit('.', 1)[-1] for name, _ in cases))
+                    print(f'- Shard {index + 1}: {len(cases)} cases, about '
+                          f'{sum(map(seconds, cases)) // 60} min: {classes}', file=out)
+        raise SystemExit
+    if mode == 'verify':
+        found = sorted(Path(os.environ['REPORTS']).rglob('report.tsv'))
+        try:
+            combined = verify(suite, [path.read_text() for path in found])
+        except ValueError as error:
+            raise SystemExit(f'Combined result from {len(found)} phones: {error}') from None
+        if os.getenv('RUNNER_TEMP'):
+            Path(os.environ['RUNNER_TEMP'], 'report.tsv').write_text(combined)
+        result = f'{len(combined.splitlines()) - 1}/{len(plan(suite))} passed on {len(found)} phones'
+        print(result)
+        if os.getenv('GITHUB_STEP_SUMMARY'):
+            with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as out:
+                print(result, file=out)
+        raise SystemExit
+    shard = None
+    if mode == 'selected' or os.getenv('SHARD_COUNT'):
+        shard = int(os.getenv('SHARD_INDEX', '0')), int(os.getenv('SHARD_COUNT', '1'))
+    cases = selected(suite, *shard) if shard else plan(suite)
     if mode in ('list', 'select'):
         for name, method in cases:
             print(name + '#' + method)
     else:
+        if shard and shard[1] > 1:
+            print(f'Shard {shard[0] + 1} of {shard[1]}: {len(cases)} cases, '
+                  f'about {sum(map(seconds, cases)) // 60} min on the measured emulator')
         try:
             main(cases)
         except Exception:

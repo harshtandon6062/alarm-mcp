@@ -3,22 +3,76 @@ on:
   pull_request:
     branches: [integration/agent-alarm]
     types: [opened, synchronize, reopened]
+  # Only to save the Gradle cache on the base branch, where every pull request's run can read it.
+  push:
+    branches: [integration/agent-alarm]
 permissions:
   contents: read
+# One run per pull request; separate pull requests may run side by side on GitHub's runners.
+# The group sits on the whole run, so a full run's shards run at the same time.
+concurrency:
+  group: agent-alarm-emulator-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: false
 jobs:
-  instrument:
+  gradle-cache:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        id: java
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+      - name: Build the test packages so their dependencies are cached
+        # A hit means this branch already holds a cache for these Gradle files.
+        if: steps.java.outputs.cache-hit != 'true'
+        run: |
+          set -eu
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+          sdkmanager 'platforms;android-36' 'build-tools;36.0.0'
+          cd android
+          ./gradlew --no-daemon --max-workers=2 -Pkotlin.compiler.execution.strategy=in-process :app:assembleDebug :app:assembleDebugAndroidTest :devicetest:assembleDebug
+  plan:
     if: >-
+      github.event_name == 'pull_request' &&
       github.event.pull_request.head.repo.full_name == github.repository &&
       (startsWith(github.head_ref, 'cloud/') || startsWith(github.head_ref, 'duet/')) &&
       contains(github.event.pull_request.title, '[emulator-')
-    concurrency:
-      # One run per pull request; separate pull requests may run side by side on GitHub's runners.
-      group: agent-alarm-emulator-${{ github.event.pull_request.number }}
-      cancel-in-progress: false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      PR_TITLE: ${{ github.event.pull_request.title }}
+    outputs:
+      shards: ${{ steps.matrix.outputs.shards }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify selection and record merge tree
+        id: matrix
+        run: |
+          git show -s --format='%H %T %P'
+          python3 ci/android-tests.py select
+          # A full run fans out to several phones; any other marker runs on one.
+          echo "shards=$(python3 ci/android-tests.py matrix)" >> "$GITHUB_OUTPUT"
+  instrument:
+    needs: plan
+    strategy:
+      # Every shard finishes, so one failure does not hide another.
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.plan.outputs.shards) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 110
     env:
       PR_TITLE: ${{ github.event.pull_request.title }}
+      SHARD_INDEX: ${{ matrix.shard }}
+      SHARD_COUNT: ${{ strategy.job-total }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -35,7 +89,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22.23.3'
-      - name: Install Android 36 tools and build test packages
+      - name: Install Android 36 tools
         run: |
           set -eu
           sudo chown "$(id -u)" /dev/kvm
@@ -48,10 +102,7 @@ jobs:
           printf '%s\n' "$ANDROID_HOME/cmdline-tools/latest/bin" "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
           command -v sdkmanager avdmanager
           sdkmanager 'platforms;android-36' 'build-tools;36.0.0' 'emulator' 'system-images;android-36;google_apis_playstore;x86_64'
-          npm ci --prefix worker
-          cd android
-          ./gradlew --no-daemon --max-workers=2 -Pkotlin.compiler.execution.strategy=in-process :app:assembleDebug :app:assembleDebugAndroidTest :devicetest:assembleDebug
-      - name: Run on disposable Google Play emulator
+      - name: Boot disposable Google Play emulator, build test packages and run
         run: |
           set -eu
           # avdmanager follows XDG_CONFIG_HOME on hosted runners but the emulator reads ~/.android, so pin both.
@@ -59,9 +110,13 @@ jobs:
           mkdir -p "$ANDROID_AVD_HOME"
           df -h "$ANDROID_AVD_HOME" | tail -1
           echo no | avdmanager create avd -n alarm-ci -k 'system-images;android-36;google_apis_playstore;x86_64' --device pixel_6
+          # The phone boots and does its first-boot work while the test packages build. The runner
+          # still waits for it to settle before the first case.
           "$ANDROID_HOME/emulator/emulator" -avd alarm-ci -port 5554 -no-window -no-audio -no-snapshot -no-boot-anim -no-metrics -gpu swiftshader -feature -Vulkan -accel on -cores 2 -memory 3072 > "$RUNNER_TEMP/emulator.log" 2>&1 &
           pid=$!
           trap 'kill "$pid" 2>/dev/null || true' EXIT
+          npm ci --prefix worker
+          (cd android && ./gradlew --no-daemon --max-workers=2 -Pkotlin.compiler.execution.strategy=in-process :app:assembleDebug :app:assembleDebugAndroidTest :devicetest:assembleDebug)
           python3 -u ci/android-tests.py selected || {
             status=$?
             if kill -0 "$pid" 2>/dev/null; then echo 'Emulator process still running'; else
@@ -71,11 +126,52 @@ jobs:
             fi
             exit "$status"
           }
+      - name: Retain this shard's results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-report-${{ matrix.shard }}
+          path: ${{ runner.temp }}/report.tsv
+          retention-days: 14
+          if-no-files-found: ignore
       - name: Retain filtered diagnostics
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: android-diagnostics
+          name: android-diagnostics-${{ matrix.shard }}
           path: ${{ runner.temp }}/filtered-android.txt
           retention-days: 3
+          if-no-files-found: ignore
+  result:
+    # The one check that says whether the selected suite passed, whatever the number of phones.
+    needs: [plan, instrument]
+    if: always() && needs.plan.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      PR_TITLE: ${{ github.event.pull_request.title }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: android-report-*
+          path: ${{ runner.temp }}/reports
+      - name: Check every planned case passed exactly once
+        env:
+          REPORTS: ${{ runner.temp }}/reports
+          INSTRUMENT: ${{ needs.instrument.result }}
+        run: |
+          python3 ci/android-tests.py verify
+          if [ "$INSTRUMENT" != 'success' ]; then
+            echo "Instrumentation jobs: $INSTRUMENT"
+            exit 1
+          fi
+      - name: Retain the combined results
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-report
+          path: ${{ runner.temp }}/report.tsv
+          retention-days: 14
           if-no-files-found: ignore

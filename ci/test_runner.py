@@ -2,7 +2,10 @@
 import contextlib
 import importlib.util
 import io
+import json
 import os
+import re
+import sys
 import tempfile
 from pathlib import Path
 import unittest
@@ -345,6 +348,180 @@ class RunnerTest(unittest.TestCase):
             runner.main([('Other', 'case')])
         self.assertEqual(steps[-2:], ['settle', 'cases'])
         self.assertLess(max(i for i, step in enumerate(steps) if step == 'install'), steps.index('settle'))
+
+    def test_a_full_run_splits_into_shards_that_run_every_case_exactly_once(self):
+        full = runner.plan('full')
+        shards = runner.shards(full, 5)
+        self.assertEqual(len(shards), 5)
+        self.assertTrue(all(shards))
+        self.assertEqual(sorted(case for shard in shards for case in shard), sorted(full))
+        self.assertEqual(len(full), len(set(full)))
+        for shard in shards:
+            # Each shard keeps the full run's order.
+            self.assertEqual(shard, [case for case in full if case in shard])
+
+    def test_cases_that_depend_on_each_other_run_next_to_each_other_on_one_phone(self):
+        full = runner.plan('full')
+        chains = [
+            [case for case in full if case[0] in (runner.DELIVERY, runner.ASSISTANT)],
+            [case for case in full if case[0] in (runner.BEFORE_REBOOT, runner.REBOOT)],
+            [case for case in full if case[0] == 'LocalAlarmTest'],
+        ]
+        for count in (1, 2, 5, 9):
+            for chain in chains:
+                holders = [shard for shard in runner.shards(full, count) if chain[0] in shard]
+                self.assertEqual(len(holders), 1)
+                start = holders[0].index(chain[0])
+                self.assertEqual(holders[0][start:start + len(chain)], chain)
+
+    def test_the_ten_minute_case_gets_a_shard_of_its_own_and_the_rest_are_no_longer(self):
+        full = runner.plan('full')
+        ten = ('ringing.RingingTest', 'tenUnattendedMinutesStopTheGroupAndReportEachAlarmMissed')
+        shards = runner.shards(full, runner.SHARDS)
+        self.assertIn([ten], shards)
+        # Measured in run 50311953253: the ten-minute case took 625 s.
+        self.assertTrue(all(sum(map(runner.seconds, shard)) <= 625 for shard in shards))
+
+    def test_only_a_full_run_fans_out_to_several_phones(self):
+        self.assertEqual(runner.matrix('full'), list(range(runner.SHARDS)))
+        for suite in ('editor', 'class:DeliveryTest', 'class:' + runner.REBOOT):
+            self.assertEqual(runner.matrix(suite), [0])
+            self.assertEqual(runner.selected(suite, 0, 1), runner.plan(suite))
+
+    def test_each_phone_runs_only_its_own_shard(self):
+        full = runner.plan('full')
+        ran = [runner.selected('full', index, runner.SHARDS) for index in range(runner.SHARDS)]
+        self.assertEqual(ran, runner.shards(full, runner.SHARDS))
+        # A job that disagrees with the plan about the number of phones must not run anything.
+        for index, count in ((0, 1), (0, runner.SHARDS + 1), (runner.SHARDS, runner.SHARDS)):
+            with self.assertRaises(ValueError):
+                runner.selected('full', index, count)
+        with self.assertRaises(ValueError):
+            runner.selected('editor', 0, 2)
+
+    def test_each_phone_keeps_a_report_with_one_line_per_case(self):
+        def execute(name, method):
+            if method == runner.LAST:
+                raise RuntimeError('private')
+        cases = [('Other', 'passes'), (runner.DELIVERY, runner.LAST), (runner.ASSISTANT, 'unreached'),
+                 ('Other', 'alsoUnreached')]
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch.dict(os.environ, GITHUB_STEP_SUMMARY='', RUNNER_TEMP=tmp), \
+                    patch.object(runner, 'diagnostics'), patch.object(runner, 'adb', side_effect=['offline']), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                with self.assertRaisesRegex(RuntimeError, 'offline'):
+                    runner.exercise(cases, execute)
+            report = Path(tmp, 'report.tsv').read_text()
+        self.assertEqual(report.splitlines(), [
+            'result\ttest',
+            'PASS\tOther#passes',
+            'FAIL\tDeliveryTest#' + runner.LAST,
+            'NOT RUN\t' + runner.ASSISTANT + '#unreached',
+            'NOT RUN\tOther#alsoUnreached',
+        ])
+        self.assertNotIn('private', report)
+
+    def test_the_combined_result_passes_only_when_every_planned_case_passed_once(self):
+        full = runner.plan('full')
+        def report(cases, result='PASS'):
+            return 'result\ttest\n' + ''.join(f'{result}\t{n}#{m}\n' for n, m in cases)
+        shards = runner.shards(full, runner.SHARDS)
+        reports = [report(shard) for shard in shards]
+        combined = runner.verify('full', reports)
+        self.assertEqual(combined.splitlines()[0], 'result\ttest')
+        self.assertEqual(len(combined.splitlines()), len(full) + 1)
+        failed = report(shards[0][:1], 'FAIL') + report(shards[0][1:]).split('\n', 1)[1]
+        broken = {
+            'missing': reports[1:],
+            'twice': reports + [report(shards[0][:1])],
+            'failed': [failed] + reports[1:],
+            'blocked': [report(shards[0], 'BLOCKED')] + reports[1:],
+            'not run': [report(shards[0], 'NOT RUN')] + reports[1:],
+            'unplanned': reports + [report([('Other', 'unplanned')])],
+            'empty': [],
+        }
+        for problem, texts in broken.items():
+            with self.assertRaises(ValueError, msg=problem):
+                runner.verify('full', texts)
+
+    def test_a_full_run_writes_its_shard_plan_to_the_run_summary(self):
+        script = Path(__file__).with_name('android-tests.py')
+        with tempfile.TemporaryDirectory() as tmp:
+            summary = Path(tmp, 'summary.md')
+            env = {key: value for key, value in os.environ.items() if key != 'GITHUB_ACTIONS'}
+            env.update(PR_TITLE='X [emulator-full]', GITHUB_STEP_SUMMARY=str(summary))
+            done = runner.sp.run([sys.executable, '-I', str(script), 'matrix'], env=env, text=True,
+                                 capture_output=True, cwd=script.parent.parent)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            lines = [line for line in summary.read_text().splitlines() if line.startswith('- Shard ')]
+        planned = runner.shards(runner.plan('full'), runner.SHARDS)
+        self.assertEqual(len(lines), runner.SHARDS)
+        for index, (line, cases) in enumerate(zip(lines, planned)):
+            self.assertIn(f'Shard {index + 1}: {len(cases)} cases, about '
+                          f'{sum(map(runner.seconds, cases)) // 60} min', line)
+            for name in dict.fromkeys(name.rsplit('.', 1)[-1] for name, _ in cases):
+                self.assertIn(name, line)
+
+    def test_the_workflow_reads_the_matrix_and_each_shard_from_the_command_line(self):
+        script = Path(__file__).with_name('android-tests.py')
+        def run(mode, title, **shard):
+            env = {key: value for key, value in os.environ.items()
+                   if key not in ('SHARD_INDEX', 'SHARD_COUNT', 'GITHUB_ACTIONS')}
+            env.update(PR_TITLE=title, **shard)
+            return runner.sp.run([sys.executable, '-I', str(script), mode], env=env, text=True,
+                                 capture_output=True, cwd=script.parent.parent)
+        self.assertEqual(json.loads(run('matrix', 'X [emulator-full]').stdout), list(range(runner.SHARDS)))
+        self.assertEqual(json.loads(run('matrix', 'X [emulator-editor]').stdout), [0])
+        listed = run('select', 'X [emulator-full]', SHARD_INDEX='2', SHARD_COUNT=str(runner.SHARDS))
+        self.assertEqual(listed.stdout.splitlines(),
+                         [n + '#' + m for n, m in runner.shards(runner.plan('full'), runner.SHARDS)[2]])
+        # A full run on one phone without its shard would silently skip most cases.
+        self.assertNotEqual(run('selected', 'X [emulator-full]').returncode, 0)
+        with tempfile.TemporaryDirectory() as tmp:
+            for index, shard in enumerate(runner.shards(runner.plan('full'), runner.SHARDS)):
+                Path(tmp, f'android-report-{index}').mkdir()
+                Path(tmp, f'android-report-{index}', 'report.tsv').write_text(
+                    'result\ttest\n' + ''.join(f'PASS\t{n}#{m}\n' for n, m in shard))
+            verified = run('verify', 'X [emulator-full]', REPORTS=tmp)
+            self.assertEqual(verified.returncode, 0, verified.stderr)
+            self.assertIn(f'{len(runner.plan("full"))}/{len(runner.plan("full"))} passed on '
+                          f'{runner.SHARDS} phones', verified.stdout)
+            Path(tmp, 'android-report-0', 'report.tsv').unlink()
+            self.assertNotEqual(run('verify', 'X [emulator-full]', REPORTS=tmp).returncode, 0)
+
+    def test_the_workflow_runs_every_shard_at_once_and_fails_if_any_shard_fails(self):
+        workflow = Path(__file__).parent.parent.joinpath('.github/workflows/android-emulator.yml').read_text()
+        jobs = workflow.split('\njobs:\n', 1)[1]
+        job = {name: body for name, body in re.findall(r'^  ([\w-]+):\n((?:    .*\n|\n)*)', jobs, re.M)}
+        self.assertEqual(set(job), {'plan', 'instrument', 'result', 'gradle-cache'})
+        self.assertIn('android-tests.py matrix', job['plan'])
+        self.assertIn('fromJSON(needs.plan.outputs.shards)', job['instrument'])
+        self.assertIn('fail-fast: false', job['instrument'])
+        self.assertIn('SHARD_INDEX: ${{ matrix.shard }}', job['instrument'])
+        self.assertIn('SHARD_COUNT: ${{ strategy.job-total }}', job['instrument'])
+        # A per-job concurrency group would make the shards wait for each other.
+        self.assertNotIn('concurrency:', job['instrument'])
+        self.assertIn('\nconcurrency:\n', workflow.split('\njobs:\n', 1)[0])
+        self.assertIn('name: android-report-${{ matrix.shard }}', job['instrument'])
+        self.assertIn('name: android-diagnostics-${{ matrix.shard }}', job['instrument'])
+        self.assertIn('needs: [plan, instrument]', job['result'])
+        self.assertIn('always()', job['result'])
+        self.assertIn('android-tests.py verify', job['result'])
+        self.assertIn('${{ needs.instrument.result }}', job['result'])
+        self.assertIn("!= 'success'", job['result'])
+
+    def test_pushes_to_integration_only_seed_the_gradle_cache_that_pull_requests_read(self):
+        workflow = Path(__file__).parent.parent.joinpath('.github/workflows/android-emulator.yml').read_text()
+        trigger, jobs = workflow.split('\njobs:\n', 1)
+        # Caches saved by a pull request stay with it; one saved on the base branch reaches them all.
+        self.assertRegex(trigger, r'\n  push:\n    branches: \[integration/agent-alarm\]\n')
+        job = {name: body for name, body in re.findall(r'^  ([\w-]+):\n((?:    .*\n|\n)*)', jobs, re.M)}
+        self.assertIn("if: github.event_name == 'push'", job['gradle-cache'])
+        self.assertIn('cache: gradle', job['gradle-cache'])
+        self.assertIn(':app:assembleDebugAndroidTest', job['gradle-cache'])
+        # The emulator jobs run only for a marked pull request, never for a push.
+        self.assertIn("github.event_name == 'pull_request'", job['plan'])
+
 
 if __name__ == '__main__':
     unittest.main()
