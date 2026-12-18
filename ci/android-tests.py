@@ -16,6 +16,12 @@ RESTARTS = {
     'afterLostAllowAndRestartClaudeCanSetAnAlarm': 'lostAllowReplyPreservesOnlyTheOwnersDecision',
     'afterRestartARetryRepeatsTheConfirmationWithoutANewAlarm': 'anAlarmIsRemovedAfterItsConfirmationIsLost',
 }
+# The check after a phone restart runs from the separate test app. Instrumenting Agent Alarm itself
+# would stop it, and Android drops a stopped app's alarms, hiding what the restart did.
+BEFORE_REBOOT = 'RestartTest'
+REBOOT = 'devicetest.RestartRecoveryTest'
+REBOOTED = ('afterARestartOnlyFutureRingsReturnAndMissedAlarmsOnlyNotify',
+            'beforeARestartAlarmsAreSetSnoozedDisabledAndDueSoon')
 
 
 def selection(title):
@@ -51,6 +57,8 @@ def plan(suite):
             raise ValueError('Unknown test class')
         if name == ASSISTANT:
             return [(DELIVERY, LAST)] + [(name, m) for m in groups[name]]
+        if name == REBOOT:
+            return [(BEFORE_REBOOT, REBOOTED[1]), (name, REBOOTED[0])]
     # Restart tests reuse the previous operation. The external permission test
     # needs the alarm created in the final delivery case, with the driver offline.
     delivery = groups[DELIVERY]
@@ -62,9 +70,9 @@ def plan(suite):
     preferred = [
         'alarm.ControlTest', 'ControlAlarmsTest', 'pairing.ApprovalTest',
         'pairing.PairingScreenTest', 'ConnectAssistantTest', 'alarm.AlarmDeliveryTest',
-        'alarm.StoredAlarmsTest', 'alarm.SnoozeTest', 'alarm.EditTest', DELIVERY, ASSISTANT,
+        'alarm.StoredAlarmsTest', 'alarm.SnoozeTest', 'alarm.EditTest', 'alarm.RecoveryTest', DELIVERY, ASSISTANT,
         'devicetest.ExactAlarmAccessTest', 'devicetest.PermissionGuidanceTest',
-        'ringing.RingingTest', 'LocalAlarmTest', 'CreateAndEditAlarmTest',
+        'ringing.RingingTest', 'LocalAlarmTest', 'CreateAndEditAlarmTest', BEFORE_REBOOT, REBOOT,
     ]
     order = [name for name in preferred if name in groups] + sorted(groups.keys() - set(preferred))
     local = groups['LocalAlarmTest']
@@ -85,6 +93,8 @@ def run_case(name, method, zone):
     runner = PKG + ('.devicetest' if device else '.test')
     if name == DELIVERY and method in RESTARTS:
         adb('shell', 'am', 'force-stop', PKG)
+    elif name == REBOOT:
+        restart()
     elif name != ASSISTANT:
         if adb('shell', 'pm', 'clear', PKG) != 'Success':
             raise RuntimeError('App reset failed')
@@ -119,6 +129,24 @@ def run_case(name, method, zone):
             'OK (1 test)', 'INSTRUMENTATION_STATUS_CODE: 0', 'INSTRUMENTATION_CODE: -1')):
         print(filtered(output))
         raise RuntimeError('Failed or skipped ' + key)
+
+
+def restart():
+    """Restarts the phone and waits until a person could use it again."""
+    boot = Path('/proc/sys/kernel/random/boot_id')
+    before = adb('shell', 'cat', str(boot))
+    adb('reboot', timeout=60)
+    for _ in range(150):
+        time.sleep(2)
+        try:
+            if booted() and adb('shell', 'cat', str(boot)) != before and usable():
+                break
+        except sp.SubprocessError:
+            continue
+    else:
+        raise RuntimeError('Restart timed out')
+    adb('shell', 'input', 'keyevent', 'KEYCODE_WAKEUP')
+    adb('shell', 'wm', 'dismiss-keyguard')
 
 
 def alarm_sound_now():
@@ -215,8 +243,10 @@ def exercise(cases, execute):
         for index, (name, method) in enumerate(cases, 1):
             key = name + '#' + method
             print(f'[{index}/{len(cases)}] {key}')
-            prerequisite = LAST if name == ASSISTANT else RESTARTS.get(method) if name == DELIVERY else None
-            if prerequisite and (DELIVERY, prerequisite) not in passed:
+            prerequisite = ((DELIVERY, LAST) if name == ASSISTANT
+                            else (DELIVERY, RESTARTS[method]) if name == DELIVERY and method in RESTARTS
+                            else (BEFORE_REBOOT, REBOOTED[1]) if name == REBOOT else None)
+            if prerequisite and prerequisite not in passed:
                 failures.append('BLOCKED ' + key)
                 print(failures[-1])
                 continue
