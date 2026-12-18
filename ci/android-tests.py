@@ -546,6 +546,14 @@ if __name__ == '__main__':
     suite = selection(os.environ['PR_TITLE']) if mode in ('select', 'selected', 'matrix', 'verify') else mode
     if mode == 'matrix':
         print(json.dumps(matrix(suite)))
+        count = len(matrix(suite))
+        if count > 1 and os.getenv('GITHUB_STEP_SUMMARY'):
+            # The plan's estimate per phone, to compare with each shard's real time.
+            with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as out:
+                for index, cases in enumerate(shards(plan(suite), count)):
+                    classes = ', '.join(dict.fromkeys(name.rsplit('.', 1)[-1] for name, _ in cases))
+                    print(f'- Shard {index + 1}: {len(cases)} cases, about '
+                          f'{sum(map(seconds, cases)) // 60} min: {classes}', file=out)
         raise SystemExit
     if mode == 'verify':
         found = sorted(Path(os.environ['REPORTS']).rglob('report.tsv'))

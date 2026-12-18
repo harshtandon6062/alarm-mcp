@@ -444,6 +444,24 @@ class RunnerTest(unittest.TestCase):
             with self.assertRaises(ValueError, msg=problem):
                 runner.verify('full', texts)
 
+    def test_a_full_run_writes_its_shard_plan_to_the_run_summary(self):
+        script = Path(__file__).with_name('android-tests.py')
+        with tempfile.TemporaryDirectory() as tmp:
+            summary = Path(tmp, 'summary.md')
+            env = {key: value for key, value in os.environ.items() if key != 'GITHUB_ACTIONS'}
+            env.update(PR_TITLE='X [emulator-full]', GITHUB_STEP_SUMMARY=str(summary))
+            done = runner.sp.run([sys.executable, '-I', str(script), 'matrix'], env=env, text=True,
+                                 capture_output=True, cwd=script.parent.parent)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            lines = [line for line in summary.read_text().splitlines() if line.startswith('- Shard ')]
+        planned = runner.shards(runner.plan('full'), runner.SHARDS)
+        self.assertEqual(len(lines), runner.SHARDS)
+        for index, (line, cases) in enumerate(zip(lines, planned)):
+            self.assertIn(f'Shard {index + 1}: {len(cases)} cases, about '
+                          f'{sum(map(runner.seconds, cases)) // 60} min', line)
+            for name in dict.fromkeys(name.rsplit('.', 1)[-1] for name, _ in cases):
+                self.assertIn(name, line)
+
     def test_the_workflow_reads_the_matrix_and_each_shard_from_the_command_line(self):
         script = Path(__file__).with_name('android-tests.py')
         def run(mode, title, **shard):
