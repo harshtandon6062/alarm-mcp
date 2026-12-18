@@ -104,8 +104,11 @@ class RingingService : Service() {
 
   /** Alarms that started ringing at different times each get their full ten minutes. */
   private fun miss(alarm: Alarm) {
+    Log.i("Probe38", "[DEBUG-38] app miss ${alarm.label} start")
     alarms.miss(setOf(alarm.id))
+    Log.i("Probe38", "[DEBUG-38] app miss ${alarm.label} notify")
     notifyMissedAlarm(this, alarm)
+    Log.i("Probe38", "[DEBUG-38] app miss ${alarm.label} notified")
     stopRinging(listOf(alarm))
   }
 
@@ -125,9 +128,12 @@ class RingingService : Service() {
   }
 
   private fun silence() {
+    Log.i("Probe38", "[DEBUG-38] app silence release player=${player != null}")
     player?.release()
     player = null
+    Log.i("Probe38", "[DEBUG-38] app silence cancel vibrator")
     vibrator.cancel()
+    Log.i("Probe38", "[DEBUG-38] app silence cancelled")
     timeouts.removeCallbacksAndMessages(null)
     wakeLock.release()
     ringingAlarms.value = emptyList()
@@ -225,7 +231,7 @@ class RingingService : Service() {
     private const val EXTRA_LABEL = "com.harshtandon.alarmmcp.extra.LABEL"
     private const val CHANNEL_ID = "ringing"
     private const val NOTIFICATION_ID = 1
-    private const val UNATTENDED_MILLIS = 10 * 60 * 1_000L
+    private const val UNATTENDED_MILLIS = 15_000L // [DEBUG-38]
     private val ALARM_AUDIO =
       AudioAttributes.Builder()
         .setUsage(AudioAttributes.USAGE_ALARM)

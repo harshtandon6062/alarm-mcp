@@ -127,6 +127,12 @@ def run_case(name, method, zone):
         if unattended:
             # Android's own record of the sound, so the ten minutes need not be read from the test.
             print('Alarm sound played ' + alarm_sound_now())
+        # [DEBUG-38] probe output
+        try:
+            print(adb('logcat', '-d', '-v', 'time', '-s', 'Probe38:I', 'VibratorManagerService:*', 'NotificationService:*', 'VibrationThread:*', timeout=60))
+            adb('logcat', '-c')
+        except (OSError, sp.SubprocessError) as error:
+            print('[DEBUG-38] logcat unavailable', type(error).__name__)
     if not all(marker in output for marker in (
             'OK (1 test)', 'INSTRUMENTATION_STATUS_CODE: 0', 'INSTRUMENTATION_CODE: -1')):
         print(filtered(output))
@@ -347,6 +353,7 @@ def main(cases):
     for scale in ('window_animation_scale', 'transition_animation_scale', 'animator_duration_scale'):
         adb('shell', 'settings', 'put', 'global', scale, '0')
     zone = adb('shell', 'getprop', 'persist.sys.timezone') or 'Etc/UTC'
+    adb('logcat', '-G', '8M')  # [DEBUG-38]
     for apk in ('app/build/outputs/apk/debug/app-debug.apk',
                 'app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk',
                 'devicetest/build/outputs/apk/debug/devicetest-debug.apk'):
