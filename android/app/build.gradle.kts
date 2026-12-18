@@ -15,6 +15,20 @@ android {
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     // Each test starts from a fresh install state with no saved or scheduled alarms.
     testInstrumentationRunnerArguments["clearPackageData"] = "true"
+    // About links in Settings, as -PprivacyUrl=https://… and so on. Settings leaves out any not set.
+    for ((field, property) in
+      listOf(
+        "PRIVACY_URL" to "privacyUrl",
+        "TERMS_URL" to "termsUrl",
+        "HELP_URL" to "helpUrl",
+        "REPORT_URL" to "reportUrl",
+      )) {
+      val address = providers.gradleProperty(property).getOrElse("")
+      require(address.isEmpty() || Regex("https://[^\\s\"\\\\]+").matches(address)) {
+        "$property must be an https address"
+      }
+      buildConfigField("String", field, "\"$address\"")
+    }
   }
 
   buildTypes {

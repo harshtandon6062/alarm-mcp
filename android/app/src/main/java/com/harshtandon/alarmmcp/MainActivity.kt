@@ -1,11 +1,16 @@
 package com.harshtandon.alarmmcp
 
+import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.graphics.Color
+import android.provider.Settings
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.safeDrawingPadding
@@ -17,6 +22,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.lifecycleScope
@@ -33,6 +39,10 @@ import com.harshtandon.alarmmcp.pairing.PairingScreen
 import com.harshtandon.alarmmcp.ringing.RingingActivity
 import com.harshtandon.alarmmcp.ringing.RingingService
 import com.harshtandon.alarmmcp.ringing.reportMissedAlarms
+import com.harshtandon.alarmmcp.settings.AboutLinks
+import com.harshtandon.alarmmcp.settings.Appearance
+import com.harshtandon.alarmmcp.settings.AppearanceSetting
+import com.harshtandon.alarmmcp.settings.SettingsList
 import com.harshtandon.alarmmcp.ui.AlarmEditor
 import com.harshtandon.alarmmcp.ui.AlarmListScreen
 import com.harshtandon.alarmmcp.ui.Notice
@@ -51,8 +61,23 @@ class MainActivity : ComponentActivity() {
     super.onCreate(savedInstanceState)
     val alarms = (application as AgentAlarmApplication).alarms
     showRingingScreenWhileAlarmRings()
+    val appearances = AppearanceSetting(this)
     setContent {
-      AgentAlarmTheme {
+      var appearance by remember { mutableStateOf(appearances.read()) }
+      val dark =
+        when (appearance) {
+          Appearance.System -> isSystemInDarkTheme()
+          Appearance.Light -> false
+          Appearance.Dark -> true
+        }
+      // The status and navigation bar icons follow the app's appearance, not only the phone's.
+      LaunchedEffect(dark) {
+        enableEdgeToEdge(
+          SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT) { dark },
+          SystemBarStyle.auto(LIGHT_SCRIM, DARK_SCRIM) { dark },
+        )
+      }
+      AgentAlarmTheme(dark = dark) {
         val current by alarms.current.collectOnMainThread()
         var editing by rememberSaveable { mutableStateOf(false) }
         var guidingAfterSave by rememberSaveable { mutableStateOf(false) }
@@ -89,8 +114,9 @@ class MainActivity : ComponentActivity() {
         var guidingBeforePairing by rememberSaveable { mutableStateOf(false) }
         var pairing by rememberSaveable { mutableStateOf(false) }
         var managingAssistants by rememberSaveable { mutableStateOf(false) }
-        val paired = remember(pairing, managingAssistants) { hasPairedAssistant() }
-        val anyAssistant = remember(pairing, managingAssistants) { hasAnyAssistant() }
+        var inSettings by rememberSaveable { mutableStateOf(false) }
+        val paired = remember(pairing, managingAssistants, inSettings) { hasPairedAssistant() }
+        val anyAssistant = remember(pairing, managingAssistants, inSettings) { hasAnyAssistant() }
         if (managingAssistants && !pairing) {
           BackHandler { managingAssistants = false }
           Surface(modifier = Modifier.fillMaxSize()) {
@@ -100,6 +126,7 @@ class MainActivity : ComponentActivity() {
                 noBackupFilesDir = applicationContext.noBackupFilesDir,
                 onConnect = {
                   managingAssistants = false
+                  inSettings = false
                   guidingBeforePairing = true
                 },
                 onDone = { managingAssistants = false },
@@ -116,6 +143,40 @@ class MainActivity : ComponentActivity() {
                 origin = BuildConfig.WORKER_ORIGIN,
                 noBackupFilesDir = applicationContext.noBackupFilesDir,
                 onDone = { pairing = false },
+              )
+            }
+          }
+          return@AgentAlarmTheme
+        }
+        if (inSettings) {
+          BackHandler { inSettings = false }
+          Surface(modifier = Modifier.fillMaxSize()) {
+            Box(modifier = Modifier.safeDrawingPadding()) {
+              val canConnect = BuildConfig.WORKER_ORIGIN.isNotEmpty()
+              SettingsList(
+                appearance = appearance,
+                onAppearance = {
+                  appearance = it
+                  appearances.write(it)
+                },
+                version = BuildConfig.VERSION_NAME,
+                links =
+                  AboutLinks(
+                    privacy = BuildConfig.PRIVACY_URL,
+                    terms = BuildConfig.TERMS_URL,
+                    help = BuildConfig.HELP_URL,
+                    report = BuildConfig.REPORT_URL,
+                  ),
+                onOpenLink = ::openLink,
+                onPermissions = ::openAppSettings,
+                onAssistants = { managingAssistants = true }.takeIf { canConnect },
+                onConnectionInstructions =
+                  {
+                      inSettings = false
+                      guidingBeforePairing = true
+                    }
+                    .takeIf { canConnect },
+                onBack = { inSettings = false },
               )
             }
           }
@@ -172,7 +233,8 @@ class MainActivity : ComponentActivity() {
           onDeleteAlarm = { delete(it.id) },
           onConnectAssistant =
             { guidingBeforePairing = true }.takeIf { BuildConfig.WORKER_ORIGIN.isNotEmpty() },
-          onManageAssistants = { managingAssistants = true }.takeIf { anyAssistant },
+          assistantsConnected = anyAssistant,
+          onOpenSettings = { inSettings = true },
           // Undo is offered again after a newer message.
           notice = savedNotice ?: notice ?: undoNotice,
           banner = {
@@ -237,6 +299,20 @@ class MainActivity : ComponentActivity() {
     }
   }
 
+  private fun openLink(address: String) {
+    try {
+      startActivity(Intent(Intent.ACTION_VIEW, address.toUri()))
+    } catch (_: ActivityNotFoundException) {
+      // No browser on this phone. Settings stays open.
+    }
+  }
+
+  private fun openAppSettings() {
+    startActivity(
+      Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, "package:$packageName".toUri())
+    )
+  }
+
   /** Connected or still being disconnected, so the list of assistants has something to show. */
   private fun hasAnyAssistant(): Boolean =
     BuildConfig.WORKER_ORIGIN.isNotEmpty() &&
@@ -257,3 +333,7 @@ class MainActivity : ComponentActivity() {
     }
   }
 }
+
+// Android's own scrims behind the navigation bar, as `enableEdgeToEdge` uses by default.
+private val LIGHT_SCRIM = Color.argb(0xe6, 0xFF, 0xFF, 0xFF)
+private val DARK_SCRIM = Color.argb(0x80, 0x1b, 0x1b, 0x1b)

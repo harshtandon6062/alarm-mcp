@@ -14,6 +14,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
@@ -68,8 +69,9 @@ fun AlarmListScreen(
   onDeleteAlarm: (Alarm) -> Unit,
   onConnectAssistant: (() -> Unit)?,
   notice: Notice?,
-  /** Replaces Connect assistant once any assistant is connected or being disconnected. */
-  onManageAssistants: (() -> Unit)? = null,
+  /** Connect assistant leaves the top bar once any assistant is connected or being disconnected. */
+  assistantsConnected: Boolean = false,
+  onOpenSettings: () -> Unit = {},
   banner: @Composable () -> Unit = {},
   recent: List<RecentAlarm> = emptyList(),
   onReuseAlarm: (RecentAlarm) -> Unit = {},
@@ -91,14 +93,16 @@ fun AlarmListScreen(
       TopAppBar(
         title = { Text(stringResource(R.string.app_name)) },
         actions = {
-          if (onManageAssistants != null) {
-            TextButton(onClick = onManageAssistants) {
-              Text(stringResource(R.string.assistants))
-            }
-          } else if (onConnectAssistant != null) {
+          if (onConnectAssistant != null && !assistantsConnected) {
             TextButton(onClick = onConnectAssistant) {
               Text(stringResource(R.string.connect_assistant))
             }
+          }
+          IconButton(onClick = onOpenSettings) {
+            Icon(
+              painterResource(R.drawable.ic_settings),
+              contentDescription = stringResource(R.string.settings),
+            )
           }
         },
       )
