@@ -477,3 +477,5 @@ Metadata is stored as the JSON object the Worker accepted and is never shown in 
 | `CommitmentTest#aMatchAfterTheRequestedTimeIsNotAnswered` | A late match gets no receipt |
 | `CommitmentTest#theReferenceAndMetadataStayThroughChangesAndRestarts` | The reference and metadata survive changes and a restart |
 | `DeliveryTest#aRequestForAKnownCommitmentGetsTheExistingAlarm` | End to end through the local Worker: Claude sees the reference and metadata, gets `existing` for the disabled alarm, creates a new one after deletion, and a replay returns the first result |
+
+The new tests were written before the code they check, so the instrumentation APK first failed to compile against the old app. On 18 December 2026 the GitHub-hosted API 36 emulator ran `CommitmentTest` on the merge of `640f45a` into `6a049af`: 5/5 passed ([run 50198787261](https://github.com/harshtandon6062/alarm-mcp/actions/runs/50198787261)).
