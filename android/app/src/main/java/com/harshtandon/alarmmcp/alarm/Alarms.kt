@@ -111,6 +111,24 @@ class Alarms internal constructor(
     state.value.mapTo(restore) { it.id }
   }
 
+  /**
+   * Android forgets every alarm when the phone restarts. Gives it back each enabled alarm's next
+   * ring, including a snooze, and each disabled alarm's silent skip. Enabled alarms that came due
+   * while the phone was off move to Recent as Missed and are returned so the person can be told,
+   * because ringing them late would be wrong. Disabled ones move to Recent as Skipped. Call only
+   * after a restart: in a running phone an alarm that is due may still be ringing.
+   */
+  @Synchronized
+  fun recoverAfterReboot(): List<Alarm> {
+    skipPassed()
+    val missed = state.value.filter { it.enabled && !it.nextRing.isAfter(now()) }
+    if (missed.isNotEmpty()) finish(missed.map { it.id }.toSet(), Outcome.Missed)
+    state.value.mapTo(restore) { it.id }
+    refreshExactAlarmAccess()
+    state.value.filter { !it.enabled }.forEach(::expectSkip)
+    return missed
+  }
+
   fun save(scheduledAt: Instant, label: String? = null): SaveResult =
     schedule(
       Alarm(

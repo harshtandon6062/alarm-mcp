@@ -142,6 +142,23 @@ internal class Phone {
   fun scheduledRings(): Int =
     shell("dumpsys alarm").lines().count { RING.containsMatchIn(it) }
 
+  /** Agent Alarm's alarms of one type, such as RTC_WAKEUP or RTC, that go to its alarm receiver. */
+  fun receiverAlarms(type: String): Int = appAlarms(type).count { "AlarmReceiver" in it }
+
+  /** What Android's alarm list names each of Agent Alarm's alarms, for failure messages. */
+  fun alarmTags(): List<String> = appAlarms("RTC_WAKEUP") + appAlarms("RTC")
+
+  private fun appAlarms(type: String): List<String> {
+    val header = Regex("""^\s*$type #\d+: Alarm\{.* $APP\}""")
+    val lines = shell("dumpsys alarm").lines()
+    return lines.indices
+      .filter { header.containsMatchIn(lines[it]) }
+      .map { index ->
+        val tag = lines.drop(index + 1).take(3).firstOrNull { "tag=" in it }.orEmpty()
+        "$type " + tag.substringAfter("tag=").trim().replace(Regex("[^\\w.*:/$]"), "?")
+      }
+  }
+
   fun shell(command: String): String =
     instrumentation.uiAutomation.executeShellCommand(command).let {
       ParcelFileDescriptor.AutoCloseInputStream(it).bufferedReader().use { out -> out.readText() }
