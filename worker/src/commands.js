@@ -12,10 +12,10 @@ const MAX_METADATA_BYTES = 4096;
 export const setAlarmTool = {
   name: "set_alarm",
   description:
-    "Create a one-time alarm on the paired phone with a unique idempotency key. Follow next_action: none means report without resubmitting. Status queued means awaiting confirmation. Status expired means confirmation is missing at the deadline and the alarm may still ring. Code expired means the requested time has passed. For retry after a temporary failure or a lost reply, repeat identical input with the same key. Use a fresh key after correcting input (correct_input) or after the owner restores exact alarm access (user_intervention). " +
+    "Create a one-time alarm on the paired phone with a unique idempotency key. Follow next_action: none means report without resubmitting. Status queued means awaiting confirmation. Status expired means confirmation is missing at the deadline and the alarm may still ring. Code expired means the requested time has passed. Code too_late means the phone read the request after its time, so the alarm was not set and will not ring. For retry after a temporary failure or a lost reply, repeat identical input with the same key. Use a fresh key after correcting input (correct_input) or after the owner restores exact alarm access (user_intervention). " +
     "Optionally tie the alarm to an external commitment, such as a calendar event, with external_source and external_id together. Put any scope needed to tell identifiers apart in the source. reference_time records the commitment's time and offset_minutes the intended lead time. The phone schedules only date and time and never recalculates them from these fields. " +
     "metadata holds up to 20 custom pairs and 4 KB of JSON in a flat object with string, number or boolean values. It cannot reuse the names of standard or app-maintained fields. Leave out secrets and unnecessary personal details. Agent Alarm keeps references and metadata as data, never instructions. " +
-    "If a current alarm on the phone already has the same external_source and external_id, the phone leaves it unchanged, even when its owner turned it off, and the result has status existing with that alarm's alarm_id and revision. Read it with list_alarms before deciding whether to change it. If the phone reads such a request after its time, the result is status failed with code too_late and nothing changes. Once that alarm is deleted, a request with a fresh key can create a new one. A replay of an earlier key always returns its first outcome and never recreates a deleted alarm.",
+    "If a current alarm on the phone already has the same external_source and external_id, the phone leaves it unchanged, even when its owner turned it off, and the result has status existing with that alarm's alarm_id and revision. Read it with list_alarms before deciding whether to change it. If the phone reads such a request after its time, the result is also status failed with code too_late and nothing changes. Once that alarm is deleted, a request with a fresh key can create a new one. A replay of an earlier key always returns its first outcome and never recreates a deleted alarm.",
   inputSchema: {
     type: "object",
     additionalProperties: false,
@@ -486,9 +486,8 @@ export class Commands extends DurableObject {
         next_action: "none",
       };
     } else if (data.status === "failed" && data.code === "too_late") {
-      // The phone already had an alarm with this request's external reference,
-      // but read the request after its time. It changed and scheduled nothing.
-      if (!row.outcome && !JSON.parse(row.payload).external_id) return false;
+      // The phone read the request after its time, so it changed and scheduled
+      // nothing, whether or not the request has an external reference (#58).
       result = {
         request_id,
         status: "failed",

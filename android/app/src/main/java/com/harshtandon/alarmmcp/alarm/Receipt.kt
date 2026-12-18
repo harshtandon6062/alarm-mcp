@@ -20,9 +20,6 @@ internal data class Receipt(
   val existingAlarmId: String? = null,
   /** That alarm's revision when the phone answered. */
   val existingRevision: Int? = null,
-  /**
-   * Whether a current alarm already had the request's external reference but the phone read the
-   * request after its time. Nothing was changed or scheduled.
-   */
+  /** Whether the phone read the request after its time. Nothing was changed or scheduled. */
   val tooLate: Boolean = false,
 )

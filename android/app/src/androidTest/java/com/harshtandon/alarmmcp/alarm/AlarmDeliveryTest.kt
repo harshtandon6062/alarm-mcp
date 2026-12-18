@@ -1,6 +1,7 @@
 package com.harshtandon.alarmmcp.alarm
 
 import androidx.test.platform.app.InstrumentationRegistry
+import com.harshtandon.alarmmcp.delivery.acknowledgement
 import java.nio.file.Files
 import java.time.Instant
 import java.util.concurrent.CountDownLatch
@@ -203,13 +204,39 @@ class AlarmDeliveryTest {
     assertEquals(rejected, restarted.answer(request))
   }
 
+  // Harsh's decision of 18 December 2026 (#58): the phone says a late request was not set, so the
+  // assistant is not told that the alarm may still ring.
   @Test
-  fun pastDueRequestLeavesNoAlarmOrReceipt() {
+  fun pastDueRequestLeavesNoAlarmAndIsAnsweredTooLate() {
     val alarms = open { fail("Past-due request reached Android") }
     now = request.scheduledAt.plusSeconds(1)
-    assertNull(alarms.answer(request))
+    val late = checkNotNull(alarms.answer(request))
+    assertTrue(late.tooLate)
+    assertEquals(request.requestId, late.requestId)
+    assertEquals(request.id, late.alarmId)
+    assertNull(late.appliedAt)
     assertNull(alarms.find(request.id))
-    assertTrue(alarms.undelivered().isEmpty())
-    assertTrue(open { fail("Past-due registration survived restart") }.undelivered().isEmpty())
+    assertTrue(alarms.current.value.isEmpty())
+    val sent = acknowledgement(late)
+    assertEquals("failed", sent.getString("status"))
+    assertEquals("too_late", sent.getString("code"))
+    assertEquals("r1", sent.getString("request_id"))
+    assertTrue(sent.isNull("applied_at"))
+    assertEquals(listOf(late), alarms.undelivered())
+    // The answer stays until the Worker has it, and a restart never schedules the request.
+    val restarted = open { fail("Past-due registration survived restart") }
+    assertEquals(listOf(late), restarted.undelivered())
+    assertEquals(late, restarted.answer(request))
+    assertNull(restarted.find(request.id))
+  }
+
+  @Test
+  fun anInterruptedRegistrationReadAfterItsTimeIsNotAnsweredTooLate() {
+    interruptRegistration()
+    now = request.scheduledAt.plusSeconds(1)
+    // Android may already hold this alarm and ring it, so the phone cannot say it was not set.
+    val restarted = open { fail("Cannot schedule after the deadline") }
+    assertNull(restarted.answer(request))
+    assertTrue(restarted.undelivered().isEmpty())
   }
 }
