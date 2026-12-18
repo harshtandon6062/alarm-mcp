@@ -47,10 +47,18 @@ test("an edit to a creation the phone never fetched reaches the phone inside tha
   const client = await connect("170001");
   const queued = await set(client);
   assert.equal(queued.status, "queued");
-  const renaming = update(client, {
+  // Waiting for each answer keeps the order of requests and fetches certain.
+  const queuedEdit = await update(client, {
     idempotency_key: "u1",
     target_request_id: queued.request_id,
     changes: { label: "Taxi" },
+  });
+  assert.deepEqual(queuedEdit, {
+    request_id: queuedEdit.request_id,
+    alarm_id: queued.alarm_id,
+    status: "queued",
+    target_request_id: queued.request_id,
+    next_action: "none",
   });
   const commands = await fetchUntil(client, 1);
   // One command carries the final intent, so the phone sets the alarm once.
@@ -71,10 +79,11 @@ test("an edit to a creation the phone never fetched reaches the phone inside tha
       .status,
     200,
   );
-  const renamed = await renaming;
+  const renamed = (await list(client, { request_id: queuedEdit.request_id }))
+    .request;
   // Each request keeps its own outcome.
   assert.deepEqual(renamed, {
-    request_id: renamed.request_id,
+    request_id: queuedEdit.request_id,
     alarm_id: queued.alarm_id,
     status: "confirmed",
     revision: 1,
@@ -88,10 +97,6 @@ test("an edit to a creation the phone never fetched reaches the phone inside tha
     revision: 1,
     next_action: "none",
   });
-  assert.deepEqual(
-    (await list(client, { request_id: renamed.request_id })).request,
-    renamed,
-  );
   // A replay of either key returns its first outcome and sends nothing more.
   assert.deepEqual(
     await update(client, {
@@ -102,4 +107,97 @@ test("an edit to a creation the phone never fetched reaches the phone inside tha
     renamed,
   );
   assert.deepEqual(await fetched(client), []);
+});
+
+test("folded edits keep the latest value of each field and the earlier deadline", async () => {
+  const client = await connect("170002");
+  const queued = await set(client);
+  const target_request_id = queued.request_id;
+  // Moving later cannot let the creation apply after its first time.
+  const later = await update(client, {
+    idempotency_key: "u1",
+    target_request_id,
+    changes: {
+      date: "2099-01-15",
+      time: "08:00",
+      time_zone: "Asia/Kolkata",
+      label: null,
+      metadata: { trip: 1 },
+    },
+  });
+  const renamed = await update(client, {
+    idempotency_key: "u2",
+    target_request_id,
+    changes: { label: "Taxi", metadata: { trip: 2 } },
+  });
+  const commands = await fetchUntil(client, 1);
+  assert.equal(commands.length, 1);
+  assert.equal(commands[0].deadline, "2099-01-15T01:30:00Z");
+  assert.deepEqual(commands[0].changes, {
+    scheduled_at: "2099-01-15T02:30:00Z",
+    label: "Taxi",
+    metadata: { trip: 2 },
+  });
+  await answer(client, commands[0], { status: "applied", revision: 1 });
+  for (const { request_id } of [later, renamed])
+    assert.deepEqual((await list(client, { request_id })).request, {
+      request_id,
+      alarm_id: queued.alarm_id,
+      status: "confirmed",
+      revision: 1,
+      target_request_id,
+      next_action: "none",
+    });
+  // A later change to the alarm itself runs until its new ring time.
+  update(client, {
+    idempotency_key: "u3",
+    alarm_id: queued.alarm_id,
+    expected_revision: 1,
+    changes: { label: "Cab" },
+  });
+  const [next] = await fetchUntil(client, 1);
+  assert.equal(next.operation, "update_alarm");
+  assert.equal(next.deadline, "2099-01-15T02:30:00Z");
+});
+
+test("an edit cannot remove the creation's time or move it into the past", async () => {
+  const client = await connect("170003");
+  const queued = await set(client);
+  const target_request_id = queued.request_id;
+  assert.deepEqual(
+    await update(client, {
+      idempotency_key: "u1",
+      target_request_id,
+      changes: { date: "2001-01-15", time: "07:00", time_zone: "Asia/Kolkata" },
+    }),
+    { status: "failed", code: "expired", next_action: "correct_input" },
+  );
+  // Another assistant's creation is not one this assistant can name.
+  const other = await connect("170004", client.key);
+  assert.deepEqual(
+    await update(other, {
+      idempotency_key: "u2",
+      target_request_id,
+      changes: { label: "Taxi" },
+    }),
+    { status: "failed", code: "unknown_request", next_action: "correct_input" },
+  );
+  // Selectors cannot be mixed.
+  const mixed = await rpc(other.access_token, "tools/call", {
+    name: "update_alarm",
+    arguments: {
+      idempotency_key: "u3",
+      target_request_id,
+      alarm_id: queued.alarm_id,
+      expected_revision: 1,
+      changes: { label: "Taxi" },
+    },
+  });
+  assert.equal(mixed.structuredContent.status, "failed");
+  const commands = await fetchUntil(client, 1);
+  assert.equal(commands.length, 1);
+  assert.deepEqual(commands[0].changes, {
+    scheduled_at: "2099-01-15T01:30:00Z",
+    label: "Airport",
+  });
 });

@@ -801,7 +801,7 @@ export class Commands extends DurableObject {
       };
     else {
       const [created] = this.sql.exec(
-        "SELECT deadline,outcome FROM requests WHERE alarm_id=?",
+        "SELECT request_id,deadline,outcome FROM requests WHERE alarm_id=?",
         alarm_id,
       );
       if (
@@ -810,6 +810,15 @@ export class Commands extends DurableObject {
       )
         return null;
       alarm = { revision: 1, deadline: created.deadline };
+      // A time folded into the creation can be later than its deadline (#17).
+      const folded = this.sql.exec(
+        "SELECT payload FROM updates JOIN targets USING (request_id) WHERE target_request_id=? AND folded=1 ORDER BY updates.rowid",
+        created.request_id,
+      );
+      for (const { payload } of folded) {
+        const { scheduled_at } = JSON.parse(payload);
+        if (scheduled_at) alarm.deadline = Date.parse(scheduled_at);
+      }
     }
     const confirmed = this.sql.exec(
       "SELECT payload,outcome FROM updates WHERE alarm_id=? AND outcome IS NOT NULL ORDER BY sequence",
