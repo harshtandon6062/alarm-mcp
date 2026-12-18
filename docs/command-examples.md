@@ -2,7 +2,7 @@
 
 These examples define JSON field names and result codes for #1. IDs are abbreviated. Each line in a block is a separate message. Times use UTC on the wire after the Worker resolves the supplied local date, time and zone.
 
-**Availability.** Only `set_alarm` and `list_alarms` are available. Alarms are always enabled until the phone has a toggle. External references, `reference_time`, `offset_minutes` and `metadata` await #14. Omit those fields from both the input and the fetched changes in section 1. Sections 3 and 4 describe future tools.
+**Availability.** Only `set_alarm` and `list_alarms` are available. External references, `reference_time`, `offset_minutes` and `metadata` await #14. Omit those fields from both the input and the fetched changes in section 1. Sections 3 and 4 describe future tools.
 
 ## 1. Set an alarm and confirm it
 

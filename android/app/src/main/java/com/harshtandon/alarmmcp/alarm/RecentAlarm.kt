@@ -19,4 +19,6 @@ enum class Outcome {
   Completed,
   /** Nobody answered it. */
   Missed,
+  /** It was off when its time came. */
+  Skipped,
 }

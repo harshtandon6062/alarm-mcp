@@ -9,4 +9,13 @@
     <string name="label_too_long">Use 100 characters or fewer.</string>
     <string name="next_alarm">Next alarm in %1$s</string>
     <string name="alarm_set">Alarm set for %1$s from now</string>
+    <string name="alarm_saved_off">Changes saved. This alarm is still off.</string>
+    <string name="delete_alarm">Delete alarm</string>
+    <string name="alarm_deleted">Alarm deleted</string>
+    <string name="undo">Undo</string>
+    <string name="turn_on_passed">This alarm’s time has passed.</string>
+    <string name="turn_on_unavailable">This alarm is still off because Android could not schedule it. Try again later.</string>
+    <string name="turn_on_needs_exact_alarms">This alarm is still off. Android must allow Agent Alarm to set exact alarms.</string>
+    <string name="undo_passed">This alarm’s time has passed, so it was not restored.</string>
+    <string name="undo_unavailable">This alarm is back but turned off because Android could not schedule it.</string>
 </resources>

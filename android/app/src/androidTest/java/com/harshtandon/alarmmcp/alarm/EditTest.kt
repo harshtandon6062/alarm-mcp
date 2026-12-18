@@ -34,6 +34,8 @@ class EditTest {
       refusal?.let { throw it }
       rings[alarm.id] = alarm.nextRing
     }
+    override fun scheduleSkip(alarm: Alarm) = Unit
+    override fun cancel(id: String) = Unit
   }
 
   private val phone = Phone()
@@ -139,5 +141,24 @@ class EditTest {
 
     assertTrue(alarms.edit(passport.id, changed, "Changed") is SaveResult.Saved)
     assertEquals(mapOf(passport.id to changed), phone.rings)
+  }
+
+  /** The editor offers a snoozed alarm's next ring, so saving that time leaves it alone. */
+  @Test
+  fun renamingASnoozedAlarmKeepsItsTimeItsSnoozeAndWhoChoseTheTime() {
+    val alarms = open()
+    alarms.answer(airport)
+    now = airport.scheduledAt
+    alarms.snooze(setOf(airport.id))
+    val snoozed = checkNotNull(alarms.find(airport.id))
+
+    alarms.edit(airport.id, snoozed.nextRing, "Station")
+
+    val renamed = snoozed.copy(
+      label = "Station", revision = 2, lastModifiedBy = "user", lastModifiedAt = now,
+    )
+    assertEquals("g1", renamed.lastTimeChangedBy)
+    for (opened in listOf(alarms, open())) assertEquals(renamed, opened.find(airport.id))
+    assertEquals(now.plusSeconds(600), phone.rings[airport.id])
   }
 }

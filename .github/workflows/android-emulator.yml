@@ -12,7 +12,8 @@ jobs:
       (startsWith(github.head_ref, 'cloud/') || startsWith(github.head_ref, 'duet/')) &&
       contains(github.event.pull_request.title, '[emulator-')
     concurrency:
-      group: agent-alarm-emulator
+      # One run per pull request; separate pull requests may run side by side on GitHub's runners.
+      group: agent-alarm-emulator-${{ github.event.pull_request.number }}
       cancel-in-progress: false
     runs-on: ubuntu-24.04
     timeout-minutes: 110
@@ -38,6 +39,14 @@ jobs:
         run: |
           set -eu
           sudo chown "$(id -u)" /dev/kvm
+          # The Play image needs about 7.4 GB for userdata; the hosted image leaves about 7 GB free.
+          # Remove preinstalled toolchains this job never uses (not the Android SDK itself).
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/local/share/boost \
+            /opt/hostedtoolcache/CodeQL /usr/share/swift "$ANDROID_HOME/ndk"
+          df -h / | tail -1
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
+          printf '%s\n' "$ANDROID_HOME/cmdline-tools/latest/bin" "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          command -v sdkmanager avdmanager
           sdkmanager 'platforms;android-36' 'build-tools;36.0.0' 'emulator' 'system-images;android-36;google_apis_playstore;x86_64'
           npm ci --prefix worker
           cd android
@@ -45,11 +54,23 @@ jobs:
       - name: Run on disposable Google Play emulator
         run: |
           set -eu
+          # avdmanager follows XDG_CONFIG_HOME on hosted runners but the emulator reads ~/.android, so pin both.
+          export ANDROID_AVD_HOME="$HOME/.android/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          df -h "$ANDROID_AVD_HOME" | tail -1
           echo no | avdmanager create avd -n alarm-ci -k 'system-images;android-36;google_apis_playstore;x86_64' --device pixel_6
-          "$ANDROID_HOME/emulator/emulator" -avd alarm-ci -port 5554 -no-window -no-audio -no-snapshot -no-boot-anim -no-metrics -gpu swiftshader -feature -Vulkan -accel on -cores 2 -memory 2048 > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          "$ANDROID_HOME/emulator/emulator" -avd alarm-ci -port 5554 -no-window -no-audio -no-snapshot -no-boot-anim -no-metrics -gpu swiftshader -feature -Vulkan -accel on -cores 2 -memory 3072 > "$RUNNER_TEMP/emulator.log" 2>&1 &
           pid=$!
           trap 'kill "$pid" 2>/dev/null || true' EXIT
-          python3 -u ci/android-tests.py selected
+          python3 -u ci/android-tests.py selected || {
+            status=$?
+            if kill -0 "$pid" 2>/dev/null; then echo 'Emulator process still running'; else
+              wait "$pid" || echo "Emulator process exited with status $?"
+              # Before any app is installed the emulator's own startup lines hold no test data.
+              grep -E '(FATAL|ERROR|WARNING|PANIC)' "$RUNNER_TEMP/emulator.log" | cut -c1-300 | head -40 || true
+            fi
+            exit "$status"
+          }
       - name: Retain filtered diagnostics
         if: failure()
         uses: actions/upload-artifact@v4

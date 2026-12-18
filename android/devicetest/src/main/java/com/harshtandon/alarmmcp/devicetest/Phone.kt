@@ -29,7 +29,16 @@ internal class Phone {
   // Android settings change this for the whole UID. Withdrawing it that way kills the app.
   fun allowExactAlarms() = shell("appops set --uid $APP SCHEDULE_EXACT_ALARM allow")
 
-  fun denyExactAlarms() = shell("appops set --uid $APP SCHEDULE_EXACT_ALARM deny")
+  fun denyExactAlarms() {
+    val running = process()
+    val allowed = "allow" in shell("appops get --uid $APP SCHEDULE_EXACT_ALARM")
+    shell("appops set --uid $APP SCHEDULE_EXACT_ALARM deny")
+    // Android stops the app a moment later. Reopening it before then races that stop.
+    if (allowed && running != null) waitUntil("Android stops the app") { process() != running }
+  }
+
+  /** The app's process id, or null while it is not running. */
+  private fun process(): String? = shell("pidof $APP").trim().ifEmpty { null }
 
   fun allowNotifications() = shell("pm grant $APP android.permission.POST_NOTIFICATIONS")
 
@@ -58,6 +67,16 @@ internal class Phone {
     checkNotNull(device.wait(Until.findObject(day), TIMEOUT)) { "No alarm is listed" }.click()
   }
 
+  /** Taps the on or off switch of the only alarm in the list. */
+  fun tapSwitch() = alarmSwitch().click()
+
+  fun isSwitchOn(): Boolean = alarmSwitch().isChecked
+
+  private fun alarmSwitch() =
+    checkNotNull(device.wait(Until.findObject(By.pkg(APP).checkable(true)), TIMEOUT)) {
+      "No alarm switch"
+    }
+
   fun typeLabel(label: String) {
     val field = By.clazz("android.widget.EditText")
     checkNotNull(device.wait(Until.findObject(field), TIMEOUT)) { "No label field" }.text = label
@@ -78,7 +97,13 @@ internal class Phone {
     val target = By.res("com.android.permissioncontroller", button)
     checkNotNull(device.wait(Until.findObject(target), TIMEOUT)) { "No notification request" }
       .click()
-    check(device.wait(Until.gone(target), TIMEOUT)) { "The notification request stayed open" }
+    // On the hosted emulator Android's request sometimes drops a tap that arrives while its window
+    // is still settling. Tap again while it stays open, at most three taps in all.
+    var taps = 1
+    while (!device.wait(Until.gone(target), 5_000)) {
+      check(taps++ < 3) { "The notification request stayed open" }
+      device.findObject(target)?.click()
+    }
   }
 
   /** Turns on the single switch of an Android special access page, then returns to the app. */

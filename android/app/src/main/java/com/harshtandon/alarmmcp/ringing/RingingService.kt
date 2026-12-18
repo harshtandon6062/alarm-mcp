@@ -66,8 +66,7 @@ class RingingService : Service() {
   private fun ring(intent: Intent, redelivered: Boolean) {
     val alreadyRinging = ringing.value.isNotEmpty()
     val delivered = deliveredAlarm(intent)
-    // The receiver has just confirmed the alarm. After a restart it may have ended already.
-    val alarm = alarms.find(delivered.id) ?: delivered.takeUnless { redelivered }
+    val alarm = alarmToRing(alarms.find(delivered.id), delivered, redelivered, Instant.now())
     if (alarm != null && alarm !in ringing.value) {
       // Android delivers alarms due together in any order, so keep the order of the alarm list.
       val order = alarms.current.value.map { it.id }
@@ -76,7 +75,10 @@ class RingingService : Service() {
       wakeLock.acquire(UNATTENDED_MILLIS + 60_000)
       HandlerCompat.postDelayed(timeouts, { miss(alarm) }, alarm, UNATTENDED_MILLIS)
     }
-    // Android requires this even when the alarm is gone and there is nothing left to ring.
+    // Android repeats the request after it restarts the app. With nothing due it needs no
+    // foreground service, which Android refuses anyway once exact alarm access is gone.
+    if (redelivered && ringing.value.isEmpty()) return stopRinging()
+    // A first request requires this even when the alarm is gone and there is nothing to ring.
     ServiceCompat.startForeground(
       this,
       NOTIFICATION_ID,

@@ -1,8 +1,11 @@
 package com.harshtandon.alarmmcp.ringing
 
 import android.Manifest
+import android.app.AlarmManager
 import android.app.KeyguardManager
+import android.app.PendingIntent
 import android.content.Context
+import android.content.Intent
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
@@ -76,6 +79,31 @@ class TestPhone(private val context: Context) {
     val sinceStart = SystemClock.elapsedRealtime() - startedElapsed
     moveClockTo(startedAt.plusMillis(sinceStart))
     shell("settings put global auto_time 1")
+  }
+
+  /** Reaches Android's limit on registered alarms for the duration of [block]. */
+  fun whileAndroidRefusesNewAlarms(block: () -> Unit) {
+    val alarmManager = context.getSystemService(AlarmManager::class.java)
+    val at = System.currentTimeMillis() + 7 * 24 * 60 * 60 * 1_000L
+    val added = mutableListOf<PendingIntent>()
+    try {
+      val refused =
+        runCatching {
+            repeat(1_000) {
+              val intent =
+                Intent("com.harshtandon.alarmmcp.test.FILLER").setPackage(context.packageName)
+              val filler =
+                PendingIntent.getBroadcast(context, it, intent, PendingIntent.FLAG_IMMUTABLE)
+              alarmManager.set(AlarmManager.RTC, at, filler)
+              added += filler
+            }
+          }
+          .exceptionOrNull() is IllegalStateException
+      check(refused) { "Android accepted ${added.size} alarms" }
+      block()
+    } finally {
+      added.forEach(alarmManager::cancel)
+    }
   }
 
   fun waitForText(text: String, timeoutMillis: Long = 15_000) =

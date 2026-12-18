@@ -28,6 +28,8 @@ class SnoozeTest {
     val scheduler = object : AlarmScheduler {
       override fun canScheduleExactAlarms() = exactAlarmsAllowed
       override fun schedule(alarm: Alarm) = register(alarm)
+      override fun scheduleSkip(alarm: Alarm) = Unit
+      override fun cancel(id: String) = Unit
     }
     return Alarms(
       AlarmStore(directory),

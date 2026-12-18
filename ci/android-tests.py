@@ -1,4 +1,5 @@
 """Run each instrumentation method on a disposable GitHub runner. No live services."""
+from datetime import datetime
 from pathlib import Path
 import os
 import re
@@ -96,39 +97,115 @@ def run_case(name, method, zone):
         perm = 'android.permission.POST_NOTIFICATIONS'
         adb('shell', 'pm', 'revoke', PKG, perm)
         adb('shell', 'pm', 'clear-permission-flags', PKG, perm, 'user-set', 'user-fixed')
+    # Right after boot, and after each reset above, Android still has broadcasts queued. A test
+    # that waits for the app to react to a broadcast would otherwise wait behind them.
+    adb('shell', 'am', 'wait-for-broadcast-barrier', timeout=180)
     options = []
     if name == DELIVERY:
         options = ['-e', 'localWorker', 'true']
     if name == ASSISTANT:
         options = ['-e', 'assistantAlarm', 'true']
     key = f'{name}#{method}'
-    output = adb('shell', 'am', 'instrument', '-w', '-r', *options, '-e', 'class',
-                 PKG + '.' + key, runner + '/androidx.test.runner.AndroidJUnitRunner',
-                 timeout=780 if method.startswith('tenUnattended') else 240)
+    unattended = method.startswith('tenUnattended')
+    try:
+        output = adb('shell', 'am', 'instrument', '-w', '-r', *options, '-e', 'class',
+                     PKG + '.' + key, runner + '/androidx.test.runner.AndroidJUnitRunner',
+                     timeout=780 if unattended else 240)
+    finally:
+        if unattended:
+            # Android's own record of the sound, so the ten minutes need not be read from the test.
+            print('Alarm sound played ' + alarm_sound_now())
     if not all(marker in output for marker in (
             'OK (1 test)', 'INSTRUMENTATION_STATUS_CODE: 0', 'INSTRUMENTATION_CODE: -1')):
         print(filtered(output))
         raise RuntimeError('Failed or skipped ' + key)
 
 
+def alarm_sound_now():
+    try:
+        uid = re.search(rf'^package:{re.escape(PKG)} uid:(\d+)$', adb('shell', 'cmd', 'package', 'list', 'packages', '-U', PKG), re.M)
+        return alarm_sound(adb('shell', 'dumpsys', 'audio'), int(uid.group(1))) if uid else 'app not listed'
+    except (OSError, sp.SubprocessError):
+        return 'unavailable'
+
+
+def alarm_sound(dump, uid):
+    """How long the app's newest alarm sound played, from the audio service's event log."""
+    stamp = r'(\d\d-\d\d \d\d:\d\d:\d\d[:.]\d{3})'
+    players = re.findall(stamp + rf' new player piid:(\d+) u(?:id)?/pid:{uid}/\d+ .*usage=USAGE_ALARM', dump)
+    if not players:
+        # Show the shape of the app's audio lines so the pattern can be corrected.
+        shapes = [' '.join(re.sub(r'[^A-Za-z0-9 :/._=-]', '', line).split())[:200]
+                  for line in dump.splitlines() if 'piid' in line and str(uid) in line]
+        return '; '.join(['not found'] + shapes[-3:])
+    piid = players[-1][1]
+    events = re.findall(stamp + rf' player piid:{piid} event:(\w+)', dump)
+
+    def moment(text, year=2000):
+        # The log has no year. 2000 allows February 29.
+        return datetime.strptime(f'{year}-{text[:14]}.{text[15:]}', '%Y-%m-%d %H:%M:%S.%f')
+
+    start = next((moment(at) for at, event in events if event == 'started'), None)
+    if start is None:
+        return 'not started'
+    # A sound that plays into a new year ends in January of the year after.
+    ends = [moment(at) if moment(at) >= start else moment(at, 2001)
+            for at, event in events if event in ('paused', 'stopped', 'released', 'idle')]
+    if not ends:
+        return 'still playing'
+    return f'{(min(ends) - start).total_seconds():.1f} s'
+
+
 def filtered(raw):
     # Keep only source coordinates and known failure categories, never messages.
     frames = re.findall(r'\(([A-Za-z_]\w{0,80}\.(?:kt|java):\d{1,6})\)', raw)
     categories = ['AssertionError', 'SecurityException', 'TimeoutException', 'FATAL EXCEPTION',
-                  'ANR in', 'OutOfMemoryError', 'PANIC', 'KVM', 'Segmentation fault']
-    return '\n'.join([c for c in categories if c in raw] + list(dict.fromkeys(frames))[:60])
+                  'ANR in', 'OutOfMemoryError', 'PANIC', 'KVM', 'Segmentation fault',
+                  'FATAL', 'ERROR |', 'requires hardware acceleration', 'Permission denied',
+                  'No such file', 'Could not', 'qemu']
+    # A process name says which app stopped responding without saying anything about the test.
+    anr = [f'ANR process {name}' for name in dict.fromkeys(re.findall(r'ANR in ([\w.:]{1,100})', raw))]
+    return '\n'.join([c for c in categories if c in raw] + anr[:5] + list(dict.fromkeys(frames))[:60])
+
+
+def focus(dump):
+    # Window titles are app names or system dialog titles. Unusual characters become "?".
+    found = re.search(r'mCurrentFocus=(?:Window\{\w+ u\d+ ([^}]{0,200})\}|(null))', dump)
+    if not found:
+        return 'absent'
+    if found[2]:
+        return 'none'
+    return re.sub(r'[^\w .:/$-]', '?', found[1])[:120]
+
+
+def keyboard(dump):
+    # A keyboard left open can sit over a system dialog that a test needs to tap.
+    found = re.search(r'mInputShown=(true|false)', dump)
+    return {'true': 'shown', 'false': 'hidden'}.get(found and found[1], 'unknown')
 
 
 def diagnostics():
     directory = Path(os.environ['RUNNER_TEMP'])
     log = directory / 'emulator.log'
+    lines = []
+    if log.exists():
+        lines.append('Emulator ' + filtered(log.read_text(errors='replace')))
+    try:
+        lines.append('Logcat ' + filtered(adb('logcat', '-d', '-t', '500', timeout=10)))
+    except (OSError, sp.SubprocessError):
+        lines.append('Logcat unavailable')
+    try:
+        lines.append('Focus ' + focus(adb('shell', 'dumpsys', 'window', 'displays', timeout=10)))
+    except (OSError, sp.SubprocessError):
+        lines.append('Focus unavailable')
+    try:
+        lines.append('Keyboard ' + keyboard(adb('shell', 'dumpsys', 'input_method', timeout=10)))
+    except (OSError, sp.SubprocessError):
+        lines.append('Keyboard unavailable')
     with (directory / 'filtered-android.txt').open('a') as out:
-        if log.exists():
-            print('Emulator', filtered(log.read_text(errors='replace')), file=out)
-        try:
-            print('Logcat', filtered(adb('logcat', '-d', '-t', '500', timeout=10)), file=out)
-        except (OSError, sp.SubprocessError):
-            print('Logcat unavailable', file=out)
+        print(*lines, sep='\n', file=out)
+    # Artifacts may be unreadable to the reviewer, so the filtered lines also go to the job log.
+    print(*lines, sep='\n')
 
 
 def exercise(cases, execute):
@@ -149,7 +226,7 @@ def exercise(cases, execute):
                 failures.append('FAIL ' + key + ' ' + type(error).__name__)
                 print(failures[-1])
                 diagnostics()
-                if adb('get-state') != 'device' or adb('shell', 'cmd', 'user', 'is-user-unlocked', '0') != 'true':
+                if not usable():
                     raise RuntimeError('Device offline or locked') from None
                 continue
             passed.add((name, method))
@@ -164,12 +241,39 @@ def exercise(cases, execute):
         raise RuntimeError('Incomplete instrumentation suite')
 
 
+def usable():
+    # API 36 has no `cmd user is-user-unlocked`, so ask the activity manager and fall back to
+    # the property Android sets once the first user's encrypted storage is unlocked.
+    try:
+        if adb('get-state') != 'device':
+            return False
+    except sp.SubprocessError:
+        return False
+    try:
+        if 'RUNNING_UNLOCKED' in adb('shell', 'am', 'get-started-user-state', '0'):
+            return True
+    except sp.CalledProcessError:
+        pass
+    try:
+        return adb('shell', 'getprop', 'sys.user.0.ce_available') == 'true'
+    except sp.CalledProcessError:
+        return False
+
+
+def booted():
+    # Right after adb first sees the emulator its shell can still refuse commands.
+    try:
+        return adb('shell', 'getprop', 'sys.boot_completed') == '1'
+    except sp.CalledProcessError:
+        return False
+
+
 def main(cases):
     if os.getenv('GITHUB_ACTIONS') != 'true' or os.getenv('RUNNER_ENVIRONMENT') != 'github-hosted':
         raise SystemExit('Only for a disposable GitHub-hosted runner')
     adb('wait-for-device', timeout=180)
     for _ in range(150):
-        if adb('shell', 'getprop', 'sys.boot_completed') == '1':
+        if booted():
             break
         time.sleep(2)
     else:
@@ -178,6 +282,14 @@ def main(cases):
         raise RuntimeError('Wrong emulator')
     adb('shell', 'input', 'keyevent', 'KEYCODE_WAKEUP')
     adb('shell', 'wm', 'dismiss-keyguard')
+    # On this slow two-core emulator Google's own apps sometimes stop responding, and the
+    # "isn't responding" dialog then covers whichever test is running. Without the dialog Android
+    # closes the stuck app instead, and an ANR in Agent Alarm still fails its test.
+    adb('shell', 'settings', 'put', 'global', 'hide_error_dialogs', '1')
+    # Software graphics on two cores leave Android little time for anything else, so turn off
+    # window and transition animations as Android's testing guide advises.
+    for scale in ('window_animation_scale', 'transition_animation_scale', 'animator_duration_scale'):
+        adb('shell', 'settings', 'put', 'global', scale, '0')
     zone = adb('shell', 'getprop', 'persist.sys.timezone') or 'Etc/UTC'
     for apk in ('app/build/outputs/apk/debug/app-debug.apk',
                 'app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk',
