@@ -693,3 +693,12 @@ See [the Worker side](../worker/README.md#outcomes-of-an-assistants-alarms-29) f
 | Disconnecting forgets only that assistant's records | `alarm.OutcomeTest#disconnectingAnAssistantForgetsItsRecordsOnly` |
 | End to end through the local Worker: no outcome after an undone deletion, then a cancellation and a deletion reach Claude with only the shared fields, never Recent or the label | `DeliveryTest#claudeLearnsHowItsAlarmsEndedButNotAnUndoneDeletion` |
 | The approval prompt says what Claude learns about its ended alarms and for how long | `pairing.ApprovalTest#disclosesWhatClaudeLearnsAboutItsEndedAlarmsAndForHowLong` |
+
+### Checks
+
+On 18 December 2026 on a disposable cloud machine with JDK 17 and Android SDK 36, branched from `integration/agent-alarm` at `e898569`, the debug, instrumentation and `devicetest` APKs built, the unit tests (20) passed and `lintDebug` reported no errors. `ci/test_runner.py` and the other CI tests passed (32). `ci/android-tests.py list` finds 191 instrumentation methods. Worker `npm test` passed 119 with 4 skipped.
+
+- `alarm.OutcomeTest` was run first against a version that recorded nothing: 5 of its 6 cases failed on their assertions ([run 50357389329](https://github.com/harshtandon6062/alarm-mcp/actions/runs/50357389329)); the sixth, that the person's own alarms are never shared, cannot fail on such a version. With the change all 6 passed ([run 50359784145](https://github.com/harshtandon6062/alarm-mcp/actions/runs/50359784145)).
+- On the GitHub-hosted API 36 emulator: `DeliveryTest` 22 of 22 with the local Worker ([run 50361432906](https://github.com/harshtandon6062/alarm-mcp/actions/runs/50361432906)), `pairing.ApprovalTest` 3 of 3 ([run 50364588700](https://github.com/harshtandon6062/alarm-mcp/actions/runs/50364588700)), `alarm.ControlTest` 18 of 18 ([run 50366222473](https://github.com/harshtandon6062/alarm-mcp/actions/runs/50366222473)) and `alarm.CancelTest` 8 of 8 ([run 50367975908](https://github.com/harshtandon6062/alarm-mcp/actions/runs/50367975908)), each on the first attempt. The new `DeliveryTest` and `ApprovalTest` cases were not run red first.
+
+Not tested: a snoozed alarm's retention, which waits for Harsh's decision, and a physical phone. The full suite runs at integration.
