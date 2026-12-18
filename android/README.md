@@ -460,3 +460,24 @@ The session ran from 14:43:22 to 14:49:28 IST and ended when the runner finished
 The round trip moves the local Worker's clock forward instead of waiting two minutes. The test stands in for FCM by delivering the push itself.
 
 These checks used the local Worker. The list has not been checked with live Claude, real pushes or a physical phone.
+
+### Cancellations (#16)
+
+The phone applies an assistant's `cancel_alarm` command before any creation in the same fetch. It keeps one answer per cancellation in `cancellations.json`, next to the creation receipts, and sends it until the Worker accepts it.
+
+- An unchanged alarm is removed from the list and from Android. It does not go to Recent and Undo is not offered. The answer carries the next revision.
+- If the person changed the alarm after the assistant read it, the alarm stays and the answer is a stale-revision conflict with the current revision.
+- If the phone has no such alarm, it answers that the alarm is absent and from then on refuses a creation for that alarm ID. A creation the phone had fetched but not applied is therefore never set.
+- At or after the deadline the phone applies nothing. The deadline is the alarm's next ring when the assistant asked, so a later snooze cannot extend it.
+- A repeated cancellation gets the first answer. If the app stopped after saving an answer but before removing the alarm, the repeat removes it.
+
+| Method | Checks |
+| --- | --- |
+| `CancelTest#aCancellationRemovesTheAlarmWithoutRingingOrRecent` | Removal, next revision, no Recent or Undo, the same answer after a restart |
+| `CancelTest#aCancellationBeforeItsCreationKeepsTheAlarmFromEverBeingSet` | A later creation is refused, also after a restart |
+| `CancelTest#aCancellationForAnOlderRevisionLeavesTheChangedAlarmAlone` | A person's edit defeats a stale cancellation |
+| `CancelTest#aCancellationAtOrAfterItsDeadlineIsNotApplied` | Nothing is applied at the deadline |
+| `CancelTest#aSnoozeAfterTheCancellationWasSentCannotExtendItsDeadline` | The deadline stays at the ring the assistant saw. A cancellation made during a snooze uses the next ring |
+| `CancelTest#aDeliveredAnswerIsNotSentAgain` | An accepted answer is not sent again |
+| `DeliveryTest#claudeCancelsACurrentAlarmAndThePhoneRemovesIt` | End to end with the local Worker: Claude cancels a confirmed alarm and gets confirmation only after the phone removed it |
+| `DeliveryTest#aCancellationThatOvertakesItsCreationKeepsTheAlarmFromBeingSet` | End to end: the phone fetched the creation, but the cancellation reaches it first, so no alarm is set and the creation ends as withdrawn |
