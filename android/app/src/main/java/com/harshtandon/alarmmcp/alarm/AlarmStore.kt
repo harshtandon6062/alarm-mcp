@@ -10,7 +10,15 @@ import org.json.JSONObject
 internal class AlarmStore(directory: File) {
   private val file = AtomicFile(File(directory, "alarms.json"))
 
-  data class Contents(val saved: List<Alarm>, val registering: List<Alarm>)
+  /**
+   * [rescheduling] holds saved alarms whose new ring was being given to Android when the app last
+   * wrote, so Android may not have it.
+   */
+  data class Contents(
+    val saved: List<Alarm>,
+    val registering: List<Alarm>,
+    val rescheduling: Set<String> = emptySet(),
+  )
 
   fun read(): Contents {
     if (!file.baseFile.exists()) return Contents(emptyList(), emptyList())
@@ -19,9 +27,11 @@ internal class AlarmStore(directory: File) {
     val writtenAt = Instant.ofEpochMilli(file.baseFile.lastModified())
     val saved = mutableListOf<Alarm>()
     val registering = mutableListOf<Alarm>()
+    val rescheduling = mutableSetOf<String>()
     for (index in 0 until json.length()) {
       val item = json.getJSONObject(index)
       val alarms = if (item.optBoolean("registering")) registering else saved
+      if (item.optBoolean("rescheduling")) rescheduling += item.getString("id")
       val createdBy = item.optString("createdBy", "user")
       val appliedAt = item.optString("appliedAt").takeIf { it.isNotEmpty() }?.let(Instant::parse)
       alarms += Alarm(
@@ -49,16 +59,21 @@ internal class AlarmStore(directory: File) {
         metadata = item.optString("metadata").takeIf { item.has("metadata") },
       )
     }
-    return Contents(saved, registering)
+    return Contents(saved, registering, rescheduling)
   }
 
-  fun write(alarms: List<Alarm>, registering: Collection<Alarm>) {
+  fun write(
+    alarms: List<Alarm>,
+    registering: Collection<Alarm>,
+    rescheduling: Set<String> = emptySet(),
+  ) {
     val json = JSONArray()
     fun append(alarm: Alarm, pending: Boolean) {
       json.put(
         JSONObject()
           .put("id", alarm.id)
           .put("registering", pending)
+          .apply { if (!pending && alarm.id in rescheduling) put("rescheduling", true) }
           .put("scheduledAt", alarm.scheduledAt.toEpochMilli())
           .put("label", alarm.label)
           .put("requestId", alarm.requestId)
