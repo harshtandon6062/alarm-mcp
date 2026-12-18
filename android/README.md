@@ -644,7 +644,7 @@ The debug, instrumentation and `devicetest` APKs built with JDK 17, the unit tes
 
 ## Disconnecting one assistant (#20)
 
-Once any assistant is connected, the top bar shows **Assistants** instead of **Connect assistant**. The screen lists each assistant with its name and the date it was allowed, a **Disconnect** action and a way to connect another one. Last activity is left for #23.
+The list opens from **Settings › Connected assistants** (#23). It shows each assistant with its name, the date it was allowed, its last request (see below), a **Disconnect** action and a way to connect another one.
 
 Disconnect asks first and explains what survives: the assistant can no longer view or change alarms, its requests that have not reached the phone are discarded, alarms already on the phone stay, other assistants stay connected, a change it asked for may already have taken effect, and using it again needs a new code.
 
@@ -670,3 +670,34 @@ Disconnect asks first and explains what survives: the assistant can no longer vi
 | No assistants | `AssistantsTest#withNoAssistantsOffersToConnectOne` |
 
 Not tested: a physical phone, and the whole flow on an emulator against the local Worker.
+
+## Appearance and Settings (#23)
+
+The top bar always has a **Settings** button (a gear). **Connect assistant** stays next to it until an assistant is connected, and Settings keeps it either way. Settings offers:
+
+- **Connected assistants**, the list above. Each row now also says when that assistant's last request reached this phone, or **No requests yet**. The phone notes a request the first time a fetch returns it from a connected assistant, in `activity-<origin>` in no-backup storage, and ignores the same request fetched again. Reads of the alarm list go to the Worker only, so they don't count. The note goes once the disconnection reaches the Worker.
+- **Appearance**: System default, Light or Dark, kept in the app's own preferences and applied to every screen of the app, including the system bar icons. The ringing screen stays dark whatever is chosen.
+- **Permissions**, which opens Android's settings page for Agent Alarm.
+- **About**: the version, **How to connect an assistant** (the connection steps), and **Privacy policy**, **Terms of use**, **Help** and **Report a problem**. Their addresses come from `-PprivacyUrl`, `-PtermsUrl`, `-PhelpUrl` and `-PreportUrl` (https only). A build without an address leaves that row out, so debug builds show none of the four until the addresses exist.
+
+Without a Worker origin, as in a release build without `-PworkerOrigin`, Settings leaves out the two connection rows.
+
+| Check | Where |
+| --- | --- |
+| A fetched request becomes only its own assistant's last activity, kept across restarts | `AssistantActivityTest#aRequestThatReachesThePhoneBecomesOnlyItsOwnAssistantsLastActivity` (JVM) |
+| No activity before the first request | `AssistantActivityTest#anAssistantHasNoActivityUntilItsFirstRequestArrives` |
+| The same request fetched again does not move it; a new one does | `AssistantActivityTest#theSameWaitingRequestFetchedAgainDoesNotMoveTheLastActivity` |
+| Disconnected or unknown assistants record nothing | `AssistantActivityTest#requestsFromADisconnectedOrUnknownAssistantRecordNothing` |
+| Last request, or No requests yet, in the list | `AssistantsTest#showsWhenEachAssistantLastSentARequest` |
+| The chosen appearance is selected and a new choice is reported | `SettingsScreenTest#theCurrentAppearanceIsSelectedAndChoosingAnotherReportsIt` |
+| Connected assistants, Permissions, connection steps and Back | `SettingsScreenTest#connectedAssistantsPermissionsAndConnectionInstructionsEachOpen` |
+| No connection rows without a Worker | `SettingsScreenTest#withoutAnAssistantServiceTheConnectionRowsAreLeftOut` |
+| Version and each link's address | `SettingsScreenTest#aboutShowsTheVersionAndOpensEachLink` |
+| A link without an address is left out | `SettingsScreenTest#aLinkThisBuildHasNoAddressForIsLeftOut` |
+| Settings opens from the list; Back and the Back key return | `SettingsTest#settingsOpensFromTheAlarmListAndBackReturnsToIt` |
+| Dark applies to the app and survives the screen being recreated | `SettingsTest#aChosenAppearanceAppliesToTheWholeAppAndIsKept` |
+| System default follows a dark phone, and Light overrides it | `SettingsTest#systemDefaultFollowsThePhoneAndLightOverridesIt` |
+| Permissions opens Android's settings, and Back returns | `SettingsTest#permissionsOpenAndroidsSettingsForTheApp` |
+| Connected assistants opens the list, and Back returns to Settings | `SettingsTest#connectedAssistantsOpensTheirListAndBackReturnsToSettings` |
+
+`SettingsTest` reads the list's colour from its pixels. The ringing screen's darkness in light appearance is `RingingTest`'s existing check. Not tested: a physical phone, TalkBack, and real addresses for the four links.

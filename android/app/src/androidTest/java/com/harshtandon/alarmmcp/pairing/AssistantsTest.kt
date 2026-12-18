@@ -86,4 +86,14 @@ class AssistantsTest {
     compose.onNodeWithText("Connect assistant").performClick()
     compose.runOnIdle { assertEquals(1, connecting) }
   }
+
+  @Test fun showsWhenEachAssistantLastSentARequest() {
+    val at = Instant.parse("2026-12-18T09:30:00Z")
+    show(first.copy(lastActivity = at), second)
+    val time =
+      DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM, FormatStyle.SHORT)
+        .withZone(ZoneId.systemDefault()).format(at)
+    compose.onNodeWithText("Last request $time").assertIsDisplayed()
+    compose.onNodeWithText("No requests yet").assertIsDisplayed()
+  }
 }
