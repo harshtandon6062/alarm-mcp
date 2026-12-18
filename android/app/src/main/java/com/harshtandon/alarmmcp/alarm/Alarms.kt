@@ -32,6 +32,9 @@ class Alarms internal constructor(
   private val state = MutableStateFlow<List<Alarm>>(emptyList())
   private val registering = mutableMapOf<String, Alarm>()
 
+  // Saved alarms whose new ring may not have reached Android because the app stopped first.
+  private val rescheduling = mutableSetOf<String>()
+
   /** Current alarms, including snoozed ones, soonest ring first. Disabled ones come last. */
   val current: StateFlow<List<Alarm>> = state.asStateFlow()
 
@@ -66,6 +69,8 @@ class Alarms internal constructor(
     state.value = contents.saved.sortedWith(LIST_ORDER)
     contents.saved.mapTo(restore) { it.id }
     contents.registering.associateByTo(registering) { it.id }
+    rescheduling += contents.rescheduling
+    rescheduleInterrupted()
     skipPassed()
     dropExpiredRecent()
     // The app can stop after saving an alarm but before saving its receipt.
@@ -82,6 +87,19 @@ class Alarms internal constructor(
         logRegistrationFailure(failure)
       }
     }
+  }
+
+  /** Replacing the same Android alarm is safe whether or not Android took it before the stop. */
+  private fun rescheduleInterrupted() {
+    if (rescheduling.isEmpty()) return
+    for (alarm in state.value) {
+      if (alarm.id in rescheduling && alarm.enabled && alarm.nextRing.isAfter(now())) {
+        // A failure leaves the alarm for the next exact alarm access refresh.
+        reschedule(alarm)
+      }
+    }
+    rescheduling.clear()
+    update(state.value)
   }
 
   private fun logRegistrationFailure(failure: Exception) {
@@ -307,7 +325,7 @@ class Alarms internal constructor(
     // successful receipt from an interrupted registration.
     val recovering = saved.id in registering
     if (!recovering) {
-      store.write(state.value, registering.values + saved)
+      store.write(state.value, registering.values + saved, rescheduling)
       registering[saved.id] = saved
     }
     if (!scheduledAt.isAfter(now())) {
@@ -336,7 +354,7 @@ class Alarms internal constructor(
   }
 
   private fun discardRegistration(alarm: Alarm) {
-    if (registering.remove(alarm.id) != null) store.write(state.value, registering.values)
+    if (registering.remove(alarm.id) != null) store.write(state.value, registering.values, rescheduling)
   }
 
   private fun registered(alarm: Alarm) {
@@ -506,13 +524,23 @@ class Alarms internal constructor(
   @Synchronized
   fun snooze(ids: Set<String>): Set<String> {
     val until = now().plus(SNOOZE).truncatedTo(ChronoUnit.MILLIS)
-    val snoozed =
-      state.value
-        .filter { it.id in ids }
-        .map { it.copy(snoozedUntil = until) }
-        .filter(::reschedule)
-        .associateBy { it.id }
-    if (snoozed.isNotEmpty()) update(state.value.map { snoozed[it.id] ?: it })
+    val wanted = state.value.filter { it.id in ids }.map { it.copy(snoozedUntil = until) }
+    val allowed = try {
+      scheduler.canScheduleExactAlarms()
+    } catch (failure: Exception) {
+      logRegistrationFailure(failure)
+      false
+    }
+    if (wanted.isEmpty() || !allowed) return emptySet()
+    // Save the snooze before Android can hold it, as for a new alarm. Android can stop the app the
+    // moment it takes the ring, and the app must still know when the alarm rings next.
+    val ringing = state.value
+    val pending = wanted.associateBy { it.id }
+    rescheduling += pending.keys
+    update(ringing.map { pending[it.id] ?: it })
+    val snoozed = wanted.filter(::reschedule).associateBy { it.id }
+    rescheduling -= pending.keys
+    update(ringing.map { snoozed[it.id] ?: it })
     return snoozed.keys
   }
 
@@ -573,7 +601,7 @@ class Alarms internal constructor(
 
   private fun update(alarms: List<Alarm>, pending: Collection<Alarm> = registering.values) {
     val sorted = alarms.sortedWith(LIST_ORDER)
-    store.write(sorted, pending)
+    store.write(sorted, pending, rescheduling)
     state.value = sorted
   }
 

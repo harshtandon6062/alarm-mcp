@@ -13,6 +13,21 @@ runner = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(runner)
 
 
+class Clock:
+    """A fake clock that moves only when the code under test sleeps."""
+    def __init__(self):
+        self.now = 0.0
+
+    def sleep(self, seconds):
+        self.now += seconds
+
+    def monotonic(self):
+        return self.now
+
+
+SOUND = 'content://media/internal/audio/media/27?title=Secret%20Tone&canonical=1'
+
+
 class RunnerTest(unittest.TestCase):
     def test_selection(self):
         for marker in ('full', 'editor', 'class:DeliveryTest'):
@@ -264,6 +279,72 @@ class RunnerTest(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 runner.run_case('ringing.RingingTest', 'anotherCase', 'Etc/UTC')
         self.assertNotIn('Alarm sound', output.getvalue())
+
+    def test_the_first_case_waits_until_the_new_phone_has_its_default_sounds(self):
+        # A brand-new phone has no default alarm, ringtone or notification sound until its
+        # media scan finishes, about two minutes after boot (#66).
+        clock = Clock()
+        def adb(*args, timeout=30):
+            if args[:4] == ('shell', 'settings', 'get', 'system'):
+                return SOUND if clock.now >= 100 else 'null'
+            if args == ('get-state',):
+                return 'device'
+            if args == ('shell', 'am', 'get-started-user-state', '0'):
+                return 'RUNNING_UNLOCKED'
+            if args == ('shell', 'pm', 'path', 'android'):
+                return 'package:/system/framework/framework-res.apk'
+            if args == ('shell', 'cat', '/proc/loadavg'):
+                return '0.50 0.90 1.10 1/600 4321'
+            if args == ('shell', 'cat', '/proc/uptime'):
+                return f'{clock.now + 60:.2f} 50.00'
+            return ''
+        output = io.StringIO()
+        with patch.object(runner, 'adb', side_effect=adb), patch.object(runner.time, 'sleep', clock.sleep), \
+                patch.object(runner.time, 'monotonic', clock.monotonic), contextlib.redirect_stdout(output):
+            runner.settle()
+        self.assertGreaterEqual(clock.now, 100)
+        self.assertIn('Ready: default sounds', output.getvalue())
+        self.assertNotIn('Secret', output.getvalue())
+        self.assertNotIn('content://', output.getvalue())
+
+    def test_a_phone_that_never_settles_starts_the_tests_after_a_bounded_wait(self):
+        clock = Clock()
+        refused = runner.sp.CalledProcessError(255, 'adb')
+        def adb(*args, timeout=30):
+            if args[:4] == ('shell', 'settings', 'get', 'system'):
+                return 'null'
+            if args == ('shell', 'cat', '/proc/loadavg'):
+                return '9.00 9.00 9.00 9/600 4321'
+            raise refused
+        output = io.StringIO()
+        with patch.object(runner, 'adb', side_effect=adb), patch.object(runner.time, 'sleep', clock.sleep), \
+                patch.object(runner.time, 'monotonic', clock.monotonic), contextlib.redirect_stdout(output):
+            runner.settle()
+        self.assertIn('Not ready: default sounds after 300 s, starting anyway', output.getvalue())
+        self.assertIn('Not ready: user unlocked', output.getvalue())
+        self.assertIn('Not ready: package manager', output.getvalue())
+        self.assertIn('Not ready: system load', output.getvalue())
+        # Every wait has its own limit, so a stuck phone costs minutes, not the whole job.
+        self.assertLess(clock.now, 15 * 60)
+
+    def test_the_tests_start_only_after_the_installed_phone_has_settled(self):
+        steps = []
+        def adb(*args, timeout=30):
+            steps.append(args[0])
+            if args == ('shell', 'getprop', 'sys.boot_completed'):
+                return '1'
+            if args == ('emu', 'avd', 'name'):
+                return 'alarm-ci\nOK'
+            if args[0] == 'install':
+                return 'Success'
+            return ''
+        with patch.dict(os.environ, GITHUB_ACTIONS='true', RUNNER_ENVIRONMENT='github-hosted'), \
+                patch.object(runner, 'adb', side_effect=adb), patch.object(runner.time, 'sleep'), \
+                patch.object(runner, 'settle', side_effect=lambda: steps.append('settle')), \
+                patch.object(runner, 'exercise', side_effect=lambda cases, execute: steps.append('cases')):
+            runner.main([('Other', 'case')])
+        self.assertEqual(steps[-2:], ['settle', 'cases'])
+        self.assertLess(max(i for i, step in enumerate(steps) if step == 'install'), steps.index('settle'))
 
 if __name__ == '__main__':
     unittest.main()
