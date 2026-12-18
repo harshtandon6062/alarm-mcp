@@ -588,3 +588,20 @@ The Compose test rule draws the frames of every window in the app, the ringing s
 | --- | --- | --- |
 | `RingingScreenUpdateTest` before the change | `dd59f35` (#59), and with #51 (#52) | Failed at line 45 both times: the second alarm never appeared ([run 50273363514](https://github.com/harshtandon6062/alarm-mcp/actions/runs/50273363514), [run 50273388049](https://github.com/harshtandon6062/alarm-mcp/actions/runs/50273388049)) |
 | `RingingScreenUpdateTest` with the change | `67a62f3` | 1/1 ([run 50282565720](https://github.com/harshtandon6062/alarm-mcp/actions/runs/50282565720)) |
+
+## Screens and background changes (#51)
+
+The alarm list and the ringing screen collect app state through `collectOnMainThread`, which collects on the main thread. Delivery changes the alarms on a WorkManager thread. Before this, the screens collected in the composition's own context. Under the Compose test rule that context does not move to the main thread, so the worker's thread recomposed and applied the alarm list while the main thread was destroying it, and Compose stopped the app at `Preconditions.kt:26`. This was seen twice in `DeliveryTest`, on #11's and #14's merged runs. The shipped app's own context normally moves this work to the main thread, so the crash is not known to reach a phone.
+
+### Checks
+
+| Check | Commit | Result |
+| --- | --- | --- |
+| `ui.ScreenStateTest` before the fix | `aea49de` | Failed at its thread check, as intended |
+| `DeliveryTest` with the fix | `d985b6c` | 17/17 |
+| Full suite with the fix | `3558b0f` | 138/139. `ScreenStateTest` and all of `DeliveryTest` passed. `RingingTest#alarmsDueTogetherShareOneSoundAndScreenAndAreDismissedTogether` failed waiting for "Take passport" on the open alarm screen; see below |
+| `RingingScreenUpdateTest` (#61) with and without the fix | `a42932f`, and `dd59f35` on #59 | Failed at the same line both times: the open alarm screen never showed the second alarm |
+
+The `RingingTest` miss is not caused by this change. Under the test rule, the alarm screen only draws new frames while the test calls the Compose rule, and the ringing tests wait with UiAutomator. When Android delivers two alarms due together a moment apart, the screen opens with one and never shows the other. #61 tracks that test-only problem.
+
+The debug, instrumentation and `devicetest` APKs built with JDK 17, the unit tests passed and `lintDebug` reported 0 errors. `PairingScreen` still finishes its requests after `withContext(Dispatchers.IO)`, which under the test rule can also resume off the main thread. It has not failed, and this change leaves it as it is.
