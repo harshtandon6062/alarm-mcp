@@ -117,6 +117,7 @@ class RecentAlarmsTest {
     composeRule.onNodeWithText("New alarm").assertIsDisplayed()
     composeRule.onNodeWithContentDescription("Delete alarm").assertDoesNotExist()
     composeRule.onNode(hasSetTextAction() and hasText("Airport")).assertExists()
+    useKeyboard()
     composeRule.onNode(hourField("06")).assertIsDisplayed()
     composeRule.onNodeWithContentDescription("30 minutes").assertIsDisplayed()
     dateButton("Tomorrow", tomorrow).assertExists()
@@ -150,7 +151,9 @@ class RecentAlarmsTest {
     composeRule.onNode(hasContentDescription("Reuse 11:30 PM")).performClick()
 
     composeRule.onNodeWithText("New alarm").assertIsDisplayed()
+    useKeyboard()
     composeRule.onNode(hourField("11")).assertIsDisplayed()
+    composeRule.onNodeWithContentDescription("30 minutes").assertIsDisplayed()
     dateButton("Today", LocalDate.now()).assertExists()
     composeRule.onNode(hasSetTextAction() and hasText("Label (optional)")).assertExists()
 
@@ -185,6 +188,13 @@ class RecentAlarmsTest {
         hasContentDescription("Reuse", substring = true) and
           hasContentDescription(label, substring = true)
       )
+      .performClick()
+  }
+
+  /** The hour is a field only while the time is typed. The dial shows it as a button. */
+  private fun useKeyboard() {
+    composeRule
+      .onNodeWithContentDescription("Switch to text input mode for the time input")
       .performClick()
   }
 
