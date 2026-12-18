@@ -104,6 +104,27 @@ class SnoozeTest {
     assertEquals(now.plusSeconds(600), restarted.find(airport.id)?.nextRing)
   }
 
+  /** The app can also stop before Android takes the snooze, so the next start gives it again, once. */
+  @Test
+  fun aSnoozeInterruptedBeforeAndroidTookItIsRegisteredOnRestart() {
+    class ProcessStopped : Error()
+    val alarms = open { if (it.snoozedUntil != null) throw ProcessStopped() }
+    alarms.answer(airport)
+    now = airport.scheduledAt
+    alarms.receive(airport.id)
+    try {
+      alarms.snooze(setOf(airport.id))
+      fail("Did not reach Android registration")
+    } catch (_: ProcessStopped) {
+      // Android may not hold the snoozed ring.
+    }
+
+    val registered = mutableListOf<Instant>()
+    open { registered += it.nextRing }
+    assertEquals(listOf(now.plusSeconds(600)), registered)
+    open { fail("Android already holds the snooze") }
+  }
+
   @Test
   fun oneFailedSnoozeDoesNotStopTheOthers() {
     val alarms = open {
