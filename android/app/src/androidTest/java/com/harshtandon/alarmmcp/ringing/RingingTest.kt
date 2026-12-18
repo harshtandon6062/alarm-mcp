@@ -72,6 +72,22 @@ class RingingTest {
     }
   }
 
+  /** A new phone chooses its default sounds only after it has scanned them, minutes after it starts. */
+  @Test
+  fun anAlarmRingsAloudBeforeThePhoneHasChosenItsDefaultSounds() {
+    phone.withoutDefaultSounds {
+      phone.lock()
+      ringTogether("Airport")
+
+      phone.waitForText("Airport")
+      phone.waitUntil("the alarm sound plays") { phone.alarmSoundsPlaying() > 0 }
+      assertEquals(1, phone.alarmSoundsPlaying())
+
+      phone.waitForText("Dismiss").click()
+      phone.waitUntil("the alarm sound stops") { phone.alarmSoundsPlaying() == 0 }
+    }
+  }
+
   @Test
   fun snoozingPostponesTheWholeGroupByTenMinutesAgainAndAgain() {
     phone.lock()
