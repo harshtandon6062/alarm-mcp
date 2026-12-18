@@ -103,6 +103,8 @@ Sound and vibration were read from Android's player and vibrator state, not hear
 
 Alarms that ring together share one sound, dark screen and notification. `RingingTest` creates them as assistant requests to check that their receipts never change. It moves the emulator's clock to reach each snooze. The timeout test waits ten real minutes.
 
+When an alarm stops, the app ends the vibration before it releases the sound (#38). After ten minutes of ringing, releasing the sound once took 128 ms on the hosted emulator, and in that gap the phone vibrated with no sound. That is why `RingingTest` twice found vibration after the ten-minute stop.
+
 | Behaviour | Result |
 | --- | --- |
 | Show every label on one screen with one sound, and dismiss all without unlocking | Pass |
