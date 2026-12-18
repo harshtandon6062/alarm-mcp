@@ -41,6 +41,28 @@ export class Commands extends Production {
       ]),
     );
   }
+  // Which saved values and request details remain, for checks after the last
+  // assistant goes (#21).
+  kept() {
+    const rows = (table) =>
+      this.sql
+        .exec(
+          `SELECT request_id,${table === "cancels" ? "NULL AS payload" : "payload"},key,digest FROM ${table} ORDER BY rowid`,
+        )
+        .toArray()
+        .map(({ request_id, payload, key, digest }) => ({
+          request_id,
+          payload,
+          key,
+          digest: digest === null ? null : "kept",
+        }));
+    return {
+      saved: [...this.ctx.storage.kv.list()].map(([name]) => name).sort(),
+      requests: rows("requests"),
+      updates: rows("updates"),
+      cancels: rows("cancels"),
+    };
+  }
   async skip(ms) {
     const at = await this.ctx.storage.getAlarm();
     skipped += ms;
@@ -57,6 +79,12 @@ export default {
         await env.COMMANDS.getByName(
           url.searchParams.get("installation"),
         ).stored(),
+      );
+    if (url.pathname === "/test/kept")
+      return Response.json(
+        await env.COMMANDS.getByName(
+          url.searchParams.get("installation"),
+        ).kept(),
       );
     if (url.pathname !== "/test/clock") return worker.fetch(request, env, ctx);
     const { installation, skip, total } = await request.json();

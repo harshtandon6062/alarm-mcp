@@ -88,6 +88,10 @@ export async function skipToWake(key) {
 export async function stored(key) {
   return (await send("/test/stored?installation=" + installation(key))).json();
 }
+/** Saved values and request details an installation still has (test entry only, #21). */
+export async function kept(key) {
+  return (await send("/test/kept?installation=" + installation(key))).json();
+}
 export async function dispose() {
   await server.dispose();
   rmSync(storage, { recursive: true, force: true });

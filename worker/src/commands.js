@@ -411,7 +411,23 @@ export class Commands extends DurableObject {
   revoke(id) {
     this.sql.exec("INSERT OR IGNORE INTO revoked VALUES (?)", id);
     this.sql.exec("DELETE FROM grants WHERE id=?", id);
+    if (!this.authorized()) this.forget();
     this.planWakeUp();
+  }
+  // Once no assistant is paired, nothing may read the phone's alarms, so the
+  // Worker drops its copy of them. Pairing again starts from a fresh list (#21).
+  // Its push token goes too: pairing again registers it afresh. Each request
+  // keeps only its IDs, sequence, deadline and outcome, so a receipt the phone
+  // saved earlier is still received and a later change never reuses a sequence.
+  // Revoked grants can never call again, so their keys need no guarding.
+  // Google's request to wait and the reads' push allowance stay.
+  forget() {
+    const { kv } = this.ctx.storage;
+    for (const name of ["snapshot", "unlisted", "asked", "fcm", "wake"])
+      kv.delete(name);
+    for (const table of ["requests", "updates"])
+      this.sql.exec(`UPDATE ${table} SET payload=NULL,key=NULL,digest=NULL`);
+    this.sql.exec("UPDATE cancels SET key=NULL,digest=NULL");
   }
   authorized() {
     return this.sql.exec("SELECT 1 FROM grants LIMIT 1").toArray().length > 0;
@@ -561,9 +577,12 @@ export class Commands extends DurableObject {
     let result;
     if (data.status === "existing") {
       // The phone already had a current alarm with this request's external
-      // reference and left it unchanged.
+      // reference and left it unchanged. Once the last assistant was
+      // disconnected the request's details are gone, so only the phone knows (#21).
       if (
-        (!row.outcome && !JSON.parse(row.payload).external_id) ||
+        (!row.outcome &&
+          row.payload !== null &&
+          !JSON.parse(row.payload).external_id) ||
         !isText(data.existing_alarm_id) ||
         !Number.isSafeInteger(data.revision) ||
         data.revision < 1 ||
@@ -903,8 +922,10 @@ export class Commands extends DurableObject {
         deadline: Date.parse(listed.snoozed_until ?? listed.scheduled_at),
       };
     else {
+      // Only a paired assistant's own confirmed creation stands in for the
+      // phone's list. A disconnected one's history speaks for nothing (#21).
       const [created] = this.sql.exec(
-        "SELECT request_id,deadline,outcome FROM requests WHERE alarm_id=?",
+        "SELECT request_id,deadline,outcome FROM requests WHERE alarm_id=? AND grant_id IN (SELECT id FROM grants)",
         alarm_id,
       );
       if (

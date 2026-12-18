@@ -689,3 +689,11 @@ Disconnect asks first and explains what survives: the assistant can no longer vi
 | No assistants | `AssistantsTest#withNoAssistantsOffersToConnectOne` |
 
 Not tested: a physical phone, and the whole flow on an emulator against the local Worker.
+
+## After the last assistant goes (#21)
+
+The phone changes nothing here. Disconnecting the last assistant leaves its alarms, Recent and their schedule alone, and Recent never leaves the phone. Once no assistant is approved, the phone sends no list and fetches nothing. When the person pairs again, the first contact after Allow registers the push token, fetches and sends the whole current list, which is the fresh list the Worker now waits for, because it deleted its copy when the last assistant went (see the [Worker notes](../worker/README.md#after-the-last-assistant-goes-21)).
+
+| Check | Where |
+| --- | --- |
+| End to end with the local Worker: Claude sets an alarm and Recent holds a dismissed one; Claude asks for a second alarm and the person disconnects before it reaches the phone; the phone's alarms and Recent are unchanged; after pairing again Claude sees no list until the phone sends one, then sees only the phone's alarms; the second alarm is never set | `DeliveryTest#afterTheLastAssistantGoesLocalAlarmsStayAndPairingAgainSharesOnlyAFreshList` |
