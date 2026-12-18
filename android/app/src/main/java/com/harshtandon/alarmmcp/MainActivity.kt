@@ -56,6 +56,8 @@ class MainActivity : ComponentActivity() {
         var editing by rememberSaveable { mutableStateOf(false) }
         var guidingAfterSave by rememberSaveable { mutableStateOf(false) }
         var editingId by rememberSaveable { mutableStateOf<String?>(null) }
+        var reusingId by rememberSaveable { mutableStateOf<String?>(null) }
+        val recent by alarms.recent.collectAsStateWithLifecycle()
         var saved by remember { mutableStateOf<Alarm?>(null) }
         var problem by remember { mutableStateOf<SaveResult?>(null) }
         val deleted by alarms.deleted.collectAsStateWithLifecycle()
@@ -74,7 +76,10 @@ class MainActivity : ComponentActivity() {
         }
         val exactAlarmsAllowed by alarms.canScheduleExactAlarms.collectAsStateWithLifecycle()
         val clock by rememberPhoneClock()
-        LaunchedEffect(clock) { alarms.skipPassed() }
+        LaunchedEffect(clock) {
+          alarms.skipPassed()
+          alarms.dropExpiredRecent()
+        }
         LifecycleResumeEffect(Unit) {
           reportMissedAlarms(this@MainActivity, alarms)
           fetchCommands(this@MainActivity, register = true)
@@ -125,10 +130,12 @@ class MainActivity : ComponentActivity() {
           alarmsCanRing = exactAlarmsAllowed,
           onAddAlarm = {
             editingId = null
+            reusingId = null
             editing = true
           },
           onEditAlarm = {
             editingId = it.id
+            reusingId = null
             editing = true
           },
           onToggleAlarm = { alarm, on ->
@@ -151,6 +158,12 @@ class MainActivity : ComponentActivity() {
             // With nothing to ring and no assistant to schedule anything, nothing is blocked yet.
             val needed = paired || current.any { it.enabled && it.nextRing.isAfter(clock.now) }
             if (needed && !exactAlarmsAllowed) BlockedBanner { openExactAlarmSettings() }
+          },
+          recent = recent,
+          onReuseAlarm = {
+            editingId = null
+            reusingId = it.id
+            editing = true
           },
         )
         if (editing) {
@@ -186,6 +199,8 @@ class MainActivity : ComponentActivity() {
               editing = false
               problem = null
             },
+            // Only the time and label come along. The new alarm is the person's own.
+            reused = recent.firstOrNull { it.id == reusingId }.takeIf { editingId == null },
           )
         }
         if (guidingBeforePairing) {
