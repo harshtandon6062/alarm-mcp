@@ -42,7 +42,7 @@ _Avoid_: Dismissal, cancellation
 An **Alarm** temporarily prevented from ringing. It can be re-enabled until its scheduled time.
 
 **Missed alarm**:
-An **Alarm** that timed out unattended or came due while the phone was powered off.
+An **Alarm** that timed out unattended, came due while the phone was powered off, or came due while Android did not allow exact alarms. It never rings late.
 
 **Completed alarm**:
 An **Alarm** dismissed by the user while ringing.

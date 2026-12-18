@@ -64,6 +64,12 @@ class RingingService : Service() {
   }
 
   private fun ring(intent: Intent, redelivered: Boolean) {
+    // Android restarts the app after withdrawing exact alarm access and repeats the request. A
+    // foreground start is then refused, so the alarm is reported missed instead of ringing.
+    if (redelivered && ringing.value.isEmpty() && !alarms.hasExactAlarmAccess()) {
+      reportMissedAlarms(this, alarms)
+      return stopRinging()
+    }
     val alreadyRinging = ringing.value.isNotEmpty()
     val delivered = deliveredAlarm(intent)
     val alarm = alarmToRing(alarms.find(delivered.id), delivered, redelivered, Instant.now())
