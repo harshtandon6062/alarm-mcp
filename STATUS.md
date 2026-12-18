@@ -2,7 +2,7 @@
 
 **Duet is orchestrating** under Harsh's start message of 17 December. Check issue comments and labels for live assignments, claims and pauses before assigning work. A clone, routine or status question does not resume work.
 
-Start from `integration/agent-alarm`. Read its actual HEAD with `git rev-parse HEAD` and confirm with `git ls-remote origin refs/heads/integration/agent-alarm`. Latest app merge is 7a55363 (#12). Main remains at 88a91e9.
+Start from `integration/agent-alarm`. Read its actual HEAD with `git rev-parse HEAD` and confirm with `git ls-remote origin refs/heads/integration/agent-alarm`. Latest app merge is f4e8a5a (#38). Main remains at 88a91e9.
 
 ## Verified on integration
 
@@ -14,6 +14,7 @@ Start from `integration/agent-alarm`. Read its actual HEAD with `git rev-parse H
 - #9 118fdf5, merging draft PR #30 at 3fec2bb. Its tree is the tree tested by [Actions run 50184909167](https://github.com/harshtandon6062/alarm-mcp/actions/runs/50184909167): 127 of 127 methods on the hosted API 36 Play emulator, including the real ten-minute timeout (10 min 26 s). [Evidence](docs/evidence/9.tsv) lists that run. The integration task repeated the local checks on 118fdf5: Android build, unit tests (7), lint (0 errors), test APKs, CI runner tests (14), Worker tests (73 pass, 3 skipped) and expiry tests (76).
 - #11 0fa6339, merging draft PR #35 at c693a81. Its tree is the tree tested by [Actions run 50206437468](https://github.com/harshtandon6062/alarm-mcp/actions/runs/50206437468), attempt 2: 132 of 132, including the ten-minute timeout and the real emulator restart pair. Attempt 1 on the same tree passed 131 of 132 (see known flaky tests). [Evidence](docs/evidence/11.tsv) lists attempt 2. The integration task repeated the Android build, unit tests (7), lint (0 errors), test APKs, CI runner tests (18) and discovery (132) on 0fa6339. The Worker is unchanged since 6a049af.
 - #12 7a55363, merging draft PR #39 at da6c4f9. Its tree is the tree tested by [Actions run 50225818636](https://github.com/harshtandon6062/alarm-mcp/actions/runs/50225818636): 138 of 138 on the first attempt, including the ten-minute timeout. [Evidence](docs/evidence/12.tsv) lists that run. The integration task repeated the Android build, unit tests (7), lint (0 errors), test APKs, CI runner tests (18) and discovery (138) on 7a55363. The Worker is unchanged. Cancellations in Recent stay untested until #16 is integrated.
+- Bug #38 f4e8a5a, merging draft PR #46 at 90c330a onto 5bf3e34 through candidate draft PR #47. Cause: when an alarm stopped, the app released the sound first and cancelled the alarm's own vibration afterwards. After ten minutes of ringing, releasing the sound took 128 ms on the hosted emulator, and in that gap the phone vibrated with no sound, which `RingingTest` twice caught after the ten-minute stop. The fix ends the vibration before releasing the sound; the new unit test `AlarmOutputsTest` failed before the fix and passes after it, and no assertion changed. PR #46's own run (50226780569, 132/132) tested it on 6e8de78, before #12, so the integration task ran the exact merge: [Actions run 50234324904](https://github.com/harshtandon6062/alarm-mcp/actions/runs/50234324904) passed 138 of 138 on the first attempt, including the ten-minute timeout (10 min 25 s). [Evidence](docs/evidence/38.tsv) lists that run. The integration task repeated the Android build, unit tests (8), lint (0 errors), test APKs, CI runner tests (18) and discovery (138) on f4e8a5a. The Worker is unchanged. #38 is a bug, not one of the 28 sub-issues.
 
 ## Cloud workflow measurements (#9)
 
@@ -41,9 +42,9 @@ Rerun before treating these as regressions. Never relax their assertions.
 
 ## Next work and decisions
 
-- #14 (draft PR #34) integrates next. #16 (draft PR #36) is held until #38, the vibration after the ten-minute timeout (draft PR #46), is understood and fixed, as Harsh asked.
+- Integration order: #14 (draft PR #34), then #40 (draft PR #43), each with a full emulator run on the exact merge with the current tip. #38 is now understood and fixed on integration, which lifts Harsh's hold on #16 (draft PR #36). #16 needs #14 merged into its branch and its own exact-merge run.
 - #15 waits for #14. #20 waits for #16. #29 waits for #14, #16 and #20.
 - Harsh approved minimal grant-specific outcomes. #14 owns reference identity, #12 establishes private history before #29 owns sharing and retention, and #24 depends on #29. Confirm how snooze affects expiry before implementing that edge case.
 - Defer real-phone release checks to the feature-complete candidate. No deployment, spending, main merge or publication without Harsh's approval.
 - Only the integration task edits this file, at acceptance or handoff. Use issue comments and labels for live assignments, checkpoints and pauses. Record active branch, base and tested SHA, next action, blockers and evidence. Use Git history and run results to resolve stale entries.
-- Probe branches `cloud/9-probe`, `cloud/9-probe-localalarmtest` and `cloud/9-probe-devicetest-exactalarmaccesstest` remain. Their PRs #31, #32 and #33 are closed without merging.
+- Probe branches `cloud/9-probe`, `cloud/9-probe-localalarmtest` and `cloud/9-probe-devicetest-exactalarmaccesstest` remain. Their PRs #31, #32 and #33 are closed without merging. Debug branches `cloud/38-probe-fast`, `cloud/38-probe-real`, `cloud/38-probe-real2` (PRs #41, #42, #45) and `cloud/40-probe` (PR #44) also remain, closed without merging; tasks here cannot delete branches.
