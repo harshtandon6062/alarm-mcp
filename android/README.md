@@ -605,3 +605,32 @@ The alarm list and the ringing screen collect app state through `collectOnMainTh
 The `RingingTest` miss is not caused by this change. Under the test rule, the alarm screen only draws new frames while the test calls the Compose rule, and the ringing tests wait with UiAutomator. When Android delivers two alarms due together a moment apart, the screen opens with one and never shows the other. #61 tracks that test-only problem.
 
 The debug, instrumentation and `devicetest` APKs built with JDK 17, the unit tests passed and `lintDebug` reported 0 errors. `PairingScreen` still finishes its requests after `withContext(Dispatchers.IO)`, which under the test rule can also resume off the main thread. It has not failed, and this change leaves it as it is.
+
+## Disconnecting one assistant (#20)
+
+Once any assistant is connected, the top bar shows **Assistants** instead of **Connect assistant**. The screen lists each assistant with its name and the date it was allowed, a **Disconnect** action and a way to connect another one. Last activity is left for #23.
+
+Disconnect asks first and explains what survives: the assistant can no longer view or change alarms, its requests that have not reached the phone are discarded, alarms already on the phone stay, other assistants stay connected, a change it asked for may already have taken effect, and using it again needs a new code.
+
+- The phone saves the disconnection in `revoking-<origin>` in no-backup storage and only then removes the approval, so the grant is blocked at once, even after a crash. Commands for it are ignored even if a fetch returns them.
+- It then posts `/phone/revoke`. If the Worker cannot be reached, the assistant stays listed as **Disconnect pending** with a warning that the server may still allow access, and a network-constrained `RevocationWorker` keeps trying with growing gaps.
+- Every fetch sends waiting disconnections first and fetches nothing if one cannot be sent. A refusal from the Worker is final and the grant stays blocked.
+- Approvals now store the assistant's name. Older approvals have none and show as Claude, the only assistant the Worker has named so far.
+
+| Check | Where |
+| --- | --- |
+| Name and connection date for each assistant | `DisconnectTest#listsEachAssistantWithItsNameAndConnectionDate` (JVM) |
+| Only the chosen assistant is revoked and blocked | `DisconnectTest#disconnectingOnlineRevokesOnlyThatAssistant` |
+| Offline: blocked at once, also after a restart, and shown as pending | `DisconnectTest#disconnectingOfflineBlocksAtOnceAndShowsItAsPending` |
+| The revocation goes before the next fetch and is sent once | `DisconnectTest#reconnectingSendsTheRevocationBeforeFetchingWork` |
+| No fetch while the revocation cannot be sent | `DisconnectTest#noWorkIsFetchedWhileTheRevocationCannotBeSent` |
+| Disconnecting the last assistant offline still reaches the Worker | `DisconnectTest#disconnectingTheLastAssistantOfflineStillSendsTheRevocation` |
+| A refused revocation is not retried and the grant stays blocked | `DisconnectTest#aRefusedRevocationIsNotRetriedAndTheAssistantStaysBlocked` |
+| Pairing again never unblocks the old grant | `DisconnectTest#pairingAgainMakesANewGrantAndLeavesTheOldOneBlocked` |
+| A disconnection cut short by a crash is finished later | `DisconnectTest#anInterruptedDisconnectionIsFinishedLater` |
+| The list, its dates and Connect another assistant | `AssistantsTest#showsEachAssistantWithItsConnectionDateAndADisconnectAction` |
+| The confirmation and what it says survives | `AssistantsTest#confirmsAndExplainsWhatSurvivesBeforeDisconnecting` |
+| Disconnect pending and its warning | `AssistantsTest#aPendingDisconnectionWarnsThatTheServerMayStillAllowAccess` |
+| No assistants | `AssistantsTest#withNoAssistantsOffersToConnectOne` |
+
+Not tested: a physical phone, and the whole flow on an emulator against the local Worker.

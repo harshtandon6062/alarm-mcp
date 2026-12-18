@@ -17,6 +17,20 @@ export const mcp = {
   async fetch(request, env, ctx) {
     if (!ctx.auth.scope.includes("alarms"))
       return insufficientScope(ctx.auth, ["alarms"]);
+    // A disconnected assistant is refused at once, before its stored grant and
+    // tokens are gone.
+    if (
+      await env.COMMANDS.getByName(ctx.props.installation_id).revoked(
+        ctx.props.grant_id,
+      )
+    )
+      return new Response(null, {
+        status: 401,
+        headers: {
+          "www-authenticate":
+            'Bearer error="invalid_token", error_description="The phone disconnected this assistant"',
+        },
+      });
     if (request.method !== "POST") return new Response(null, { status: 405 });
     let envelope;
     try {

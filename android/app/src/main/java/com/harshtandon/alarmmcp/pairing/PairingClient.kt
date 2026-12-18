@@ -6,10 +6,22 @@ import java.io.Serializable
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.SecureRandom
+import java.time.Instant
 import java.util.Base64
 import org.json.JSONObject
 
 internal data class Approval(val assistant: String, val requestId: String) : Serializable
+
+/** An assistant this phone allowed. [grant] is the request ID it was allowed with. */
+internal data class Assistant(
+  val grant: String,
+  val name: String,
+  val connectedAt: Instant,
+  /** Blocked on this phone, but the Worker has not confirmed it yet. */
+  val disconnectPending: Boolean,
+)
+
+private val grantId = Regex("[a-f0-9-]{36}")
 
 // Blocking calls. Use Dispatchers.IO and the application's noBackupFilesDir.
 internal class PairingClient(
@@ -59,6 +71,8 @@ internal class PairingClient(
     // reply or process death must not leave an authorized phone ignoring it.
     approvals.mkdirs()
     val newDecision = decision.createNewFile()
+    // Kept for the list of connected assistants.
+    if (newDecision) decision.writeText(request.assistant)
     try {
       post("allow", body)
     } catch (rejected: InvalidRequest) {
@@ -74,10 +88,73 @@ internal class PairingClient(
   private val approvals = File(directory, "approved-" + Base64.getUrlEncoder().withoutPadding()
     .encodeToString(origin.toByteArray()))
 
-  fun paired() = approvals.list()?.isNotEmpty() == true
+  /** Disconnections the Worker has not confirmed. Each file is named after its grant. */
+  private val revocations = File(directory, "revoking-" + Base64.getUrlEncoder().withoutPadding()
+    .encodeToString(origin.toByteArray()))
+
+  private fun revoking(grant: String) = File(revocations, grant).exists()
+
+  fun paired() = approvals.list()?.any { !revoking(it) } == true
 
   fun approved(grant: String) =
-    grant.matches(Regex("[a-f0-9-]{36}")) && File(approvals, grant).isFile
+    grant.matches(grantId) && File(approvals, grant).isFile && !revoking(grant)
+
+  fun assistants(): List<Assistant> {
+    fun assistant(file: File, pending: Boolean) = Assistant(
+      grant = file.name,
+      // Approvals saved before names were kept were all for Claude, the only assistant so far.
+      name = file.readText().ifBlank { "Claude" },
+      connectedAt = Instant.ofEpochMilli(file.lastModified()),
+      disconnectPending = pending,
+    )
+    val pending = revocations.listFiles().orEmpty().filter { it.name.matches(grantId) }
+    val connected = approvals.listFiles().orEmpty()
+      .filter { it.name.matches(grantId) && !revoking(it.name) }
+    return (connected.map { assistant(it, false) } + pending.map { assistant(it, true) })
+      .sortedBy { it.connectedAt }
+  }
+
+  /**
+   * Blocks [grant] on this phone at once, then tells the Worker. Returns whether the Worker
+   * confirmed. If not, [sendRevocations] and [fetch] keep trying.
+   */
+  fun disconnect(grant: String): Boolean {
+    require(grant.matches(grantId))
+    val approval = File(approvals, grant)
+    val marker = File(revocations, grant)
+    // Saved before the approval goes, so a crash in between still leaves the grant blocked and
+    // the revocation waiting to be sent.
+    if (!marker.exists()) {
+      revocations.mkdirs()
+      val name = if (approval.isFile) approval.readText() else ""
+      val temp = File.createTempFile("revoking", null, directory)
+      temp.writeText(name)
+      if (approval.isFile) temp.setLastModified(approval.lastModified())
+      if (!temp.renameTo(marker)) throw IOException("Could not save disconnection")
+    }
+    if (!approval.delete() && approval.exists()) throw IOException("Could not remove approval")
+    return try {
+      sendRevocations()
+      true
+    } catch (_: IOException) {
+      false
+    }
+  }
+
+  /** Sends every saved disconnection. Throws if the Worker cannot be reached. */
+  fun sendRevocations() {
+    for (marker in revocations.listFiles().orEmpty()) {
+      if (marker.name.matches(grantId)) {
+        try {
+          post("revoke", JSONObject().put("grant_id", marker.name))
+        } catch (_: Refused) {
+          // The Worker can never accept it. The grant stays blocked on this phone.
+        }
+        File(approvals, marker.name).delete()
+      }
+      marker.delete()
+    }
+  }
 
   fun register(token: String) {
     // The last local approval may have been cancelled while Firebase supplied the token.
@@ -85,8 +162,14 @@ internal class PairingClient(
     post("register", JSONObject().put("token", token))
   }
 
-  /** Waiting requests as `commands`, and the Worker's time as `as_of`. */
-  fun fetch() = post("fetch")
+  /**
+   * Waiting requests as `commands`, and the Worker's time as `as_of`. Disconnections go first, so
+   * a disconnected assistant's work is never fetched.
+   */
+  fun fetch(): JSONObject {
+    sendRevocations()
+    return post("fetch")
+  }
 
   fun acknowledge(result: JSONObject) {
     post("ack", result)
