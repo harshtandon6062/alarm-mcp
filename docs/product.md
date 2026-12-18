@@ -52,7 +52,7 @@ Show upcoming and snoozed alarms first, followed by visually subdued disabled al
 
 ### Recent alarms
 
-Keep a collapsed Recent section on the phone for seven days. Show Completed for dismissal, Missed for unattended or powered-off alarms and Skipped for disabled alarms. Exclude deletions and cancellations. Assistants cannot read or modify Recent. Reuse opens a new alarm with the time and label prefilled. Show the new date and require Save. Copy only the time and label. Leave the original alarm and its metadata behind.
+Keep a collapsed Recent section on the phone for seven days. Show Completed for dismissal, Missed for unattended alarms and alarms that came due while the phone was off or exact alarm access was off, and Skipped for disabled alarms. Exclude deletions and cancellations. Assistants cannot read or modify Recent. Reuse opens a new alarm with the time and label prefilled. Show the new date and require Save. Copy only the time and label. Leave the original alarm and its metadata behind.
 
 ## Assistant tools
 
@@ -118,6 +118,8 @@ Always use a dark ringing screen with large current time, labels and separate ac
 When multiple alarms ring at the same instant, play one ringtone and show every label on one screen. Snooze and dismiss apply to the entire group.
 
 After reboot, reschedule future enabled alarms. For alarms missed while the phone was off, post a missed-alarm notification without ringing late.
+
+An alarm that comes due while exact alarm access is off never rings late, with or without a restart. Mark it Missed and post a missed-alarm notification when possible. The notification explains that Android was not allowing exact alarms and offers to allow them. An alarm reported after access returns is still Missed. Distinguish a phone restart from a process restart: after a phone restart nothing rings late, while an alarm that was ringing when Android restarted the app may resume if access remains. Without access it is reported missed instead. Missing access must never crash the app. Direct Boot is a separate decision.
 
 Use the default alarm ringtone and vibration. Show the time, label, snooze and dismiss controls. Each snooze postpones ringing by ten minutes, with no limit on snoozes. Snoozing keeps the alarm active and visible. Dismissal moves it to Recent. After ten minutes of unattended ringing, stop, move the alarm to Recent and post a missed-alarm notification.
 

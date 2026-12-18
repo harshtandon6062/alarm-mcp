@@ -50,6 +50,9 @@
             android:name=".ringing.AlarmReceiver"
             android:exported="false" />
         <receiver
+            android:name=".ringing.DueCheckReceiver"
+            android:exported="false" />
+        <receiver
             android:name=".access.ExactAlarmAccessReceiver"
             android:exported="false">
             <intent-filter>
