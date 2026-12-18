@@ -82,14 +82,17 @@ class Alarms internal constructor(
 
   /** The grant broadcast and activity resume can arrive together, in either order. */
   @Synchronized
-  fun refreshExactAlarmAccess() {
+  fun refreshExactAlarmAccess(ringing: Set<String> = emptySet()): List<Alarm> {
     val allowed = try {
       scheduler.canScheduleExactAlarms()
     } catch (failure: Exception) {
       logRegistrationFailure(failure)
-      return
+      return emptyList()
     }
-    if (!allowed) return accessWithdrawn()
+    if (!allowed) {
+      accessWithdrawn()
+      return emptyList()
+    }
     exactAlarms.value = true
     for (alarm in state.value) {
       if (!alarm.enabled || alarm.id !in restore || !alarm.nextRing.isAfter(now())) continue
@@ -98,12 +101,14 @@ class Alarms internal constructor(
         scheduler.schedule(alarm)
         restore.remove(alarm.id)
       } catch (_: SecurityException) {
-        return accessWithdrawn()
+        accessWithdrawn()
+        return emptyList()
       } catch (failure: Exception) {
         // Keep this alarm for a later refresh and let the rest ring.
         logRegistrationFailure(failure)
       }
     }
+    return emptyList()
   }
 
   private fun accessWithdrawn() {

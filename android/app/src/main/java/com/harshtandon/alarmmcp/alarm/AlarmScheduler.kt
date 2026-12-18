@@ -17,6 +17,9 @@ internal interface AlarmScheduler {
   /** Replaces a disabled alarm's ring with a silent broadcast soon after its time. */
   fun scheduleSkip(alarm: Alarm)
 
+  /** A silent broadcast soon after an alarm's time, which needs no exact alarm access. */
+  fun scheduleDueCheck(alarm: Alarm) {}
+
   fun cancel(id: String)
 }
 
