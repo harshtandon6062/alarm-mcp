@@ -324,6 +324,61 @@ def booted():
         return False
 
 
+SOUNDS = ('alarm_alert', 'ringtone', 'notification_sound')
+LOAD_LIMIT = 3.0
+SETTLE = 30
+
+
+def wait_until(what, check, limit, step=2):
+    """Waits up to `limit` seconds for `check`, says how long it took, and never fails the run."""
+    start = time.monotonic()
+    while True:
+        try:
+            ready = check()
+        except (sp.SubprocessError, ValueError, IndexError):
+            ready = False
+        waited = time.monotonic() - start
+        if ready:
+            print(f'Ready: {what} after {waited:.0f} s')
+            return True
+        if waited >= limit:
+            print(f'Not ready: {what} after {waited:.0f} s, starting anyway')
+            return False
+        time.sleep(step)
+
+
+def sounds_set():
+    # Only whether each is set: the values name the phone's sound files.
+    return all(adb('shell', 'settings', 'get', 'system', key) not in ('', 'null') for key in SOUNDS)
+
+
+def load():
+    # The one-minute load average of the emulator's two cores.
+    return float(adb('shell', 'cat', '/proc/loadavg').split()[0])
+
+
+def settle():
+    """Waits until a newly created phone has finished its first-boot work (#69).
+
+    The first case of a class kept timing out on a fresh emulator while later cases passed.
+    Each wait has its own limit and is logged, and a phone that never settles still runs the
+    tests, so a slow start shows up in the log rather than as a lost run.
+    """
+    wait_until('user unlocked', usable, 120)
+    wait_until('package manager', lambda: adb('shell', 'pm', 'path', 'android').startswith('package:'), 120)
+    # The media scan sets the default sounds a minute or two after the first boot (#66).
+    wait_until('default sounds', sounds_set, 300)
+    # First-boot work such as compiling apps keeps both cores busy for a while longer.
+    wait_until(f'system load below {LOAD_LIMIT}', lambda: load() < LOAD_LIMIT, 180, step=5)
+    print(f'Settling for {SETTLE} s')
+    time.sleep(SETTLE)
+    try:
+        print(f'Phone up for {float(adb("shell", "cat", "/proc/uptime").split()[0]):.0f} s, '
+              f'load {load():.2f} before the first case')
+    except (sp.SubprocessError, ValueError, IndexError):
+        print('Phone uptime unavailable')
+
+
 def main(cases):
     if os.getenv('GITHUB_ACTIONS') != 'true' or os.getenv('RUNNER_ENVIRONMENT') != 'github-hosted':
         raise SystemExit('Only for a disposable GitHub-hosted runner')
@@ -352,6 +407,7 @@ def main(cases):
                 'devicetest/build/outputs/apk/debug/devicetest-debug.apk'):
         if 'Success' not in adb('install', '-t', 'android/' + apk, timeout=120):
             raise RuntimeError('Install failed for ' + apk)
+    settle()
     driver = None
     with tempfile.TemporaryDirectory() as tmp:
         log = Path(tmp, 'worker.log')
