@@ -61,11 +61,13 @@ const server = createServer(async (req, res) => {
       dropAllowRequest = req.url === "/test/drop-allow-request";
       loseAllow = req.url === "/test/lose-allow";
       client = await browser();
+      token = undefined;
       await client.enter(body.toString());
       return res.end("ok");
     }
     if (req.url === "/test/set") {
-      token = (await exchange(client)).access_token;
+      // A pairing flow finishes once. Later requests in a test reuse its token.
+      token ??= (await exchange(client)).access_token;
       batch = body.toString() === "batch";
       dropping = batch || ["drop", "two"].includes(body.toString());
       recovering = withholding = offline = false;
