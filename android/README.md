@@ -286,7 +286,7 @@ The screen tests set the phone's zone so that it is about noon, as `CreateAndEdi
 On 18 December 2026 on a disposable cloud machine with JDK 17 and Android SDK 36, branched from `integration/agent-alarm` at `6e8de78`, the debug, instrumentation and `devicetest` APKs built, the unit tests passed and `lintDebug` reported no errors. `ci/test_runner.py` passed 18 tests. `ci/android-tests.py list` finds 138 instrumentation methods. The Worker was not changed, and its tests and expiry tests still pass.
 
 - `RecentTest` was written first and run on the JVM with a small `AtomicFile` stand-in. With `dropExpiredRecent` stubbed to do nothing, all three failed because week-old alarms stayed. All three pass with the change.
-- On the GitHub-hosted API 36 emulator, all three `RecentAlarmsTest` methods failed before the screen existed, because there was no Recent section ([run 50221236703](https://github.com/harshtandon6062/alarm-mcp/actions/runs/50221236703)).
+- On the GitHub-hosted API 36 emulator, all three `RecentAlarmsTest` methods failed before the screen existed, because there was no Recent section ([run 50221236703](https://github.com/harshtandon6062/alarm-mcp/actions/runs/50221236703)). With the screen built, the collapsed section test passed and both reuse tests failed because they looked for the typed hour field while the editor showed the dial. After the tests switched to typing, as `CreateAndEditAlarmTest` does, all three passed ([run 50224107170](https://github.com/harshtandon6062/alarm-mcp/actions/runs/50224107170)).
 
 Not tested: an alarm withdrawn by an assistant, because cancellation (#16) is not integrated yet. It should never appear in Recent. Also not tested: a physical phone.
 
