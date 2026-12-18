@@ -32,7 +32,7 @@ While paired, synchronize only the latest current alarm list and metadata for as
 
 Keep Recent exclusively on the phone. Separately, the paired assistant that created an alarm may read a minimal record of how it ended on that installation. Share only the alarm ID, optional external reference, outcome and time of the outcome. The outcomes are deleted, dismissed, missed, skipped and cancelled. Exclude labels, custom metadata, manually created alarms and other grants’ outcomes.
 
-Keep each record until seven days after the alarm was due to ring. Remove it earlier when the creating grant is disconnected. A new pairing cannot read previous grants’ records. These outcomes inform the assistant and do not prohibit a fresh intentional creation. Existing request replay protection still applies.
+Keep each record until seven days after the alarm was due to ring. Remove it earlier when the creating grant is disconnected. A new pairing cannot read previous grants’ records. These outcomes inform the assistant and do not prohibit a fresh intentional creation. Existing request replay protection still applies. A deletion is reported only once the person can no longer undo it, so Undo leaves no false deletion. Pairing discloses this access and its retention, and `list_alarms` returns the records as `outcomes`, apart from request status.
 
 ## Interface
 

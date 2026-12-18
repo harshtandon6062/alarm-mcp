@@ -14,6 +14,7 @@ import androidx.work.WorkerParameters
 import com.harshtandon.alarmmcp.AgentAlarmApplication
 import com.harshtandon.alarmmcp.BuildConfig
 import com.harshtandon.alarmmcp.alarm.Alarm
+import com.harshtandon.alarmmcp.alarm.AlarmOutcome
 import com.harshtandon.alarmmcp.pairing.PairingClient
 import java.io.IOException
 import org.json.JSONArray
@@ -71,19 +72,37 @@ internal val JSONObject.asOf: Any? get() = opt("as_of")
  */
 private fun sendSnapshot(app: AgentAlarmApplication, phone: PairingClient, asOf: Any?) {
   // Alarms stay on this phone until the person allows an assistant.
-  if (phone.paired()) phone.sync(nextSnapshot(app).put("as_of", asOf))
+  if (phone.paired()) phone.sync(nextSnapshot(app, phone).put("as_of", asOf))
 }
 
 /** Numbers each copy in the order it was taken so a delayed one never replaces a newer one. */
 @Synchronized
-private fun nextSnapshot(app: AgentAlarmApplication): JSONObject {
+private fun nextSnapshot(app: AgentAlarmApplication, phone: PairingClient): JSONObject {
   val saved = app.getSharedPreferences("snapshot", Context.MODE_PRIVATE)
   val version = saved.getLong("version", 0) + 1
   saved.edit(commit = true) { putLong("version", version) }
   val alarms = JSONArray()
   app.alarms.current.value.forEach { alarms.put(shared(it)) }
-  return JSONObject().put("version", version).put("alarms", alarms)
+  // Only assistants still connected to this phone may learn how their alarms ended (#29). A
+  // disconnection normally forgets its assistant's records at once; this covers an interrupted one.
+  val (connected, disconnected) = app.alarms.outcomes.value.partition { phone.approved(it.createdBy) }
+  disconnected.map { it.createdBy }.toSet().forEach(app.alarms::forgetOutcomesOf)
+  val outcomes = JSONArray()
+  connected.forEach { outcomes.put(shared(it)) }
+  return JSONObject().put("version", version).put("alarms", alarms).put("outcomes", outcomes)
 }
+
+/** How an assistant's alarm ended, without its label or custom metadata. */
+private fun shared(outcome: AlarmOutcome) =
+  JSONObject()
+    .put("alarm_id", outcome.alarmId)
+    .put("created_by", outcome.createdBy)
+    .put("scheduled_at", outcome.scheduledAt.toString())
+    .put("outcome", outcome.kind.shared)
+    .put("outcome_at", outcome.at.toString())
+    // JSONObject leaves out a null value.
+    .put("external_source", outcome.externalSource)
+    .put("external_id", outcome.externalId)
 
 /** Current alarms only. Recent alarms never leave the phone. */
 private fun shared(alarm: Alarm) =

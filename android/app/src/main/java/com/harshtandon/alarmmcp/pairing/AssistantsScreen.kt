@@ -26,6 +26,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import com.harshtandon.alarmmcp.AgentAlarmApplication
 import com.harshtandon.alarmmcp.delivery.sendRevocations
 import java.io.File
 import java.io.IOException
@@ -62,7 +63,14 @@ fun AssistantsScreen(
       message = ""
       scope.launch {
         try {
-          val confirmed = withContext(Dispatchers.IO) { client.disconnect(assistant.grant) }
+          val confirmed =
+            withContext(Dispatchers.IO) {
+              client.disconnect(assistant.grant).also {
+                // Blocked here now, so the outcomes of its alarms go too (#29).
+                (context.applicationContext as AgentAlarmApplication).alarms
+                  .forgetOutcomesOf(assistant.grant)
+              }
+            }
           // It is blocked here already. Tell the Worker as soon as the phone is online.
           if (!confirmed) sendRevocations(context)
         } catch (_: IOException) {

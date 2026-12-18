@@ -670,3 +670,26 @@ Disconnect asks first and explains what survives: the assistant can no longer vi
 | No assistants | `AssistantsTest#withNoAssistantsOffersToConnectOne` |
 
 Not tested: a physical phone, and the whole flow on an emulator against the local Worker.
+
+## Outcomes for the assistant that created an alarm (#29)
+
+The phone keeps a small record of how each alarm an assistant created ended, so that assistant can tell why the alarm left the list. Recent stays on the phone and is unchanged. Alarms the person created get no record.
+
+- A record holds the alarm ID, the creating grant, when the alarm was due, the outcome, when it ended and the external reference if there was one. It has no label, metadata or other details. One alarm has one record, the latest way it ended. They live in `outcomes.json` in app-private storage, apart from `recent.json`.
+- The outcomes are `deleted` (the person deleted it), `dismissed` (Completed in Recent), `missed`, `skipped` (at the alarm's time, as in Recent) and `cancelled` (an assistant cancelled it).
+- A deletion is shared only once the person can no longer undo it: when the Undo notice ends, another deletion replaces it, the app restarts, or Undo comes after the alarm's time and the alarm stays deleted. Undo removes the record, so no false deletion is ever sent.
+- A record goes seven days after its alarm was due, not seven days after it ended, so an alarm deleted a month early is reported until a week after its time. Records go when the app opens, while the list is on screen and when another alarm ends. A snoozed alarm counts from its scheduled time; how a snooze should affect this is still Harsh's decision.
+- Each list sent to the Worker carries the records of assistants still connected on this phone as `outcomes`. Disconnecting an assistant forgets its records on the phone at once. A list built later drops any record of an assistant that is no longer connected, in case a disconnection was cut short.
+
+See [the Worker side](../worker/README.md#outcomes-of-an-assistants-alarms-29) for what the assistant reads.
+
+| Check | Where |
+| --- | --- |
+| Each of the five endings is kept for the creating assistant, with its time, due time and reference, outlasting a restart, while deletions and cancellations stay out of Recent | `alarm.OutcomeTest#eachWayAnAssistantsAlarmEndsIsKeptForThatAssistant` |
+| Alarms the person created are never recorded | `alarm.OutcomeTest#alarmsThePersonCreatedAreNeverShared` |
+| Undo leaves no deletion behind | `alarm.OutcomeTest#undoingADeletionLeavesNoDeletionBehind` |
+| A deletion is shared once it can no longer be undone | `alarm.OutcomeTest#aDeletionIsSharedOnceItCanNoLongerBeUndone` |
+| Records go seven days after the alarm was due, also for an early deletion | `alarm.OutcomeTest#aRecordStaysUntilSevenDaysAfterItsAlarmWasDue` |
+| Disconnecting forgets only that assistant's records | `alarm.OutcomeTest#disconnectingAnAssistantForgetsItsRecordsOnly` |
+| End to end through the local Worker: no outcome after an undone deletion, then a cancellation and a deletion reach Claude with only the shared fields, never Recent or the label | `DeliveryTest#claudeLearnsHowItsAlarmsEndedButNotAnUndoneDeletion` |
+| The approval prompt says what Claude learns about its ended alarms and for how long | `pairing.ApprovalTest#disclosesWhatClaudeLearnsAboutItsEndedAlarmsAndForHowLong` |

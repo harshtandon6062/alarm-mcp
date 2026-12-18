@@ -3,8 +3,17 @@ import { test, after } from "node:test";
 import assert from "node:assert/strict";
 
 process.env.WORKER_ENTRY = "test/worker.js";
-const { connect, rpc, phone, share, secret, dispose, initialize, skip } =
-  await import("./client.js");
+const {
+  browser,
+  connect,
+  rpc,
+  phone,
+  share,
+  secret,
+  dispose,
+  initialize,
+  skip,
+} = await import("./client.js");
 
 after(dispose);
 
@@ -265,4 +274,19 @@ test("a deleted alarm's outcome neither blocks a fresh creation for the same com
   assert.equal(created.request_id, fresh.request_id);
   assert.notEqual(created.alarm_id, command.alarm_id);
   assert.equal(created.changes.external_id, "event7");
+});
+
+test("pairing and the tool tell the assistant what it learns about its ended alarms and for how long", async () => {
+  const { html } = await browser();
+  assert.match(
+    html,
+    /how alarms it creates ended[^<]*seven days after they were due[^<]*never sees Recent/,
+  );
+  const client = await connect("290011");
+  const { tools } = await rpc(client.access_token, "tools/list");
+  const { description } = tools.find(({ name }) => name === "list_alarms");
+  assert.match(description, /outcomes/);
+  assert.match(description, /deleted, dismissed, missed, skipped or cancelled/);
+  assert.match(description, /seven days after it was due/);
+  assert.match(description, /alarms you created/);
 });

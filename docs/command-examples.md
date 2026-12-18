@@ -57,6 +57,12 @@ In the planned snapshot example, the user disables a1. Android advances its revi
 
 Author IDs are opaque, never credentials. Current alarms are shared across paired assistants on this installation. Request lookups and pending changes require authorization for that request. Never return Recent.
 
+Once an alarm a creating assistant made has ended, `list_alarms` also returns `outcomes` to that assistant alone (#29). Each record has only the alarm ID, its reference, the outcome (`deleted`, `dismissed`, `missed`, `skipped` or `cancelled`) and when it happened. It stays until seven days after the alarm was due and is missing when there are none. Other assistants never see it.
+
+```json
+{"synced_at":"2027-01-14T18:05:00Z","alarms":[],"outcomes":[{"alarm_id":"a1","external_source":"calendar:personal","external_id":"event7","outcome":"deleted","outcome_at":"2027-01-14T18:04:30Z"}]}
+```
+
 If the person instead snoozes a ringing a1 at 07:00:05 in Kolkata, `snoozed_until` gives its next ring. This field is optional and nullable. Treat null and a missing field alike as not snoozed. `scheduled_at` keeps the original time. A snooze changes neither the revision nor any author or modification field, so requests that expect the current revision stay valid.
 
 ```json

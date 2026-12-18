@@ -152,10 +152,12 @@ async function browser(
   // https://fetch.spec.whatwg.org/#append-a-request-origin-header
   const from =
     page.headers.get("referrer-policy") === "no-referrer" ? "null" : origin;
-  const flow = (await page.text()).match(/name="flow" value="([^"]+)"/)[1];
+  const html = await page.text();
+  const flow = html.match(/name="flow" value="([^"]+)"/)[1];
   return {
     client_id,
     code_verifier,
+    html,
     enter: (code) => form("/pair", { flow, code }, from),
     finish: () => form("/finish", { flow }, from),
   };

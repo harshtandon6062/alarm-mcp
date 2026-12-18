@@ -20,6 +20,18 @@ class ApprovalTest {
     compose.onNodeWithText("Allow").assertDoesNotExist()
   }
 
+  @Test fun disclosesWhatClaudeLearnsAboutItsEndedAlarmsAndForHowLong() {
+    compose.setContent { ApprovalPrompt("Claude", busy = false) {} }
+    compose
+      .onNodeWithText(
+        "Claude can also see how alarms it creates ended (deleted, dismissed, missed, skipped or " +
+          "cancelled) and when, until seven days after they were due, or until you disconnect it.",
+        substring = true,
+      )
+      .assertIsDisplayed()
+    compose.onNodeWithText("never sees Recent", substring = true).assertIsDisplayed()
+  }
+
   @Test fun showsClaudeAndFullScopeBeforeAChoice() {
     val decisions = mutableListOf<Boolean>()
     compose.setContent {

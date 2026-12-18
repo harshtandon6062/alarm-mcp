@@ -58,17 +58,46 @@ class Alarms internal constructor(
    */
   val recent: StateFlow<List<RecentAlarm>> = recentState.asStateFlow()
 
+  // One record for each ended alarm an assistant created, the latest way it ended.
+  private val endings = outcomeStore?.read().orEmpty().associateByTo(mutableMapOf()) { it.alarmId }
   private val sharedOutcomes = MutableStateFlow<List<AlarmOutcome>>(emptyList())
 
   /**
-   * How assistants' alarms ended in the last seven days after they were due, for each creating
-   * assistant alone (#29). A deletion the person can still undo is left out.
+   * How assistants' alarms ended, each kept until seven days after the alarm was due, for the
+   * creating assistant alone (#29). A deletion the person can still undo is left out, so Undo leaves
+   * no false deletion behind. Alarms the person created never appear.
    */
   val outcomes: StateFlow<List<AlarmOutcome>> = sharedOutcomes.asStateFlow()
 
-  /** Forgets the outcomes of alarms a disconnected assistant created. */
+  /** Forgets the outcomes of alarms a disconnected assistant created, here and in storage. */
   @Synchronized
   fun forgetOutcomesOf(grant: String) {
+    if (endings.values.removeAll { it.createdBy == grant }) keepOutcomes()
+  }
+
+  /**
+   * Records how an assistant's alarm ended. The person's own alarms are not recorded. A deletion
+   * passes its alarm as [undoable] so it is not shared while the person can still undo it.
+   */
+  private fun recordOutcome(alarm: Alarm, kind: AlarmOutcome.Kind, at: Instant, undoable: String? = null) {
+    if (alarm.createdBy == USER) return
+    endings[alarm.id] =
+      AlarmOutcome(alarm.id, alarm.createdBy, alarm.scheduledAt, kind, at, alarm.externalSource, alarm.externalId)
+    keepOutcomes(undoable = undoable)
+  }
+
+  /** Drops records seven days after their alarm was due, saves the rest if needed and shares them. */
+  private fun keepOutcomes(changed: Boolean = true, undoable: String? = null) {
+    val expired = endings.values.filter { !it.scheduledAt.plus(KEEP_OUTCOME).isAfter(now()) }
+    expired.forEach { endings.remove(it.alarmId) }
+    if (changed || expired.isNotEmpty()) outcomeStore?.write(endings.values)
+    shareOutcomes(undoable)
+  }
+
+  private fun shareOutcomes(undoable: String? = null) {
+    val hidden = setOfNotNull(deletedAlarm.value?.id, undoable)
+    sharedOutcomes.value =
+      endings.values.filter { it.alarmId !in hidden && it.scheduledAt.plus(KEEP_OUTCOME).isAfter(now()) }
   }
 
   private val deletedAlarm = MutableStateFlow<Alarm?>(null)
@@ -390,7 +419,8 @@ class Alarms internal constructor(
   internal fun cancel(request: CancelRequest): Cancellation? {
     cancellations[request.requestId]?.let { answered ->
       // The app can stop after saving the answer but before removing the alarm.
-      if (answered.status == Cancellation.Status.Removed) find(answered.alarmId)?.let(::remove)
+      if (answered.status == Cancellation.Status.Removed)
+        find(answered.alarmId)?.let { remove(it, answered.appliedAt) }
       return answered
     }
     if (!now().isBefore(request.deadline)) return null
@@ -419,7 +449,7 @@ class Alarms internal constructor(
     // Record the answer first, so a creation that arrives later finds it even after a crash.
     keepCancellation(answer)
     when {
-      answer.status == Cancellation.Status.Removed -> remove(checkNotNull(alarm))
+      answer.status == Cancellation.Status.Removed -> remove(checkNotNull(alarm), answer.appliedAt)
       alarm == null -> registering[request.alarmId]?.let(::abandon)
     }
     return answer
@@ -442,7 +472,9 @@ class Alarms internal constructor(
   }
 
   /** Takes an assistant's cancelled alarm off the list. It does not go to Recent. */
-  private fun remove(alarm: Alarm) {
+  private fun remove(alarm: Alarm, cancelledAt: Instant) {
+    // Recorded first, so a failure cannot lose the alarm from both the list and its outcome.
+    recordOutcome(alarm, AlarmOutcome.Kind.Cancelled, cancelledAt)
     update(state.value - alarm)
     restore.remove(alarm.id)
     unregister(alarm.id)
@@ -619,6 +651,8 @@ class Alarms internal constructor(
   @Synchronized
   fun delete(id: String) {
     val existing = find(id) ?: return
+    // Shared only once the offer to undo it ends.
+    recordOutcome(existing, AlarmOutcome.Kind.Deleted, now(), undoable = id)
     update(state.value - existing)
     restore.remove(id)
     // Once the alarm is gone, receive ignores a ring that is already on its way.
@@ -628,6 +662,7 @@ class Alarms internal constructor(
       logRegistrationFailure(failure)
     }
     deletedAlarm.value = existing.changedByPerson()
+    shareOutcomes()
   }
 
   /**
@@ -642,6 +677,7 @@ class Alarms internal constructor(
     val restored = (deletedAlarm.value ?: return null).changedByPerson().withoutTakenReference()
     deletedAlarm.value = null
     if (!restored.enabled) {
+      forgetOutcome(restored.id)
       update(state.value + restored)
       if (restored.nextRing.isAfter(now())) {
         expectSkip(restored)
@@ -650,7 +686,12 @@ class Alarms internal constructor(
       skipPassed()
       return SaveResult.NotInFuture
     }
-    if (!restored.nextRing.isAfter(now())) return SaveResult.NotInFuture
+    if (!restored.nextRing.isAfter(now())) {
+      // It stays deleted, so its deletion is shared now.
+      shareOutcomes()
+      return SaveResult.NotInFuture
+    }
+    forgetOutcome(restored.id)
     val problem = register(restored)
     val off = problem == SaveResult.SchedulingUnavailable
     update(state.value + restored.copy(enabled = !off))
@@ -662,6 +703,12 @@ class Alarms internal constructor(
   @Synchronized
   fun forgetDeleted(alarm: Alarm) {
     if (deletedAlarm.value == alarm) deletedAlarm.value = null
+    shareOutcomes()
+  }
+
+  /** An undone deletion leaves no record that the alarm ended. */
+  private fun forgetOutcome(id: String) {
+    if (endings.remove(id) != null) keepOutcomes()
   }
 
   /**
@@ -736,9 +783,13 @@ class Alarms internal constructor(
     if (passed.isNotEmpty()) finish(passed.map { it.id }.toSet(), Outcome.Skipped)
   }
 
-  /** Forgets Recent alarms that ended seven or more days ago, here and in storage. */
+  /**
+   * Forgets Recent alarms that ended seven or more days ago, and outcomes of assistants' alarms that
+   * were due seven or more days ago, here and in storage.
+   */
   @Synchronized
   fun dropExpiredRecent() {
+    keepOutcomes(changed = false)
     val kept = recentState.value.filter { it.endedAt.isAfter(now().minus(KEEP_RECENT)) }
     if (kept.size == recentState.value.size) return
     recentStore.write(kept)
@@ -752,6 +803,15 @@ class Alarms internal constructor(
     val added = finished.map {
       // The app may only notice a skipped alarm the next time it opens.
       val ended = if (outcome == Outcome.Skipped) it.nextRing else endedAt
+      recordOutcome(
+        it,
+        when (outcome) {
+          Outcome.Completed -> AlarmOutcome.Kind.Dismissed
+          Outcome.Missed -> AlarmOutcome.Kind.Missed
+          Outcome.Skipped -> AlarmOutcome.Kind.Skipped
+        },
+        ended,
+      )
       RecentAlarm(it.id, it.scheduledAt, it.label, outcome, ended)
     }
     val recent =
@@ -775,6 +835,9 @@ class Alarms internal constructor(
     val LIST_ORDER = compareBy<Alarm>({ !it.enabled }, { it.nextRing })
     val SNOOZE: Duration = Duration.ofMinutes(10)
     val KEEP_RECENT: Duration = Duration.ofDays(7)
+
+    /** How long after an assistant's alarm was due its creator may still learn how it ended. */
+    val KEEP_OUTCOME: Duration = Duration.ofDays(7)
 
     /** How long Android may take to deliver a ring that is due. Overdue beyond this, it was lost. */
     val IN_FLIGHT: Duration = Duration.ofMinutes(1)
