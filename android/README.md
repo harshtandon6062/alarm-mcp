@@ -103,6 +103,8 @@ Sound and vibration were read from Android's player and vibrator state, not hear
 
 Alarms that ring together share one sound, dark screen and notification. `RingingTest` creates them as assistant requests to check that their receipts never change. It moves the emulator's clock to reach each snooze. The timeout test waits ten real minutes.
 
+When an alarm stops, the app ends the vibration before it releases the sound (#38). After ten minutes of ringing, releasing the sound once took 128 ms on the hosted emulator, and in that gap the phone vibrated with no sound. That is why `RingingTest` twice found vibration after the ten-minute stop.
+
 | Behaviour | Result |
 | --- | --- |
 | Show every label on one screen with one sound, and dismiss all without unlocking | Pass |
@@ -263,6 +265,32 @@ On 18 December 2026 on a disposable cloud machine with JDK 17 and Android SDK 36
 The full emulator run is recorded on #11.
 
 Not tested: a physical phone, an alarm due between the restart and the first unlock (Android tells apps only after unlock, and the alarms are kept in storage that opens only then), and a phone that stays off for hours.
+
+## Recent alarms and reuse (#12)
+
+Below the alarm list, a collapsed Recent section shows the alarms that ended in the last seven days, latest first. Each shows its time, label, day and how it ended: Completed when dismissed, Missed when nobody answered it or the phone was off, and Skipped when it was off at its time. Deleted alarms never appear. Recent stays on the phone. Assistants cannot read or change it. An alarm leaves Recent seven days after it ended, when the app opens, while the list is on screen and when another alarm ends.
+
+Reuse opens a new alarm with only the time and label filled in, on the next date that time comes, and nothing is set until Save. The new alarm is the person's own. It carries none of the original's identity, requester or history, and the original stays in Recent.
+
+| Behaviour | Test method |
+| --- | --- |
+| Forget an ended alarm exactly seven days after it ended, even when nothing else ends, here and in storage | `alarm.RecentTest#anEndedAlarmLeavesRecentSevenDaysLaterEvenWhenNothingElseEnds` |
+| Show nothing older than a week when the app opens after a week | `alarm.RecentTest#openingTheAppAfterAWeekShowsNoOldRecentAlarms` |
+| Count a skipped alarm's seven days from its time | `alarm.RecentTest#aSkippedAlarmCountsItsSevenDaysFromItsTime` |
+| Keep Recent collapsed, then show Completed, Missed and Skipped alarms with their time, and never a deleted one | `RecentAlarmsTest#recentIsCollapsedAndSaysHowEachAlarmEndedButLeavesOutDeletions` |
+| Reuse an assistant's alarm: show New alarm with its time and label on tomorrow's date, set nothing on Cancel or before Save, save a new alarm of the person's own and leave Recent unchanged | `RecentAlarmsTest#reuseCopiesOnlyTheTimeAndLabelOntoTheNextDateAndWaitsForSave` |
+| Reuse an unlabelled alarm whose time is still ahead today: keep today and an empty label | `RecentAlarmsTest#reusingATimeStillAheadTodayKeepsTodayAndAnEmptyLabel` |
+
+The screen tests set the phone's zone so that it is about noon, as `CreateAndEditAlarmTest` does, so 6:30 AM falls tomorrow and 11:30 PM today.
+
+### Checks
+
+On 18 December 2026 on a disposable cloud machine with JDK 17 and Android SDK 36, branched from `integration/agent-alarm` at `6e8de78`, the debug, instrumentation and `devicetest` APKs built, the unit tests passed and `lintDebug` reported no errors. `ci/test_runner.py` passed 18 tests. `ci/android-tests.py list` finds 138 instrumentation methods. The Worker was not changed, and its tests and expiry tests still pass.
+
+- `RecentTest` was written first and run on the JVM with a small `AtomicFile` stand-in. With `dropExpiredRecent` stubbed to do nothing, all three failed because week-old alarms stayed. All three pass with the change.
+- On the GitHub-hosted API 36 emulator, all three `RecentAlarmsTest` methods failed before the screen existed, because there was no Recent section ([run 50221236703](https://github.com/harshtandon6062/alarm-mcp/actions/runs/50221236703)). With the screen built, the collapsed section test passed and both reuse tests failed because they looked for the typed hour field while the editor showed the dial. After the tests switched to typing, as `CreateAndEditAlarmTest` does, all three passed ([run 50224107170](https://github.com/harshtandon6062/alarm-mcp/actions/runs/50224107170)).
+
+Not tested: an alarm withdrawn by an assistant, because cancellation (#16) is not integrated yet. It should never appear in Recent. Also not tested: a physical phone.
 
 ## Remote alarms
 
@@ -486,13 +514,33 @@ The round trip moves the local Worker's clock forward instead of waiting two min
 
 These checks used the local Worker. The list has not been checked with live Claude, real pushes or a physical phone.
 
+### Existing commitments (#14)
+
+An assistant may tie a request to a commitment with an external source and ID, such as a calendar and an event in it. The phone keeps the reference, `reference_time`, `offset_minutes` and custom metadata with the alarm and sends them in the current list. Edits, toggles, deletion with Undo, snoozes and restarts keep them. Recent never holds them.
+
+When a request arrives for a source and ID that a current alarm already has, the phone leaves that alarm exactly as it is, even if the person turned it off or another assistant created it. It saves a receipt for the request and sends `existing` with the alarm's ID and revision at that moment, so a repeat of the request gets the same answer. Nothing is scheduled. A deleted alarm is no longer current, so a fresh request creates a new one, while a repeat of the earlier request still gets its first receipt. If the person then taps Undo, the deleted alarm comes back without the source and ID, which stay with the newer alarm. It keeps its other details, its metadata and who created it. A match read after the requested time is answered `too_late`: nothing changes or is scheduled, and the receipt keeps that answer for a repeat. Other late requests are still not answered. Matching uses the pair of source and ID on this phone only, whoever created the alarm. Harsh settled these rules on 18 December 2026 ([ADR 0007](../docs/adr/0007-one-alarm-per-external-reference.md)).
+
+Metadata is stored as the JSON object the Worker accepted and is never shown in the app.
+
+| Method | Checks |
+| --- | --- |
+| `CommitmentTest#aMatchingRequestGetsTheCurrentAlarmUnchangedEvenWhenItIsOff` | Another assistant's request returns the disabled alarm unchanged, once, across a restart |
+| `CommitmentTest#onlyTheSameSourceAndIdMatch` | A different source, a different ID or no reference creates an alarm |
+| `CommitmentTest#afterDeletionAFreshRequestCreatesAnAlarmButAReplayDoesNot` | Deletion frees the reference, and a replay never recreates the alarm |
+| `CommitmentTest#aMatchAfterTheRequestedTimeIsAnsweredTooLate` | A late match changes nothing and keeps a `too_late` receipt across a restart |
+| `CommitmentTest#undoAfterTheReferenceWasTakenRestoresTheAlarmWithoutIt` | Undo brings back the deleted alarm without the reference a newer alarm took, keeping everything else |
+| `CommitmentTest#theReferenceAndMetadataStayThroughChangesAndRestarts` | The reference and metadata survive changes and a restart |
+| `DeliveryTest#aRequestForAKnownCommitmentGetsTheExistingAlarm` | End to end through the local Worker: Claude sees the reference and metadata, gets `existing` for the disabled alarm, creates a new one after deletion, and a replay returns the first result |
+
+The new tests were written before the code they check, so the instrumentation APK first failed to compile against the old app. On 18 December 2026 the GitHub-hosted API 36 emulator ran `CommitmentTest` on the merge of `640f45a` into `6a049af`: 5/5 passed ([run 50198787261](https://github.com/harshtandon6062/alarm-mcp/actions/runs/50198787261)). `DeliveryTest` then ran 17/18 on `eb87d7b` ([run 50200479243](https://github.com/harshtandon6062/alarm-mcp/actions/runs/50200479243)). The new end-to-end test failed because the local driver could not make a second request in one test: it finished the pairing flow again. After the driver kept its token, 18/18 passed on `19ad99a` ([run 50202415353](https://github.com/harshtandon6062/alarm-mcp/actions/runs/50202415353)). No app code changed between those runs. The full suite then ran on `3b7a3d1` ([run 50203936374](https://github.com/harshtandon6062/alarm-mcp/actions/runs/50203936374)). The first attempt passed 107/133: during test 26 the emulator's own watchdog stopped `system_server`, and tests 26 to 51 failed until it recovered. The one re-run of that job passed 133/133, including the real ten-minute timeout. The first [evidence](../docs/evidence/14.tsv) listed that re-run. After Harsh's decisions, the too-late answer and Undo without a taken reference were added test-first: the two new methods first failed to compile against the old app, then `CommitmentTest` passed 6/6 on the merge of `d320e9b` into `6e8de78` ([run 50222426772](https://github.com/harshtandon6062/alarm-mcp/actions/runs/50222426772)). The full suite then ran on `37aec2a` ([run 50223323863](https://github.com/harshtandon6062/alarm-mcp/actions/runs/50223323863)). The first attempt passed 113/139: during test 26 the emulator's watchdog stopped `system_server` again, and the 26 tests run in the next seven seconds failed. The one re-run of that job passed 139/139, and [Evidence](../docs/evidence/14.tsv) now lists that re-run.
+
 ### Cancellations (#16)
 
 The phone applies an assistant's `cancel_alarm` command before any creation in the same fetch. It keeps one answer per cancellation in `cancellations.json`, next to the creation receipts, and sends it until the Worker accepts it.
 
 - An unchanged alarm is removed from the list and from Android. It does not go to Recent and Undo is not offered. The answer carries the next revision.
 - If the person changed the alarm after the assistant read it, the alarm stays and the answer is a stale-revision conflict with the current revision.
-- If the phone has no such alarm and never applied its creation, it answers `prevented` and from then on refuses a creation for that alarm ID. A creation the phone had fetched but not applied is therefore never set.
+- If the phone has no such alarm and never applied its creation, it answers `prevented` and from then on refuses a creation for that alarm ID. A creation the phone had fetched but not applied is therefore never set. The refusal comes before the commitment check (#14), so such a creation never reports an existing alarm either.
 - If the phone applied the alarm once and it is gone, for example because the person deleted it, it answers `absent`. That does not claim the creation was prevented, and a repeated creation still gets its first receipt without setting the alarm again.
 - At or after the deadline the phone applies nothing. The deadline is the alarm's next ring when the assistant asked, so a later snooze cannot extend it.
 - A repeated cancellation gets the first answer. If the app stopped after saving an answer but before removing the alarm, the repeat removes it.
@@ -501,6 +549,7 @@ The phone applies an assistant's `cancel_alarm` command before any creation in t
 | --- | --- |
 | `CancelTest#aCancellationRemovesTheAlarmWithoutRingingOrRecent` | Removal, next revision, no Recent or Undo, the same answer after a restart |
 | `CancelTest#aCancellationBeforeItsCreationKeepsTheAlarmFromEverBeingSet` | The answer is `prevented`, and a later creation is refused, also after a restart |
+| `CancelTest#aCancellationThatOvertookACreationAlsoStopsItsCommitmentMatch` | A creation that a cancellation overtook gets no answer, even when it would have matched an existing commitment, and the existing alarm is untouched |
 | `CancelTest#aCancellationAfterThePersonDeletedTheAlarmDoesNotClaimItWasPrevented` | An alarm that was set and deleted gets `absent`, and a repeated creation does not set it again |
 | `CancelTest#aCancellationForAnOlderRevisionLeavesTheChangedAlarmAlone` | A person's edit defeats a stale cancellation |
 | `CancelTest#aCancellationAtOrAfterItsDeadlineIsNotApplied` | Nothing is applied at the deadline |

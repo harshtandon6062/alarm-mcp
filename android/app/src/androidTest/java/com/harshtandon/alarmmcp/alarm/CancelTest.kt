@@ -79,6 +79,20 @@ class CancelTest {
   }
 
   @Test
+  fun aCancellationThatOvertookACreationAlsoStopsItsCommitmentMatch() {
+    val alarms = open()
+    val booked = creation.copy(id = "a0", requestId = "r0", externalSource = "calendar:work", externalId = "e1")
+    alarms.answer(booked)
+    val before = alarms.current.value
+    // The creation for a1 would match a0's commitment, but its cancellation arrives first.
+    assertEquals(Cancellation.Status.Prevented, checkNotNull(alarms.cancel(request())).status)
+    val matching = creation.copy(externalSource = "calendar:work", externalId = "e1")
+    assertNull(alarms.answer(matching))
+    assertNull(open().answer(matching))
+    assertEquals(before, open().current.value)
+  }
+
+  @Test
   fun aCancellationAfterThePersonDeletedTheAlarmDoesNotClaimItWasPrevented() {
     val alarms = open()
     val receipt = checkNotNull(alarms.answer(creation))

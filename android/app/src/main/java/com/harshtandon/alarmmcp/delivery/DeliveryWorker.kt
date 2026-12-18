@@ -80,6 +80,13 @@ class DeliveryWorker(context: Context, parameters: WorkerParameters) : Worker(co
           label = changes.optString("label").takeIf { changes.has("label") },
           requestId = command.getString("request_id"),
           createdBy = grant,
+          externalSource = changes.optString("external_source").takeIf { changes.has("external_source") },
+          externalId = changes.optString("external_id").takeIf { changes.has("external_id") },
+          referenceTime =
+            changes.optString("reference_time").takeIf { changes.has("reference_time") }
+              ?.let(Instant::parse),
+          offsetMinutes = if (changes.has("offset_minutes")) changes.getInt("offset_minutes") else null,
+          metadata = changes.optJSONObject("metadata")?.toString(),
         )
         val receipt = app.alarms.answer(alarm) ?: continue
         send(receipt)
@@ -112,13 +119,21 @@ private fun acknowledgement(cancellation: Cancellation): JSONObject {
   }
 }
 
-private fun acknowledgement(receipt: Receipt): JSONObject {
+internal fun acknowledgement(receipt: Receipt): JSONObject {
   val json = JSONObject()
     .put("request_id", receipt.requestId)
     .put("alarm_id", receipt.alarmId)
     .put("sequence", 1)
-  return if (receipt.appliedAt == null) {
+  return if (receipt.tooLate) {
+    json.put("status", "failed").put("code", "too_late")
+  } else if (receipt.appliedAt == null) {
     json.put("status", "failed").put("code", "exact_alarm_access_required")
+  } else if (receipt.existingAlarmId != null) {
+    json
+      .put("status", "existing")
+      .put("existing_alarm_id", receipt.existingAlarmId)
+      .put("revision", receipt.existingRevision)
+      .put("applied_at", receipt.appliedAt.toString())
   } else {
     json.put("status", "applied").put("revision", 1).put("applied_at", receipt.appliedAt.toString())
   }

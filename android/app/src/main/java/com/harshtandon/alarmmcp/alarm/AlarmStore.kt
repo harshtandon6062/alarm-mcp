@@ -41,6 +41,12 @@ internal class AlarmStore(directory: File) {
             ?: appliedAt
             ?: writtenAt,
         lastTimeChangedBy = item.optString("lastTimeChangedBy", createdBy),
+        externalSource = item.optString("externalSource").takeIf { item.has("externalSource") },
+        externalId = item.optString("externalId").takeIf { item.has("externalId") },
+        referenceTime =
+          item.optString("referenceTime").takeIf { item.has("referenceTime") }?.let(Instant::parse),
+        offsetMinutes = if (item.has("offsetMinutes")) item.getInt("offsetMinutes") else null,
+        metadata = item.optString("metadata").takeIf { item.has("metadata") },
       )
     }
     return Contents(saved, registering)
@@ -64,6 +70,11 @@ internal class AlarmStore(directory: File) {
           .put("lastModifiedBy", alarm.lastModifiedBy)
           .put("lastModifiedAt", alarm.lastModifiedAt.toString())
           .put("lastTimeChangedBy", alarm.lastTimeChangedBy)
+          .putOpt("externalSource", alarm.externalSource)
+          .putOpt("externalId", alarm.externalId)
+          .putOpt("referenceTime", alarm.referenceTime?.toString())
+          .putOpt("offsetMinutes", alarm.offsetMinutes)
+          .putOpt("metadata", alarm.metadata)
       )
     }
     alarms.forEach { append(it, false) }

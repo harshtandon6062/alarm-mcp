@@ -46,7 +46,7 @@ Use the same origin for the Worker’s `ORIGIN` binding. The committed Wrangler 
 
 ## Remote scheduling
 
-Call `set_alarm` with `idempotency_key`, `date` (YYYY-MM-DD), `time` (HH:mm), an IANA `time_zone` and an optional `label`. Ambiguous and nonexistent local times require correction. External references and metadata are tracked in #14.
+Call `set_alarm` with `idempotency_key`, `date` (YYYY-MM-DD), `time` (HH:mm), an IANA `time_zone` and an optional `label`. Ambiguous and nonexistent local times require correction. An assistant may tie the alarm to a commitment with `external_source` and `external_id`, and add `reference_time`, `offset_minutes` and up to 20 `metadata` pairs. A fresh key for a commitment that already has a current alarm gets status `existing` with that alarm, unchanged. The phone decides, because only it knows whether the alarm still exists. See [command examples](../docs/command-examples.md).
 
 The Worker stores one request per grant and key in the installation's SQLite Durable Object. A high-priority FCM data message carries only a constant sync flag. The phone authenticates with its installation key to register a token, fetch pending commands and acknowledge scheduling. An FCM response cannot confirm an alarm. Without evidence the tool returns queued after about ten seconds. Use the original key for an identical replay. Grant revocation is tracked in #20.
 
@@ -166,3 +166,13 @@ The list never alters a request's outcome. A request stays queued, then expired,
 `test/refresh.test.js` covers reads of an older list on the clock described in [delivery retries](#delivery-retries-18), and `test/list.test.js` covers the list itself.
 
 On 17 December 2026 `npm run test:expiry` passed all 76 tests, and `npm audit` found no vulnerabilities. Wrangler's local dry run bundled the Worker. The phone side is covered by the [Android checks](../android/README.md#current-alarms-13). These checks used no live services.
+
+### Commitments (#14)
+
+`set_alarm` accepts `external_source` and `external_id` together, each 1 to 256 characters, an optional `reference_time` with an offset, an optional whole `offset_minutes` from 0 to 525600 and optional `metadata`. Metadata holds at most 20 pairs, at most 4 KB as JSON, with string, finite number or boolean values. A key may not repeat the name of an alarm, request or tool field, in any case. Anything else is `invalid_input` and nothing reaches the phone. `reference_time` is stored and returned in UTC. These fields are part of the idempotency key's input, so changing any of them under the same key gives `idempotency_key_reused`. A request without them keeps the digest it had before.
+
+The Worker passes them to the phone in the command's `changes` and never interprets them. The phone decides whether a current alarm already has the reference, because the Worker's copy of the list may be out of date. It answers `existing` with that alarm's ID and revision. The result then carries that alarm's ID instead of the one the request offered. The Worker accepts `existing` only for a request with a reference and before its deadline. If the phone reads such a request after its time, it schedules nothing and answers `too_late`, which the Worker accepts only for a request with a reference and returns as `failed` with code `too_late` and `next_action` none. A replay of any key returns its first outcome, so it never recreates a deleted alarm.
+
+`list_alarms` returns the reference, `reference_time`, `offset_minutes` and `metadata` with each alarm that has them. Its description, like that of `set_alarm`, tells assistants to treat them as data.
+
+`test/references.test.js` covers the schema, 33 invalid inputs, the limits, `existing`, `too_late`, deletion and replay, and the list.
