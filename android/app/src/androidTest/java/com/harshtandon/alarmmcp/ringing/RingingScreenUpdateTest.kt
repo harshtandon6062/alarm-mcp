@@ -38,13 +38,13 @@ class RingingScreenUpdateTest {
   fun anAlarmThatStartsRingingWhileTheScreenIsOpenJoinsIt() {
     phone.lock()
     ringSoon("Airport")
-    phone.waitForText("Airport", 20_000)
+    composeRule.waitForText(phone, "Airport", 20_000)
 
     ringSoon("Take passport")
 
-    phone.waitForText("Take passport", 20_000)
-    phone.waitForText("Airport")
-    phone.waitForText("Snooze all")
+    composeRule.waitForText(phone, "Take passport", 20_000)
+    composeRule.waitForText(phone, "Airport")
+    composeRule.waitForText(phone, "Snooze all")
   }
 
   /** Requests an alarm as an assistant, due a few seconds from now. */
