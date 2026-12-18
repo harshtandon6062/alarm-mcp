@@ -37,6 +37,7 @@ import kotlinx.coroutines.flow.asStateFlow
 class RingingService : Service() {
   private var player: MediaPlayer? = null
   private var lastStartId = 0
+  private var keeping = false
   private val alarms by lazy { (application as AgentAlarmApplication).alarms }
   private val timeouts = Handler(Looper.getMainLooper())
   private val wakeLock by lazy {
@@ -50,8 +51,10 @@ class RingingService : Service() {
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
     lastStartId = startId
+    val redelivered = flags and START_FLAG_REDELIVERY != 0
     when (intent?.action) {
-      ACTION_RING -> ring(intent, redelivered = flags and START_FLAG_REDELIVERY != 0)
+      ACTION_RING -> ring(listOf(deliveredAlarm(intent)), redelivered)
+      ACTION_KEEP -> keep(intent, redelivered)
       ACTION_SNOOZE -> snooze()
       ACTION_DISMISS -> dismiss()
     }
@@ -63,7 +66,7 @@ class RingingService : Service() {
     super.onDestroy()
   }
 
-  private fun ring(intent: Intent, redelivered: Boolean) {
+  private fun ring(requests: List<Alarm>, redelivered: Boolean) {
     // Android restarts the app after withdrawing exact alarm access and repeats the request. A
     // foreground start is then refused, so the alarm is reported missed instead of ringing.
     if (redelivered && ringing.value.isEmpty() && !alarms.hasExactAlarmAccess()) {
@@ -71,16 +74,18 @@ class RingingService : Service() {
       return stopRinging()
     }
     val alreadyRinging = ringing.value.isNotEmpty()
-    val delivered = deliveredAlarm(intent)
-    val alarm = alarmToRing(alarms.find(delivered.id), delivered, redelivered, Instant.now())
-    if (alarm != null && alarm !in ringing.value) {
-      // Android delivers alarms due together in any order, so keep the order of the alarm list.
-      val order = alarms.current.value.map { it.id }
-      ringingAlarms.value = (ringing.value + alarm).sortedBy { order.indexOf(it.id) }
-      // The timeout only counts while the phone is awake, so keep it awake even without a sound.
-      wakeLock.acquire(UNATTENDED_MILLIS + 60_000)
-      HandlerCompat.postDelayed(timeouts, { miss(alarm) }, alarm, UNATTENDED_MILLIS)
+    for (delivered in requests) {
+      val alarm = alarmToRing(alarms.find(delivered.id), delivered, redelivered, Instant.now())
+      if (alarm != null && alarm !in ringing.value) {
+        // Android delivers alarms due together in any order, so keep the order of the alarm list.
+        val order = alarms.current.value.map { it.id }
+        ringingAlarms.value = (ringing.value + alarm).sortedBy { order.indexOf(it.id) }
+        // The timeout only counts while the phone is awake, so keep it awake even without a sound.
+        wakeLock.acquire(UNATTENDED_MILLIS + 60_000)
+        HandlerCompat.postDelayed(timeouts, { miss(alarm) }, alarm, UNATTENDED_MILLIS)
+      }
     }
+    if (ringing.value.isNotEmpty()) keepRequestRecent()
     // Android repeats the request after it restarts the app. With nothing due it needs no
     // foreground service, which Android refuses anyway once exact alarm access is gone.
     if (redelivered && ringing.value.isEmpty()) return stopRinging()
@@ -95,6 +100,48 @@ class RingingService : Service() {
     if (alreadyRinging || ringing.value.isEmpty()) return
     vibrate()
     player = playAlarmSound()
+  }
+
+  /**
+   * Android restarts a stopped service only after twice the time it has held its oldest request.
+   * Withdrawing exact alarm access stops the app, so after a long ring the missed alarm notice
+   * would wait many minutes. A fresh request that names every ringing alarm replaces the older
+   * ones every few seconds, and Android repeats it soon after a stop.
+   */
+  private fun keepRequestRecent() {
+    if (keeping) return
+    keeping = true
+    HandlerCompat.postDelayed(timeouts, ::renewRequest, KEEP_TOKEN, KEEP_MILLIS)
+  }
+
+  private fun renewRequest() {
+    keeping = false
+    if (ringing.value.isEmpty()) return
+    val ids = ArrayList(ringing.value.map { it.id })
+    try {
+      startService(
+        Intent(this, RingingService::class.java)
+          .setAction(ACTION_KEEP)
+          .putStringArrayListExtra(EXTRA_ALARM_IDS, ids)
+          .putExtra(EXTRA_REPLACES, lastStartId)
+      )
+    } catch (refused: IllegalStateException) {
+      // Android may refuse once the alarms have just ended. The older requests then stay.
+      Log.w(TAG, "Could not renew the ringing request", refused)
+    }
+    keepRequestRecent()
+  }
+
+  private fun keep(intent: Intent, redelivered: Boolean) {
+    val ids = intent.getStringArrayListExtra(EXTRA_ALARM_IDS).orEmpty()
+    if (redelivered) {
+      // Android restarted the app while these alarms rang.
+      return ring(ids.map { Alarm(id = it, scheduledAt = Instant.EPOCH) }, redelivered = true)
+    }
+    // This request names every alarm that rang when it was sent, so Android may forget the older
+    // ones. The service keeps running, because this request is newer than the one it ends.
+    stopSelfResult(intent.getIntExtra(EXTRA_REPLACES, 0))
+    if (ringing.value.isEmpty()) stopRinging()
   }
 
   /** An alarm that Android would not ring again on time keeps ringing. */
@@ -139,6 +186,7 @@ class RingingService : Service() {
       },
     )
     timeouts.removeCallbacksAndMessages(null)
+    keeping = false
     wakeLock.release()
     ringingAlarms.value = emptyList()
   }
@@ -231,6 +279,11 @@ class RingingService : Service() {
     private const val ACTION_RING = "com.harshtandon.alarmmcp.action.RING"
     private const val ACTION_SNOOZE = "com.harshtandon.alarmmcp.action.SNOOZE"
     private const val ACTION_DISMISS = "com.harshtandon.alarmmcp.action.DISMISS"
+    private const val ACTION_KEEP = "com.harshtandon.alarmmcp.action.KEEP"
+    private const val EXTRA_ALARM_IDS = "com.harshtandon.alarmmcp.extra.ALARM_IDS"
+    private const val EXTRA_REPLACES = "com.harshtandon.alarmmcp.extra.REPLACES"
+    private const val KEEP_MILLIS = 5_000L
+    private val KEEP_TOKEN = Any()
     private const val EXTRA_SCHEDULED_AT = "com.harshtandon.alarmmcp.extra.SCHEDULED_AT"
     private const val EXTRA_LABEL = "com.harshtandon.alarmmcp.extra.LABEL"
     private const val CHANNEL_ID = "ringing"

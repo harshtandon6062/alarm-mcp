@@ -310,6 +310,9 @@ notification says Android was not allowing exact alarms, with an **Allow exact a
 - A ring that Android repeats after restarting the app resumes only while access remains. Without
   access it is reported missed and the service stops before any foreground start, so nothing
   crashes. A ring delivered just as access is withdrawn is reported the same way.
+- Android repeats a stopped service's request only after twice the time it has held it, so a
+  ringing alarm renews its request every five seconds. The notice then comes within about a
+  minute however long the alarm had rung.
 - A phone restart keeps the #11 behaviour; its notices add the explanation when access is off.
   Direct Boot is a separate, undecided question.
 
@@ -323,6 +326,7 @@ notification says Android was not allowing exact alarms, with an **Allow exact a
 | Skip silently an alarm that was off | `alarm.MissedWithoutAccessTest#anAlarmThatWasOffWhenItCameDueWithoutAccessIsSkippedSilently` |
 | Notice with the fix, app closed, Android's own schedule | `ExactAlarmAccessTest#anAlarmThatComesDueWithoutAccessIsReportedMissedWithTheFix` |
 | Access withdrawn while ringing: missed, no crash | `ExactAlarmAccessTest#withdrawingAccessWhileAnAlarmRingsReportsItMissedWithoutACrash` |
+| Access withdrawn 40 s into a ring: notice within a minute | `ExactAlarmAccessTest#withdrawingAccessLongAfterAnAlarmStartedRingingStillReportsItMissedPromptly` |
 
 ## Remote alarms
 
