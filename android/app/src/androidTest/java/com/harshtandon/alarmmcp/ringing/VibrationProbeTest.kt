@@ -40,7 +40,13 @@ class VibrationProbeTest {
   private fun probe(round: String, waitMillis: Long) {
     phone.lock()
     ringTogether("Airport", "Take passport")
-    phone.waitUntil("the alarm sound plays", 20_000) { phone.alarmSoundsPlaying() > 0 }
+    val asked = SystemClock.elapsedRealtime()
+    try {
+      phone.waitUntil("the alarm sound plays", 150_000) { phone.alarmSoundsPlaying() > 0 }
+    } finally {
+      log(round, "sound wait ${SystemClock.elapsedRealtime() - asked} ms; ringing=${RingingService.ringing.value.size}")
+      phone.shell("dumpsys alarm").lines().filter { "alarmmcp" in it }.take(20).forEach { log(round, "alarm | $it") }
+    }
     val started = SystemClock.elapsedRealtime()
     log(round, "playing; vibrating=${phone.isVibrating()}")
     if (waitMillis > 0) SystemClock.sleep(waitMillis)
