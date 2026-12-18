@@ -112,11 +112,6 @@ def run_case(name, method, zone):
     adb('shell', 'am', 'wait-for-broadcast-barrier', timeout=180)
     if name == REBOOT:
         print('App alarms after restart: ' + app_alarms(adb('shell', 'dumpsys', 'alarm')))
-    if name == 'ringing.RingingTest':
-        # Probe for #66, removed with the fix: which default sounds the phone has chosen yet.
-        print('Default sounds chosen: ' + ' '.join(
-            f"{setting}={'no' if adb('shell', 'settings', 'get', 'system', setting) in ('null', '') else 'yes'}"
-            for setting in ('alarm_alert', 'ringtone', 'notification_sound')))
     options = []
     if name == DELIVERY:
         options = ['-e', 'localWorker', 'true']
