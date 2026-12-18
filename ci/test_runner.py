@@ -475,7 +475,7 @@ class RunnerTest(unittest.TestCase):
         workflow = Path(__file__).parent.parent.joinpath('.github/workflows/android-emulator.yml').read_text()
         jobs = workflow.split('\njobs:\n', 1)[1]
         job = {name: body for name, body in re.findall(r'^  ([\w-]+):\n((?:    .*\n|\n)*)', jobs, re.M)}
-        self.assertEqual(set(job), {'plan', 'instrument', 'result'})
+        self.assertEqual(set(job), {'plan', 'instrument', 'result', 'gradle-cache'})
         self.assertIn('android-tests.py matrix', job['plan'])
         self.assertIn('fromJSON(needs.plan.outputs.shards)', job['instrument'])
         self.assertIn('fail-fast: false', job['instrument'])
@@ -491,6 +491,18 @@ class RunnerTest(unittest.TestCase):
         self.assertIn('android-tests.py verify', job['result'])
         self.assertIn('${{ needs.instrument.result }}', job['result'])
         self.assertIn("!= 'success'", job['result'])
+
+    def test_pushes_to_integration_only_seed_the_gradle_cache_that_pull_requests_read(self):
+        workflow = Path(__file__).parent.parent.joinpath('.github/workflows/android-emulator.yml').read_text()
+        trigger, jobs = workflow.split('\njobs:\n', 1)
+        # Caches saved by a pull request stay with it; one saved on the base branch reaches them all.
+        self.assertRegex(trigger, r'\n  push:\n    branches: \[integration/agent-alarm\]\n')
+        job = {name: body for name, body in re.findall(r'^  ([\w-]+):\n((?:    .*\n|\n)*)', jobs, re.M)}
+        self.assertIn("if: github.event_name == 'push'", job['gradle-cache'])
+        self.assertIn('cache: gradle', job['gradle-cache'])
+        self.assertIn(':app:assembleDebugAndroidTest', job['gradle-cache'])
+        # The emulator jobs run only for a marked pull request, never for a push.
+        self.assertIn("github.event_name == 'pull_request'", job['plan'])
 
 
 if __name__ == '__main__':

@@ -3,16 +3,43 @@ on:
   pull_request:
     branches: [integration/agent-alarm]
     types: [opened, synchronize, reopened]
+  # Only to save the Gradle cache on the base branch, where every pull request's run can read it.
+  push:
+    branches: [integration/agent-alarm]
 permissions:
   contents: read
 # One run per pull request; separate pull requests may run side by side on GitHub's runners.
 # The group sits on the whole run, so a full run's shards run at the same time.
 concurrency:
-  group: agent-alarm-emulator-${{ github.event.pull_request.number }}
+  group: agent-alarm-emulator-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: false
 jobs:
+  gradle-cache:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        id: java
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+      - name: Build the test packages so their dependencies are cached
+        # A hit means this branch already holds a cache for these Gradle files.
+        if: steps.java.outputs.cache-hit != 'true'
+        run: |
+          set -eu
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+          sdkmanager 'platforms;android-36' 'build-tools;36.0.0'
+          cd android
+          ./gradlew --no-daemon --max-workers=2 -Pkotlin.compiler.execution.strategy=in-process :app:assembleDebug :app:assembleDebugAndroidTest :devicetest:assembleDebug
   plan:
     if: >-
+      github.event_name == 'pull_request' &&
       github.event.pull_request.head.repo.full_name == github.repository &&
       (startsWith(github.head_ref, 'cloud/') || startsWith(github.head_ref, 'duet/')) &&
       contains(github.event.pull_request.title, '[emulator-')
