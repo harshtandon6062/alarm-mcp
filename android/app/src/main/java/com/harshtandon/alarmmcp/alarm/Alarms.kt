@@ -230,13 +230,14 @@ class Alarms internal constructor(
   /**
    * Applies an assistant's request once. A repeat gets the first receipt, even after the alarm is
    * gone. A request whose external reference matches a current alarm, whoever made it and even if
-   * it is off, leaves that alarm unchanged and gets it back. Any request read at or after its time
-   * is answered too late and changes nothing (#58), except an interrupted registration, which
-   * Android may still ring. Returns null when Android could not register the alarm for now, or for
-   * that interrupted registration after its time.
+   * it is off, leaves that alarm unchanged and gets it back. Any request read at or after its
+   * deadline is answered too late and changes nothing (#58), except an interrupted registration,
+   * which Android may still ring. The deadline is the request's time, or earlier if a change folded
+   * into it moved it later (#17). Returns null when Android could not register the alarm for now,
+   * or for that interrupted registration after its deadline.
    */
   @Synchronized
-  internal fun answer(request: Alarm): Receipt? {
+  internal fun answer(request: Alarm, deadline: Instant = request.scheduledAt): Receipt? {
     val requestId = checkNotNull(request.requestId)
     receipts[request.id]?.let {
       check(it.requestId == requestId)
@@ -250,7 +251,7 @@ class Alarms internal constructor(
       val answeredAt = now()
       // Never schedule late. Say so, because the assistant can do nothing more with this request.
       val receipt =
-        if (request.scheduledAt.isAfter(answeredAt)) {
+        if (deadline.isAfter(answeredAt)) {
           Receipt(requestId, request.id, answeredAt, false, existing.id, existing.revision)
         } else {
           Receipt(requestId, request.id, appliedAt = null, tooLate = true)
@@ -259,6 +260,12 @@ class Alarms internal constructor(
     }
     // Android may already hold an interrupted registration, so only its broadcast can settle it.
     val interrupted = request.id in registering
+    // A change folded into the request may have moved it after its deadline (#17), which still ends
+    // it, so it is late exactly as a request read after its time.
+    if (!deadline.isAfter(now())) {
+      return if (interrupted) null
+      else Receipt(requestId, request.id, appliedAt = null, tooLate = true).also { keep(listOf(it)) }
+    }
     val receipt =
       when (val result = schedule(request)) {
         is SaveResult.Saved -> Receipt(requestId, request.id, result.alarm.appliedAt)

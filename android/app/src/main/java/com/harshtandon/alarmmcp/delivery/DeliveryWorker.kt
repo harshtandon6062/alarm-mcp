@@ -84,26 +84,9 @@ class DeliveryWorker(context: Context, parameters: WorkerParameters) : Worker(co
           app.alarms.update(request)?.let(::sendUpdate)
           continue
         }
-        if (!phone.approved(grant) || command.getString("operation") != "set_alarm" ||
-          command.getInt("sequence") != 1 || !command.isNull("expected_revision")) continue
-        val changes = command.getJSONObject("changes")
-        val scheduledAt = Instant.parse(changes.getString("scheduled_at"))
-        if (scheduledAt != Instant.parse(command.getString("deadline"))) continue
-        val alarm = Alarm(
-          id = command.getString("alarm_id"),
-          scheduledAt = scheduledAt,
-          label = changes.optString("label").takeIf { changes.has("label") },
-          requestId = command.getString("request_id"),
-          createdBy = grant,
-          externalSource = changes.optString("external_source").takeIf { changes.has("external_source") },
-          externalId = changes.optString("external_id").takeIf { changes.has("external_id") },
-          referenceTime =
-            changes.optString("reference_time").takeIf { changes.has("reference_time") }
-              ?.let(Instant::parse),
-          offsetMinutes = if (changes.has("offset_minutes")) changes.getInt("offset_minutes") else null,
-          metadata = changes.optJSONObject("metadata")?.toString(),
-        )
-        val receipt = app.alarms.answer(alarm) ?: continue
+        if (!phone.approved(grant)) continue
+        val (alarm, deadline) = creationRequest(command) ?: continue
+        val receipt = app.alarms.answer(alarm, deadline) ?: continue
         send(receipt)
       }
       // Confirmations go first because an assistant may be waiting for one. The list is sent even
@@ -153,6 +136,40 @@ internal fun acknowledgement(receipt: Receipt): JSONObject {
     json.put("status", "applied").put("revision", 1).put("applied_at", receipt.appliedAt.toString())
   }
 }
+
+/**
+ * Reads an assistant's set_alarm command as the alarm and the deadline for answering it, or returns
+ * null if it is not well formed. A change folded into the request before the phone fetched it (#17)
+ * can move it later than its deadline, but never earlier, so it can never ring after a time the
+ * assistant's request had already expired.
+ */
+internal fun creationRequest(command: JSONObject): Pair<Alarm, Instant>? =
+  try {
+    val changes = command.getJSONObject("changes")
+    val scheduledAt = Instant.parse(changes.getString("scheduled_at"))
+    val deadline = Instant.parse(command.getString("deadline"))
+    if (command.getString("operation") != "set_alarm" || command.getInt("sequence") != 1 ||
+      !command.isNull("expected_revision") || deadline.isAfter(scheduledAt)) {
+      null
+    } else {
+      Alarm(
+        id = command.getString("alarm_id"),
+        scheduledAt = scheduledAt,
+        label = changes.optString("label").takeIf { changes.has("label") },
+        requestId = command.getString("request_id"),
+        createdBy = command.getString("grant_id"),
+        externalSource = changes.optString("external_source").takeIf { changes.has("external_source") },
+        externalId = changes.optString("external_id").takeIf { changes.has("external_id") },
+        referenceTime =
+          changes.optString("reference_time").takeIf { changes.has("reference_time") }
+            ?.let(Instant::parse),
+        offsetMinutes = if (changes.has("offset_minutes")) changes.getInt("offset_minutes") else null,
+        metadata = changes.optJSONObject("metadata")?.toString(),
+      ) to deadline
+    }
+  } catch (_: Exception) {
+    null
+  }
 
 /**
  * Reads an assistant's update command, or returns null if it is not well formed. Its deadline may

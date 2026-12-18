@@ -2,13 +2,16 @@ package com.harshtandon.alarmmcp.alarm
 
 import androidx.test.platform.app.InstrumentationRegistry
 import com.harshtandon.alarmmcp.delivery.acknowledgement
+import com.harshtandon.alarmmcp.delivery.creationRequest
 import java.nio.file.Files
 import java.time.Instant
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
+import org.json.JSONObject
 import org.junit.After
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -238,5 +241,43 @@ class AlarmDeliveryTest {
     val restarted = open { fail("Cannot schedule after the deadline") }
     assertNull(restarted.answer(request))
     assertTrue(restarted.undelivered().isEmpty())
+  }
+
+  // #17: a change folded into a creation the phone never fetched can move it later, but the request
+  // still ends at its first time, so it never rings for an assistant whose request had expired.
+  @Test
+  fun aCreationMovedLaterIsSetForItsNewTimeOnlyBeforeItsDeadline() {
+    val command = JSONObject(
+      """
+      {"operation":"set_alarm","request_id":"r1","alarm_id":"alarm","grant_id":"g1","sequence":1,
+       "expected_revision":null,"deadline":"2099-01-01T00:00:01Z",
+       "changes":{"scheduled_at":"2099-01-01T01:00:00Z","label":"Taxi"}}
+      """
+    )
+    val (moved, deadline) = checkNotNull(creationRequest(command))
+    assertEquals(request.scheduledAt, deadline)
+    assertEquals(Instant.parse("2099-01-01T01:00:00Z"), moved.scheduledAt)
+    assertEquals("Taxi", moved.label)
+    assertEquals("g1", moved.createdBy)
+    // A deadline after the time could ring for a request that had already expired.
+    assertNull(creationRequest(JSONObject(command.toString()).put("deadline", "2099-01-01T01:00:01Z")))
+    assertNull(creationRequest(JSONObject(command.toString()).put("sequence", 2)))
+
+    val late = open { fail("Request reached Android after its deadline") }
+    now = deadline
+    val receipt = checkNotNull(late.answer(moved, deadline))
+    assertTrue(receipt.tooLate)
+    assertNull(late.find(moved.id))
+    assertEquals(receipt, late.answer(moved, deadline))
+    directory.deleteRecursively()
+    directory.mkdirs()
+
+    now = deadline.minusSeconds(1)
+    val registered = mutableListOf<Alarm>()
+    val alarms = open { registered += it }
+    val set = checkNotNull(alarms.answer(moved, deadline))
+    assertFalse(set.tooLate)
+    assertEquals(listOf(moved.scheduledAt), registered.map { it.scheduledAt })
+    assertEquals(moved.scheduledAt, alarms.find(moved.id)?.scheduledAt)
   }
 }
