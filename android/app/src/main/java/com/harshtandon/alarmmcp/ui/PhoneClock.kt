@@ -27,7 +27,9 @@ fun rememberPhoneClock(): State<PhoneClock> {
     val receiver =
       object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
-          clock.value = readPhoneClock(context)
+          val now = readPhoneClock(context)
+          clock.value =
+            now.copy(zone = zoneAfterChange(intent.getStringExtra(Intent.EXTRA_TIMEZONE), now.zone))
         }
       }
     val changes =
@@ -45,3 +47,10 @@ fun rememberPhoneClock(): State<PhoneClock> {
 
 private fun readPhoneClock(context: Context) =
   PhoneClock(Instant.now(), ZoneId.systemDefault(), DateFormat.is24HourFormat(context))
+
+/**
+ * Android tells this process of a zone change and resets the zone it reads in two separate steps,
+ * in either order, so the change's own zone comes first. Other changes name no zone.
+ */
+internal fun zoneAfterChange(broadcastZone: String?, processZone: ZoneId): ZoneId =
+  broadcastZone?.let { runCatching { ZoneId.of(it) }.getOrNull() } ?: processZone

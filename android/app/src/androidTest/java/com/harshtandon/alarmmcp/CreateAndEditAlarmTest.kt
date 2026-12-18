@@ -305,6 +305,9 @@ class CreateAndEditAlarmTest {
     composeRule.activityRule.scenario.recreate()
 
     save()
+    // Separate checks, so the failing line shows whether Save closed the editor and listed the time.
+    composeRule.onNodeWithText("New alarm").assertDoesNotExist()
+    composeRule.onNodeWithText("7:25 PM").assertExists()
     composeRule.onNodeWithText("7:25 PM").assertIsDisplayed()
     composeRule.onNodeWithText("Leave for the airport").assertIsDisplayed()
     assertNextAlarm(LocalDate.now().atTime(19, 25))
