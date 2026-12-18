@@ -81,6 +81,29 @@ class SnoozeTest {
     assertEquals(receipt, again.undelivered().single())
   }
 
+  /**
+   * Android may stop the app the moment it accepts the snooze, as when exact alarm access is
+   * withdrawn. The app must still know the alarm is snoozed, or it shows a passed alarm while
+   * Android holds a later ring, and cannot restore that ring when access returns.
+   */
+  @Test
+  fun aSnoozeIsKeptWhenTheAppStopsAsAndroidAcceptsIt() {
+    class ProcessStopped : Error()
+    val alarms = open { if (it.snoozedUntil != null) throw ProcessStopped() }
+    alarms.answer(airport)
+    now = airport.scheduledAt
+    alarms.receive(airport.id)
+    try {
+      alarms.snooze(setOf(airport.id))
+      fail("Did not reach Android registration")
+    } catch (_: ProcessStopped) {
+      // Android now holds the snoozed ring.
+    }
+
+    val restarted = open {}
+    assertEquals(now.plusSeconds(600), restarted.find(airport.id)?.nextRing)
+  }
+
   @Test
   fun oneFailedSnoozeDoesNotStopTheOthers() {
     val alarms = open {
