@@ -335,6 +335,59 @@ class DeliveryTest {
   }
 
   /**
+   * Claude's change to the revision it read reaches the phone and is confirmed. A change to an older
+   * revision changes nothing. The owner's choice to turn the alarm off stays (#15).
+   */
+  @Test
+  fun claudeChangesOnlyTheRevisionItRead() {
+    assumeTrue(local)
+    allowExactAlarms()
+    pair()
+    wake(driver("set"))
+    assertEquals("confirmed", JSONObject(driver("result")).getString("status"))
+    val created = awaitList { it.size == 1 }.single()
+    val id = created.getString("alarm_id")
+    phoneAlarms.setEnabled(id, false)
+    awaitList { it.singleOrNull()?.getInt("revision") == 2 }
+
+    fun update(key: String, revision: Int) =
+      JSONObject()
+        .put("idempotency_key", key)
+        .put("alarm_id", id)
+        .put("expected_revision", revision)
+        .put(
+          "changes",
+          JSONObject()
+            .put("label", "Taxi")
+            .put("date", "2099-01-15")
+            .put("time", "06:30")
+            .put("time_zone", "Asia/Kolkata"),
+        )
+        .toString()
+
+    driver("update", update("stale", 1)).let { if (it != "no push") wake(it) }
+    val stale = JSONObject(driver("result"))
+    assertEquals("conflict", stale.getString("status"))
+    assertEquals("stale_revision", stale.getString("code"))
+    assertEquals(2, stale.getInt("current_revision"))
+    assertEquals("Airport", phoneAlarms.find(id)?.label)
+
+    wake(driver("update", update("fresh", 2)))
+    val confirmed = JSONObject(driver("result"))
+    assertEquals("confirmed", confirmed.getString("status"))
+    assertEquals(3, confirmed.getInt("revision"))
+    val changed = checkNotNull(phoneAlarms.find(id))
+    assertEquals("Taxi", changed.label)
+    assertEquals(Instant.parse("2099-01-15T01:00:00Z"), changed.scheduledAt)
+    assertFalse(changed.enabled)
+    assertEquals(created.getString("created_by"), changed.lastModifiedBy)
+    assertNull(clock.nextAlarmClock)
+    val listed = awaitList { it.singleOrNull()?.getInt("revision") == 3 }.single()
+    assertEquals("Taxi", listed.getString("label"))
+    assertFalse(listed.getBoolean("enabled"))
+  }
+
+  /**
    * A second request for the same commitment gets the alarm the owner turned off, unchanged. Once
    * that alarm is deleted a fresh request creates a new one, and the first request's replay does not.
    */

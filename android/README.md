@@ -557,3 +557,23 @@ The phone applies an assistant's `cancel_alarm` command before any creation in t
 | `CancelTest#aDeliveredAnswerIsNotSentAgain` | An accepted answer is not sent again |
 | `DeliveryTest#claudeCancelsACurrentAlarmAndThePhoneRemovesIt` | End to end with the local Worker: Claude cancels a confirmed alarm and gets confirmation only after the phone removed it |
 | `DeliveryTest#aCancellationThatOvertakesItsCreationKeepsTheAlarmFromBeingSet` | End to end: the phone fetched the creation, but the cancellation reaches it first, so no alarm is set and the creation ends as withdrawn |
+
+### Assistant updates (#15)
+
+An assistant may rename an alarm, change its time, reference time, offset or metadata, or remove any of these, by naming the revision it read. The phone checks that revision itself, because the person may have changed the alarm after the Worker last saw it. Any other revision changes nothing and gets `conflict` with the current revision. A missing alarm gets `conflict` with `alarm_not_found`. The phone never applies a change at or after the request's deadline, never while the alarm is ringing, and a later snooze does not extend the deadline. A new time ends a snooze and makes the assistant the author of the time, while a rename leaves the time's author and any snooze alone. The person's choice to turn the alarm off stays: a disabled alarm moves silently and stays off. If Android refuses a new time without exact alarm access, nothing changes and the answer says so. A rename needs no new ring, so it still applies.
+
+Each answer is saved without the change in `updates.json` and repeated for the same request, even after a restart. The answer is saved before the alarm, so if the app stops in between it forgets the answer and decides again when the request comes back before its deadline.
+
+| Method | Checks |
+| --- | --- |
+| `UpdateTest#aStaleRenameAfterTheOwnerTurnedTheAlarmOffChangesNothing` | A stale rename changes nothing, a fresh one keeps the alarm off and its time's author, and both answers repeat after a restart |
+| `UpdateTest#aMoveEndsTheSnoozeRecordsTheAssistantAndRegistersTheNewRing` | A rename keeps the snooze, a move ends it and registers the new ring |
+| `UpdateTest#aDisabledAlarmMovesSilentlyAndStaysOff` | A move of a disabled alarm only moves its silent skip |
+| `UpdateTest#nothingIsAppliedAtOrAfterTheDeadline` | Moves later and earlier expire at the earlier instant and keep no answer |
+| `UpdateTest#aSnoozeAfterTheRequestDoesNotExtendItsDeadline` | A snooze after the request does not let it apply later |
+| `UpdateTest#aDeletedAlarmIsNotFoundAndADeniedMoveChangesNothing` | A deleted alarm is not found, even after Undo, and a refused move changes nothing |
+| `UpdateTest#nullRemovesAFieldAndMetadataIsReplacedWhole` | Null removes a field and metadata is replaced, while the reference stays |
+| `UpdateTest#commandsFromTheWorkerBecomeRequests` | Well-formed commands are read and malformed ones ignored |
+| `DeliveryTest#claudeChangesOnlyTheRevisionItRead` | End to end through the local Worker: a stale change is refused and a fresh one confirmed with revision 3, keeping the alarm off |
+
+The new tests were written before the code they check, so the instrumentation APK first failed to compile against the old app. On 18 December 2026 the GitHub-hosted API 36 emulator ran `UpdateTest` on the merge of `f6640f4` into `dd59f35`: 8/8 passed on the first attempt ([run 50263753908](https://github.com/harshtandon6062/alarm-mcp/actions/runs/50263753908)).

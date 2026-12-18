@@ -8,7 +8,7 @@ npm test
 npm run test:expiry
 ```
 
-The last command includes a five-minute wall-clock check for unused, pending and approved codes. The tests use local workerd, SQLite and KV. They do not contact Claude. The MCP endpoint supports initialization, set_alarm, list_alarms for current alarms and request lookup, and cancel_alarm. The delivery tests use an ephemeral signing key and intercept both Google OAuth and FCM locally.
+The last command includes a five-minute wall-clock check for unused, pending and approved codes. The tests use local workerd, SQLite and KV. They do not contact Claude. The MCP endpoint supports initialization, set_alarm, list_alarms for current alarms and request lookup, update_alarm and cancel_alarm. The delivery tests use an ephemeral signing key and intercept both Google OAuth and FCM locally.
 
 ## Phone smoke test
 
@@ -176,3 +176,17 @@ The Worker passes them to the phone in the command's `changes` and never interpr
 `list_alarms` returns the reference, `reference_time`, `offset_minutes` and `metadata` with each alarm that has them. Its description, like that of `set_alarm`, tells assistants to treat them as data.
 
 `test/references.test.js` covers the schema, 33 invalid inputs, the limits, `existing`, `too_late`, deletion and replay, and the list.
+
+### Updating an alarm (#15)
+
+Call `update_alarm` with `idempotency_key`, `alarm_id`, the `expected_revision` from `list_alarms` and `changes`. A change can hold a new `date`, `time` and `time_zone` together, `label`, `reference_time`, `offset_minutes` and `metadata`. Null removes a field, and new metadata replaces all the old pairs. The external reference and `enabled` cannot be changed, because only the person turns an alarm on or off.
+
+- The Worker refuses a revision it already knows is stale with `conflict`, `stale_revision` and `current_revision`, and sends nothing. The phone checks the revision again before it applies anything, and answers the same conflict if the person changed the alarm meanwhile. An alarm the phone no longer has gets `conflict` with `alarm_not_found`. Both end the request with `next_action` `correct_input`.
+- The deadline is the alarm's next ring when the assistant asked, which is its snooze if it is snoozed, or the new time if that is earlier. A later snooze does not extend it. So a move from 07:00 to 08:00 expires at 07:00 and can never add an 08:00 ring after the 07:00 one. A request whose deadline has passed, or whose alarm is ringing, is `expired`.
+- A confirmed change carries the new revision. A new time ends a snooze and makes the assistant `last_time_changed_by`. A rename leaves the time's author alone.
+- The phone answers a request once and repeats that answer, so a replay of the key returns its first outcome.
+- An alarm whose creation is still queued is `unknown_alarm` for now.
+
+`test/update.test.js` covers the schema, refusal before delivery, the phone's conflicts, deadlines with snoozes, a confirmed move before the next sync, validation and key reuse, expiry and a ringing alarm.
+
+Updates and cancellations for one alarm share its sequence, and a key used by one of the two tools cannot be reused by the other. `test/update-cancel.test.js` covers both.

@@ -93,6 +93,17 @@ const server = createServer(async (req, res) => {
         await Promise.race([signal, result.then(() => "no push")]),
       );
     }
+    // Claude changes an alarm. The JSON body holds update_alarm arguments.
+    if (req.url === "/test/update") {
+      const signal = new Promise((resolve) => (wake = resolve));
+      result = rpc(token, "tools/call", {
+        name: "update_alarm",
+        arguments: JSON.parse(body.toString()),
+      });
+      return res.end(
+        await Promise.race([signal, result.then(() => "no push")]),
+      );
+    }
     if (req.url === "/test/batch") {
       const outcomes = (await result).map((reply) => reply.structuredContent);
       if (
