@@ -24,18 +24,19 @@ class ScreenStateTest {
   @Test
   fun aChangeFromBackgroundWorkReachesTheScreenOnTheMainThread() {
     val shared = MutableStateFlow("Before")
-    lateinit var shown: State<String>
+    var shown: State<String>? = null
+    compose.setContent {
+      val state = shared.collectOnMainThread()
+      shown = state
+      Text(state.value)
+    }
+    compose.onNodeWithText("Before").assertExists()
+    val screenState = checkNotNull(shown)
     val appliedOn = CopyOnWriteArrayList<Thread>()
     val observer = Snapshot.registerApplyObserver { changed, _ ->
-      if (changed.contains(shown)) appliedOn += Thread.currentThread()
+      if (changed.contains(screenState)) appliedOn += Thread.currentThread()
     }
     try {
-      compose.setContent {
-        shown = shared.collectOnMainThread()
-        Text(shown.value)
-      }
-      compose.onNodeWithText("Before").assertExists()
-
       thread(name = "background work") { shared.value = "After" }.join()
 
       compose.onNodeWithText("After").assertExists()
