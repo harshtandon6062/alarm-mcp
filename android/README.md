@@ -294,7 +294,7 @@ Not tested: an alarm withdrawn by an assistant, because cancellation (#16) is no
 
 ## Alarms missed without exact alarm access (#40)
 
-Harsh decided on 18 December 2026 (decision A, ADR 0007) that an alarm that comes due while
+Harsh decided on 18 December 2026 (decision A, [ADR 0009](../docs/adr/0009-missed-without-exact-alarm-access.md)) that an alarm that comes due while
 exact alarm access is off never rings late. It moves to Recent as Missed and the missed-alarm
 notification says Android was not allowing exact alarms, with an **Allow exact alarms** button.
 
