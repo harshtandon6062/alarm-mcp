@@ -61,11 +61,13 @@ const server = createServer(async (req, res) => {
       dropAllowRequest = req.url === "/test/drop-allow-request";
       loseAllow = req.url === "/test/lose-allow";
       client = await browser();
+      token = undefined;
       await client.enter(body.toString());
       return res.end("ok");
     }
     if (req.url === "/test/set") {
-      token = (await exchange(client)).access_token;
+      // A pairing flow finishes once. Later requests in a test reuse its token.
+      token ??= (await exchange(client)).access_token;
       batch = body.toString() === "batch";
       dropping = batch || ["drop", "two"].includes(body.toString());
       recovering = withholding = offline = false;
@@ -75,9 +77,13 @@ const server = createServer(async (req, res) => {
         // A single intercepted wake-up can cover both pending requests.
         wake = resolve;
       });
+      // A JSON body holds set_alarm arguments that replace the defaults.
+      const change = body.toString().startsWith("{")
+        ? JSON.parse(body.toString())
+        : {};
       result = batch
         ? Promise.all([set(), set({ idempotency_key: "second" })])
-        : set();
+        : set(change);
       if (body.toString() === "two") {
         // Wait out both queue timeouts so one fetch returns both requests.
         const second = { idempotency_key: "second", time: "08:00" };

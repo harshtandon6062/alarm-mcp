@@ -145,7 +145,9 @@ class Alarms internal constructor(
 
   /**
    * Applies an assistant's request once. A repeat gets the first receipt, even after the alarm is
-   * gone. Returns null after the deadline or when Android could not register the alarm.
+   * gone. A request whose external reference matches a current alarm, whoever made it and even if
+   * it is off, leaves that alarm unchanged and gets it back, or is answered too late after its time.
+   * Any other request returns null after the deadline or when Android could not register the alarm.
    */
   @Synchronized
   internal fun answer(request: Alarm): Receipt? {
@@ -153,6 +155,19 @@ class Alarms internal constructor(
     receipts[request.id]?.let {
       check(it.requestId == requestId)
       return it
+    }
+    // An interrupted registration of this request was already the commitment's alarm.
+    val existing = if (request.id in registering) null else committed(request)
+    if (existing != null) {
+      val answeredAt = now()
+      // Never schedule late. Say so, because the assistant can do nothing more with this request.
+      val receipt =
+        if (request.scheduledAt.isAfter(answeredAt)) {
+          Receipt(requestId, request.id, answeredAt, false, existing.id, existing.revision)
+        } else {
+          Receipt(requestId, request.id, appliedAt = null, tooLate = true)
+        }
+      return receipt.also { keep(listOf(it)) }
     }
     val receipt =
       when (val result = schedule(request)) {
@@ -163,6 +178,9 @@ class Alarms internal constructor(
     keep(listOf(receipt))
     return receipt
   }
+
+  /** The current alarm with the same external source and ID as [request], if it has them. */
+  private fun committed(request: Alarm): Alarm? = state.value.firstOrNull { it.sameReferenceAs(request) }
 
   /** Receipts the Worker may not have, including those for alarms that are gone. */
   @Synchronized
@@ -341,14 +359,15 @@ class Alarms internal constructor(
   }
 
   /**
-   * Puts the [deleted] alarm back as it was, or returns null if there is none. Once its time has
+   * Puts the [deleted] alarm back as it was, or returns null if there is none. If a newer alarm took
+   * its external reference meanwhile, it returns without that reference. Once its time has
    * passed it stays deleted, or goes to Recent as Skipped if it was off. Without exact alarm access it
    * returns like every other blocked alarm, to be scheduled when access does. If Android refuses it
    * for another reason it returns turned off, because it would not ring.
    */
   @Synchronized
   fun undoDelete(): SaveResult? {
-    val restored = (deletedAlarm.value ?: return null).changedByPerson()
+    val restored = (deletedAlarm.value ?: return null).changedByPerson().withoutTakenReference()
     deletedAlarm.value = null
     if (!restored.enabled) {
       update(state.value + restored)
@@ -372,6 +391,17 @@ class Alarms internal constructor(
   fun forgetDeleted(alarm: Alarm) {
     if (deletedAlarm.value == alarm) deletedAlarm.value = null
   }
+
+  /**
+   * A newer alarm may have taken this alarm's external reference while it was deleted. Only one
+   * current alarm may have a reference, so this one returns without it and keeps everything else.
+   */
+  private fun Alarm.withoutTakenReference(): Alarm =
+    if (state.value.none { it.sameReferenceAs(this) }) this
+    else copy(externalSource = null, externalId = null)
+
+  private fun Alarm.sameReferenceAs(other: Alarm) =
+    externalSource != null && externalSource == other.externalSource && externalId == other.externalId
 
   private fun Alarm.changedByPerson() =
     copy(revision = revision + 1, lastModifiedBy = USER, lastModifiedAt = now())
