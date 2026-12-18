@@ -6,7 +6,11 @@ import androidx.work.WorkerParameters
 import com.harshtandon.alarmmcp.AgentAlarmApplication
 import com.harshtandon.alarmmcp.BuildConfig
 import com.harshtandon.alarmmcp.alarm.Alarm
+import com.harshtandon.alarmmcp.alarm.AlarmChanges
+import com.harshtandon.alarmmcp.alarm.Change
 import com.harshtandon.alarmmcp.alarm.Receipt
+import com.harshtandon.alarmmcp.alarm.UpdateAnswer
+import com.harshtandon.alarmmcp.alarm.UpdateRequest
 import com.harshtandon.alarmmcp.pairing.PairingClient
 import java.io.IOException
 import java.time.Instant
@@ -38,14 +42,25 @@ class DeliveryWorker(context: Context, parameters: WorkerParameters) : Worker(co
       phone.acknowledge(acknowledgement(receipt))
       app.alarms.markDelivered(receipt)
     }
+    fun sendUpdate(answer: UpdateAnswer) = attempt {
+      phone.acknowledge(updateAcknowledgement(answer))
+      app.alarms.markDelivered(answer)
+    }
     // The Worker stops offering a request at its deadline, so never wait to be asked again.
     app.alarms.undelivered().forEach(::send)
+    app.alarms.undeliveredUpdates().forEach(::sendUpdate)
     attempt {
       val reply = phone.fetch()
       val commands = reply.getJSONArray("commands")
       for (index in 0 until commands.length()) {
         val command = commands.getJSONObject(index)
         val grant = command.getString("grant_id")
+        if (command.optString("operation") == "update_alarm") {
+          if (!phone.approved(grant)) continue
+          val request = updateRequest(command) ?: continue
+          app.alarms.update(request)?.let(::sendUpdate)
+          continue
+        }
         if (!phone.approved(grant) || command.getString("operation") != "set_alarm" ||
           command.getInt("sequence") != 1 || !command.isNull("expected_revision")) continue
         val changes = command.getJSONObject("changes")
@@ -96,5 +111,77 @@ internal fun acknowledgement(receipt: Receipt): JSONObject {
       .put("applied_at", receipt.appliedAt.toString())
   } else {
     json.put("status", "applied").put("revision", 1).put("applied_at", receipt.appliedAt.toString())
+  }
+}
+
+/**
+ * Reads an assistant's update command, or returns null if it is not well formed. Its deadline may
+ * not be after a new time, so the change can never add a ring that the assistant's request had
+ * already expired before.
+ */
+internal fun updateRequest(command: JSONObject): UpdateRequest? =
+  try {
+    val changes = command.getJSONObject("changes")
+    val scheduledAt = changes.instant("scheduled_at")
+    val deadline = Instant.parse(command.getString("deadline"))
+    val sequence = command.getInt("sequence")
+    val expected = if (command.isNull("expected_revision")) 0 else command.getInt("expected_revision")
+    val known = setOf("scheduled_at", "label", "reference_time", "offset_minutes", "metadata")
+    when {
+      command.getString("operation") != "update_alarm" || sequence < 2 || expected < 1 -> null
+      changes.length() == 0 || changes.keys().asSequence().any { it !in known } -> null
+      changes.has("scheduled_at") && changes.isNull("scheduled_at") -> null
+      scheduledAt != null && deadline.isAfter(scheduledAt) -> null
+      else ->
+        UpdateRequest(
+          requestId = command.getString("request_id"),
+          alarmId = command.getString("alarm_id"),
+          grantId = command.getString("grant_id"),
+          sequence = sequence,
+          expectedRevision = expected,
+          deadline = deadline,
+          changes =
+            AlarmChanges(
+              scheduledAt = scheduledAt,
+              label = changes.change("label") { changes.getString(it) },
+              referenceTime = changes.change("reference_time") { Instant.parse(changes.getString(it)) },
+              offsetMinutes = changes.change("offset_minutes") { changes.getInt(it) },
+              metadata = changes.change("metadata") { changes.getJSONObject(it).toString() },
+            ),
+        )
+    }
+  } catch (_: Exception) {
+    // A malformed command is ignored, like any other the phone cannot apply.
+    null
+  }
+
+private fun JSONObject.instant(key: String): Instant? =
+  if (has(key) && !isNull(key)) Instant.parse(getString(key)) else null
+
+/** Absent leaves the field alone, null removes it, anything else is the new value. */
+private fun <T> JSONObject.change(key: String, read: (String) -> T): Change<T>? =
+  when {
+    !has(key) -> null
+    isNull(key) -> Change(null)
+    else -> Change(read(key))
+  }
+
+internal fun updateAcknowledgement(answer: UpdateAnswer): JSONObject {
+  val json = JSONObject()
+    .put("request_id", answer.requestId)
+    .put("alarm_id", answer.alarmId)
+    .put("operation", "update_alarm")
+    .put("sequence", answer.sequence)
+  return when (answer.status) {
+    UpdateAnswer.Status.Applied ->
+      json
+        .put("status", "applied")
+        .put("revision", answer.revision)
+        .put("applied_at", answer.appliedAt.toString())
+    UpdateAnswer.Status.Conflict ->
+      json.put("status", "conflict").put("code", "stale_revision").put("current_revision", answer.revision)
+    UpdateAnswer.Status.NotFound -> json.put("status", "conflict").put("code", "alarm_not_found")
+    UpdateAnswer.Status.AccessRequired ->
+      json.put("status", "failed").put("code", "exact_alarm_access_required")
   }
 }

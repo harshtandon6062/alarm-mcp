@@ -16,6 +16,7 @@ class Alarms internal constructor(
   private val recentStore: RecentStore,
   private val scheduler: AlarmScheduler,
   private val receiptStore: ReceiptStore,
+  private val updateStore: UpdateStore? = null,
   private val now: () -> Instant = Instant::now,
 ) {
   constructor(
@@ -25,6 +26,7 @@ class Alarms internal constructor(
     RecentStore(context.filesDir),
     AndroidAlarmScheduler(context),
     ReceiptStore(context.filesDir),
+    UpdateStore(context.filesDir),
   )
 
   private val state = MutableStateFlow<List<Alarm>>(emptyList())
@@ -56,11 +58,24 @@ class Alarms internal constructor(
 
   private val receipts = receiptStore.read().associateByTo(mutableMapOf()) { it.alarmId }
 
+  private val updates =
+    updateStore?.read().orEmpty().associateByTo(mutableMapOf()) { it.requestId }
+
   init {
     val contents = store.read()
     state.value = contents.saved.sortedWith(LIST_ORDER)
     contents.saved.mapTo(restore) { it.id }
     contents.registering.associateByTo(registering) { it.id }
+    // The app can stop after answering an update but before saving the changed alarm. Forget that
+    // answer, so the Worker's next delivery of the request is decided again before its deadline.
+    val lost = updates.values.filter { answer ->
+      answer.status == UpdateAnswer.Status.Applied &&
+        state.value.any { it.id == answer.alarmId && it.revision < checkNotNull(answer.revision) }
+    }
+    if (lost.isNotEmpty()) {
+      lost.forEach { updates.remove(it.requestId) }
+      updateStore?.write(updates.values)
+    }
     skipPassed()
     dropExpiredRecent()
     // The app can stop after saving an alarm but before saving its receipt.
@@ -177,6 +192,86 @@ class Alarms internal constructor(
       }
     keep(listOf(receipt))
     return receipt
+  }
+
+  /**
+   * Applies an assistant's change once, only to the revision it read and only before its deadline,
+   * which a later snooze never extends. A repeat gets the first answer, even after later changes.
+   * Returns null, keeping nothing, at or after the deadline, while the alarm may be ringing, or when
+   * Android could not register a new time for a reason other than exact alarm access. A new time
+   * ends a snooze and makes the assistant the author of the time. The person's on or off choice
+   * stays. A refused new time changes nothing, so the alarm still rings as it was set.
+   */
+  @Synchronized
+  internal fun update(request: UpdateRequest): UpdateAnswer? {
+    updates[request.requestId]?.let {
+      check(it.alarmId == request.alarmId)
+      return it
+    }
+    val answeredAt = now()
+    if (!request.deadline.isAfter(answeredAt)) return null
+    val existing = find(request.alarmId)
+    fun answer(status: UpdateAnswer.Status, revision: Int?) =
+      UpdateAnswer(request.requestId, request.alarmId, request.sequence, status, revision, answeredAt)
+    if (existing == null) return answer(UpdateAnswer.Status.NotFound, null).also(::keep)
+    // A due alarm is ringing or about to. Its deadline has passed in all but a race.
+    if (!existing.nextRing.isAfter(answeredAt)) return null
+    if (existing.revision != request.expectedRevision) {
+      return answer(UpdateAnswer.Status.Conflict, existing.revision).also(::keep)
+    }
+    val changes = request.changes
+    val moved =
+      if (changes.scheduledAt == null || changes.scheduledAt == existing.nextRing) existing
+      else
+        existing.copy(
+          scheduledAt = changes.scheduledAt,
+          snoozedUntil = null,
+          lastTimeChangedBy = request.grantId,
+        )
+    val edited =
+      moved.copy(
+        label = changes.label.or(moved.label),
+        referenceTime = changes.referenceTime.or(moved.referenceTime),
+        offsetMinutes = changes.offsetMinutes.or(moved.offsetMinutes),
+        metadata = changes.metadata.or(moved.metadata),
+        revision = existing.revision + 1,
+        lastModifiedBy = request.grantId,
+        lastModifiedAt = answeredAt,
+      )
+    val newRing = edited.nextRing != existing.nextRing
+    if (newRing && !edited.nextRing.isAfter(now())) return null
+    if (newRing && edited.enabled) {
+      when (register(edited)) {
+        SaveResult.ExactAlarmAccessRequired ->
+          return answer(UpdateAnswer.Status.AccessRequired, null).also(::keep)
+        null -> Unit
+        else -> return null
+      }
+    }
+    // The answer goes first. If the app stops before the alarm is saved, opening it again forgets
+    // the answer, because the alarm still has the revision that the request read.
+    val applied = answer(UpdateAnswer.Status.Applied, edited.revision)
+    keep(applied)
+    replace(edited)
+    if (newRing && !edited.enabled) expectSkip(edited)
+    return applied
+  }
+
+  /** Answers to updates that the Worker may not have, including those for alarms that are gone. */
+  @Synchronized
+  internal fun undeliveredUpdates(): List<UpdateAnswer> = updates.values.filterNot { it.delivered }
+
+  @Synchronized
+  internal fun markDelivered(answer: UpdateAnswer) {
+    if (updates[answer.requestId]?.delivered == false) keep(answer.copy(delivered = true))
+  }
+
+  /** The new value, which may be null to remove the field, or [current] if this is not a change. */
+  private fun <T> Change<T>?.or(current: T?): T? = if (this == null) current else value
+
+  private fun keep(answer: UpdateAnswer) {
+    updates[answer.requestId] = answer
+    updateStore?.write(updates.values)
   }
 
   /** The current alarm with the same external source and ID as [request], if it has them. */
