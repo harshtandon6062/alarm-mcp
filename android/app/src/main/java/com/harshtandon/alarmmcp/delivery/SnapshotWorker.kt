@@ -99,3 +99,8 @@ private fun shared(alarm: Alarm) =
     .put("last_modified_by", alarm.lastModifiedBy)
     .put("last_modified_at", alarm.lastModifiedAt.toString())
     .put("last_time_changed_by", alarm.lastTimeChangedBy)
+    .put("external_source", alarm.externalSource)
+    .put("external_id", alarm.externalId)
+    .put("reference_time", alarm.referenceTime?.toString())
+    .put("offset_minutes", alarm.offsetMinutes)
+    .put("metadata", alarm.metadata?.let(::JSONObject))

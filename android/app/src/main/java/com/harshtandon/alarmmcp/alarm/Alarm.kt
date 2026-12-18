@@ -21,6 +21,18 @@ data class Alarm(
   val lastModifiedAt: Instant = appliedAt ?: Instant.now(),
   /** Who last changed [scheduledAt]. Changing only the label leaves it alone. */
   val lastTimeChangedBy: String = createdBy,
+  /**
+   * The commitment an assistant tied this alarm to, such as a calendar and an event in it. Another
+   * request with the same source and ID gets this alarm back unchanged while it exists.
+   */
+  val externalSource: String? = null,
+  val externalId: String? = null,
+  /** When the commitment itself happens. */
+  val referenceTime: Instant? = null,
+  /** How many minutes before [referenceTime] the assistant meant the alarm to ring. */
+  val offsetMinutes: Int? = null,
+  /** An assistant's custom pairs as a JSON object. Data only, never shown as instructions. */
+  val metadata: String? = null,
 ) {
   /** When the phone rings next, which a snooze postpones past the scheduled time. */
   val nextRing: Instant
