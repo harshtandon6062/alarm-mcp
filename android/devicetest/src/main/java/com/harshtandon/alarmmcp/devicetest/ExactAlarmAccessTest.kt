@@ -1,5 +1,6 @@
 package com.harshtandon.alarmmcp.devicetest
 
+import android.os.SystemClock
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.Until
@@ -192,6 +193,21 @@ class ExactAlarmAccessTest {
       phone.openApp()
       phone.see("No alarms yet")
       assertFalse("A missed alarm still waits for access", phone.shows(BLOCKED))
+    }
+  }
+
+  @Test
+  fun withdrawingAccessLongAfterAnAlarmStartedRingingStillReportsItMissedPromptly() {
+    val ringsAt = saveAlarm()
+    phone.atTime(ringsAt - 3_000) {
+      assertTrue("The alarm did not ring", phone.rings(withinMillis = 30_000))
+      // Android waits at least twice as long as it has held a request before it restarts the
+      // app, so the notice must not wait on how long the alarm has rung.
+      SystemClock.sleep(40_000)
+
+      phone.denyExactAlarms()
+      assertMissedNoticeOffersTheFix()
+      assertFalse("Rang again without access", phone.rings(withinMillis = 3_000))
     }
   }
 
