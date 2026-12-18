@@ -29,6 +29,7 @@ import com.harshtandon.alarmmcp.alarm.Alarm
 import com.harshtandon.alarmmcp.alarm.SaveResult
 import com.harshtandon.alarmmcp.delivery.fetchCommands
 import com.harshtandon.alarmmcp.pairing.PairingClient
+import com.harshtandon.alarmmcp.pairing.AssistantsScreen
 import com.harshtandon.alarmmcp.pairing.PairingScreen
 import com.harshtandon.alarmmcp.ringing.RingingActivity
 import com.harshtandon.alarmmcp.ringing.RingingService
@@ -86,7 +87,26 @@ class MainActivity : ComponentActivity() {
         }
         var guidingBeforePairing by rememberSaveable { mutableStateOf(false) }
         var pairing by rememberSaveable { mutableStateOf(false) }
-        val paired = remember(pairing) { hasPairedAssistant() }
+        var managingAssistants by rememberSaveable { mutableStateOf(false) }
+        val paired = remember(pairing, managingAssistants) { hasPairedAssistant() }
+        val anyAssistant = remember(pairing, managingAssistants) { hasAnyAssistant() }
+        if (managingAssistants && !pairing) {
+          BackHandler { managingAssistants = false }
+          Surface(modifier = Modifier.fillMaxSize()) {
+            Box(modifier = Modifier.safeDrawingPadding()) {
+              AssistantsScreen(
+                origin = BuildConfig.WORKER_ORIGIN,
+                noBackupFilesDir = applicationContext.noBackupFilesDir,
+                onConnect = {
+                  managingAssistants = false
+                  guidingBeforePairing = true
+                },
+                onDone = { managingAssistants = false },
+              )
+            }
+          }
+          return@AgentAlarmTheme
+        }
         if (pairing) {
           BackHandler { pairing = false }
           Surface(modifier = Modifier.fillMaxSize()) {
@@ -151,6 +171,7 @@ class MainActivity : ComponentActivity() {
           onDeleteAlarm = { delete(it.id) },
           onConnectAssistant =
             { guidingBeforePairing = true }.takeIf { BuildConfig.WORKER_ORIGIN.isNotEmpty() },
+          onManageAssistants = { managingAssistants = true }.takeIf { anyAssistant },
           // Undo is offered again after a newer message.
           notice = savedNotice ?: notice ?: undoNotice,
           banner = {
@@ -214,6 +235,12 @@ class MainActivity : ComponentActivity() {
       }
     }
   }
+
+  /** Connected or still being disconnected, so the list of assistants has something to show. */
+  private fun hasAnyAssistant(): Boolean =
+    BuildConfig.WORKER_ORIGIN.isNotEmpty() &&
+      PairingClient(BuildConfig.WORKER_ORIGIN, applicationContext.noBackupFilesDir)
+        .assistants().isNotEmpty()
 
   private fun hasPairedAssistant(): Boolean =
     BuildConfig.WORKER_ORIGIN.isNotEmpty() &&

@@ -557,3 +557,32 @@ The phone applies an assistant's `cancel_alarm` command before any creation in t
 | `CancelTest#aDeliveredAnswerIsNotSentAgain` | An accepted answer is not sent again |
 | `DeliveryTest#claudeCancelsACurrentAlarmAndThePhoneRemovesIt` | End to end with the local Worker: Claude cancels a confirmed alarm and gets confirmation only after the phone removed it |
 | `DeliveryTest#aCancellationThatOvertakesItsCreationKeepsTheAlarmFromBeingSet` | End to end: the phone fetched the creation, but the cancellation reaches it first, so no alarm is set and the creation ends as withdrawn |
+
+## Disconnecting one assistant (#20)
+
+Once any assistant is connected, the top bar shows **Assistants** instead of **Connect assistant**. The screen lists each assistant with its name and the date it was allowed, a **Disconnect** action and a way to connect another one. Last activity is left for #23.
+
+Disconnect asks first and explains what survives: the assistant can no longer view or change alarms, its requests that have not reached the phone are discarded, alarms already on the phone stay, other assistants stay connected, a change it asked for may already have taken effect, and using it again needs a new code.
+
+- The phone saves the disconnection in `revoking-<origin>` in no-backup storage and only then removes the approval, so the grant is blocked at once, even after a crash. Commands for it are ignored even if a fetch returns them.
+- It then posts `/phone/revoke`. If the Worker cannot be reached, the assistant stays listed as **Disconnect pending** with a warning that the server may still allow access, and a network-constrained `RevocationWorker` keeps trying with growing gaps.
+- Every fetch sends waiting disconnections first and fetches nothing if one cannot be sent. A refusal from the Worker is final and the grant stays blocked.
+- Approvals now store the assistant's name. Older approvals have none and show as Claude, the only assistant the Worker has named so far.
+
+| Check | Where |
+| --- | --- |
+| Name and connection date for each assistant | `DisconnectTest#listsEachAssistantWithItsNameAndConnectionDate` (JVM) |
+| Only the chosen assistant is revoked and blocked | `DisconnectTest#disconnectingOnlineRevokesOnlyThatAssistant` |
+| Offline: blocked at once, also after a restart, and shown as pending | `DisconnectTest#disconnectingOfflineBlocksAtOnceAndShowsItAsPending` |
+| The revocation goes before the next fetch and is sent once | `DisconnectTest#reconnectingSendsTheRevocationBeforeFetchingWork` |
+| No fetch while the revocation cannot be sent | `DisconnectTest#noWorkIsFetchedWhileTheRevocationCannotBeSent` |
+| Disconnecting the last assistant offline still reaches the Worker | `DisconnectTest#disconnectingTheLastAssistantOfflineStillSendsTheRevocation` |
+| A refused revocation is not retried and the grant stays blocked | `DisconnectTest#aRefusedRevocationIsNotRetriedAndTheAssistantStaysBlocked` |
+| Pairing again never unblocks the old grant | `DisconnectTest#pairingAgainMakesANewGrantAndLeavesTheOldOneBlocked` |
+| A disconnection cut short by a crash is finished later | `DisconnectTest#anInterruptedDisconnectionIsFinishedLater` |
+| The list, its dates and Connect another assistant | `AssistantsTest#showsEachAssistantWithItsConnectionDateAndADisconnectAction` |
+| The confirmation and what it says survives | `AssistantsTest#confirmsAndExplainsWhatSurvivesBeforeDisconnecting` |
+| Disconnect pending and its warning | `AssistantsTest#aPendingDisconnectionWarnsThatTheServerMayStillAllowAccess` |
+| No assistants | `AssistantsTest#withNoAssistantsOffersToConnectOne` |
+
+Not tested: a physical phone, and the whole flow on an emulator against the local Worker.
