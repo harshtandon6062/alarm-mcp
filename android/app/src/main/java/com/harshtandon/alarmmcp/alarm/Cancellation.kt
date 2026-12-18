@@ -32,7 +32,9 @@ internal data class Cancellation(
   enum class Status {
     /** The phone removed the alarm. */
     Removed,
-    /** The phone did not have the alarm and will not create it later. */
+    /** The phone never applied the alarm's creation and will not apply it later. */
+    Prevented,
+    /** The phone applied the alarm once, and it is gone. A later creation is still refused. */
     Absent,
     /** The alarm changed after the assistant read it, so it stays. */
     Conflict,

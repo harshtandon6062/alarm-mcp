@@ -827,13 +827,16 @@ export class Commands extends DurableObject {
         ...targeted,
         next_action: "none",
       };
-    else if (status === "absent") {
-      const [creation] = target
-        ? this.sql.exec(
-            "SELECT outcome FROM requests WHERE request_id=?",
-            target.request_id,
-          )
-        : [];
+    else if (status === "prevented" || status === "absent") {
+      // Only a phone that never applied the creation can promise it was prevented. "absent" means
+      // the alarm existed and is gone, so its creation stays open for its own receipt.
+      const [creation] =
+        target && status === "prevented"
+          ? this.sql.exec(
+              "SELECT outcome FROM requests WHERE request_id=?",
+              target.request_id,
+            )
+          : [];
       const withdrawn =
         creation &&
         (!creation.outcome ||

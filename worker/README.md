@@ -97,9 +97,11 @@ The phone answers with one of these:
 | Phone answer | Result |
 | --- | --- |
 | `applied` with the new revision | `confirmed` with that revision |
-| `absent`, for a creation it never applied | `confirmed` with `target_status: "withdrawn"`. The creation is withdrawn and the phone refuses it from then on |
-| `absent`, for an alarm that existed | `conflict` with `alarm_not_found` and `next_action: "none"` |
+| `prevented`: the phone never applied the creation and refuses it from then on | For a cancellation of a creation that is still open, `confirmed` with `target_status: "withdrawn"`, and the creation is withdrawn. Otherwise `conflict` with `alarm_not_found` and `next_action: "none"` |
+| `absent`: the phone applied the alarm once and it is gone | `conflict` with `alarm_not_found` and `next_action: "none"`. An open creation stays open, so its own receipt still settles it |
 | `conflict` with `stale_revision` | `conflict` with `current_revision` and `next_action: "correct_input"` |
+
+"Withdrawn" always means the creation was prevented, never that an alarm was removed. An alarm that was set is only reported cancelled when the phone confirms its removal, and until then the call keeps its warning that the alarm may still ring (Harsh's decision B2, recorded in `docs/adr/0008-assistant-cancellation.md`).
 
 Idempotency keys are shared with `set_alarm`, so a key used by one tool is `idempotency_key_reused` in the other. A creation that already ended cannot be withdrawn and returns `request_not_pending` with its status. An alarm the Worker does not know returns `unknown_alarm`. These failures are not saved, so the key can be used again.
 

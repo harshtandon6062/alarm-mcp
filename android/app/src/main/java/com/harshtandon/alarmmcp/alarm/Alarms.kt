@@ -198,6 +198,7 @@ class Alarms internal constructor(
         sequence = request.sequence,
         status =
           when {
+            alarm == null && request.alarmId !in receipts -> Cancellation.Status.Prevented
             alarm == null -> Cancellation.Status.Absent
             alarm.revision != request.expectedRevision -> Cancellation.Status.Conflict
             else -> Cancellation.Status.Removed

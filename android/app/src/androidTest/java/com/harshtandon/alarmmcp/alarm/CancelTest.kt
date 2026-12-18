@@ -69,11 +69,28 @@ class CancelTest {
   fun aCancellationBeforeItsCreationKeepsTheAlarmFromEverBeingSet() {
     val alarms = open()
     val result = checkNotNull(alarms.cancel(request()))
-    assertEquals(Cancellation.Status.Absent, result.status)
+    // The phone never applied the creation, so it can promise the alarm was prevented.
+    assertEquals(Cancellation.Status.Prevented, result.status)
+    assertNull(result.revision)
     assertNull(alarms.answer(creation))
     assertNull(open().answer(creation))
     assertTrue(open().current.value.isEmpty())
     assertTrue(scheduled.isEmpty())
+  }
+
+  @Test
+  fun aCancellationAfterThePersonDeletedTheAlarmDoesNotClaimItWasPrevented() {
+    val alarms = open()
+    val receipt = checkNotNull(alarms.answer(creation))
+    alarms.delete("a1")
+    val result = checkNotNull(alarms.cancel(request()))
+    // The alarm was set once, so only "gone" is true, not "never set".
+    assertEquals(Cancellation.Status.Absent, result.status)
+    assertNull(result.revision)
+    assertEquals(result, open().cancel(request()))
+    // A repeat of the creation gets its first receipt and does not set the alarm again.
+    assertEquals(receipt, open().answer(creation))
+    assertTrue(open().current.value.isEmpty())
   }
 
   @Test

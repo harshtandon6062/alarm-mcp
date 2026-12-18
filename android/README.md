@@ -492,14 +492,16 @@ The phone applies an assistant's `cancel_alarm` command before any creation in t
 
 - An unchanged alarm is removed from the list and from Android. It does not go to Recent and Undo is not offered. The answer carries the next revision.
 - If the person changed the alarm after the assistant read it, the alarm stays and the answer is a stale-revision conflict with the current revision.
-- If the phone has no such alarm, it answers that the alarm is absent and from then on refuses a creation for that alarm ID. A creation the phone had fetched but not applied is therefore never set.
+- If the phone has no such alarm and never applied its creation, it answers `prevented` and from then on refuses a creation for that alarm ID. A creation the phone had fetched but not applied is therefore never set.
+- If the phone applied the alarm once and it is gone, for example because the person deleted it, it answers `absent`. That does not claim the creation was prevented, and a repeated creation still gets its first receipt without setting the alarm again.
 - At or after the deadline the phone applies nothing. The deadline is the alarm's next ring when the assistant asked, so a later snooze cannot extend it.
 - A repeated cancellation gets the first answer. If the app stopped after saving an answer but before removing the alarm, the repeat removes it.
 
 | Method | Checks |
 | --- | --- |
 | `CancelTest#aCancellationRemovesTheAlarmWithoutRingingOrRecent` | Removal, next revision, no Recent or Undo, the same answer after a restart |
-| `CancelTest#aCancellationBeforeItsCreationKeepsTheAlarmFromEverBeingSet` | A later creation is refused, also after a restart |
+| `CancelTest#aCancellationBeforeItsCreationKeepsTheAlarmFromEverBeingSet` | The answer is `prevented`, and a later creation is refused, also after a restart |
+| `CancelTest#aCancellationAfterThePersonDeletedTheAlarmDoesNotClaimItWasPrevented` | An alarm that was set and deleted gets `absent`, and a repeated creation does not set it again |
 | `CancelTest#aCancellationForAnOlderRevisionLeavesTheChangedAlarmAlone` | A person's edit defeats a stale cancellation |
 | `CancelTest#aCancellationAtOrAfterItsDeadlineIsNotApplied` | Nothing is applied at the deadline |
 | `CancelTest#aSnoozeAfterTheCancellationWasSentCannotExtendItsDeadline` | The deadline stays at the ring the assistant saw. A cancellation made during a snooze uses the next ring |

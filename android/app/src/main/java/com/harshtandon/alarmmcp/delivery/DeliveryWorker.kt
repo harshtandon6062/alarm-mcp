@@ -104,6 +104,7 @@ private fun acknowledgement(cancellation: Cancellation): JSONObject {
     .put("applied_at", cancellation.appliedAt.toString())
   return when (cancellation.status) {
     Cancellation.Status.Removed -> json.put("status", "applied").put("revision", cancellation.revision)
+    Cancellation.Status.Prevented -> json.put("status", "prevented")
     Cancellation.Status.Absent -> json.put("status", "absent")
     Cancellation.Status.Conflict ->
       json.put("status", "conflict").put("code", "stale_revision")

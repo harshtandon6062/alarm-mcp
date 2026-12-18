@@ -168,7 +168,7 @@ test("a cancellation that reaches the phone before its creation stops the creati
   });
   const command = await cancellation(client);
   assert.equal(
-    (await answer(own(client, command), { status: "absent" })).status,
+    (await answer(own(client, command), { status: "prevented" })).status,
     200,
   );
   const withdrawn = {
@@ -195,6 +195,64 @@ test("a cancellation that reaches the phone before its creation stops the creati
     (await list(client, { request_id: created.request_id })).request,
     withdrawn,
   );
+});
+
+test("a creation the phone set and then lost is not reported as withdrawn", async () => {
+  const client = await connect("160011");
+  const pending = set(client);
+  const created = await creation(client);
+  const result = cancel(client, {
+    idempotency_key: "c1",
+    target_request_id: created.request_id,
+  });
+  const command = await cancellation(client);
+  // The phone set the alarm, the person deleted it, and its receipt has not arrived yet.
+  assert.equal(
+    (await answer(own(client, command), { status: "absent" })).status,
+    200,
+  );
+  assert.deepEqual(await result, {
+    request_id: command.request_id,
+    alarm_id: created.alarm_id,
+    status: "conflict",
+    code: "alarm_not_found",
+    target_request_id: created.request_id,
+    next_action: "none",
+  });
+  await pending;
+  // The creation stays open, so its receipt still counts when it arrives.
+  assert.notEqual(
+    (await list(client, { request_id: created.request_id })).request.status,
+    "withdrawn",
+  );
+  assert.equal(
+    (await answer(own(client, created), { status: "applied", revision: 1 }))
+      .status,
+    200,
+  );
+  assert.equal(
+    (await list(client, { request_id: created.request_id })).request.status,
+    "confirmed",
+  );
+});
+
+test("a phone that never had an alarm cannot confirm a cancellation by its ID alone", async () => {
+  const client = await connect("160012");
+  await share(client, { version: 1, alarms: [alarm({})] });
+  const result = cancel(client, {
+    idempotency_key: "c1",
+    alarm_id: "a1",
+    expected_revision: 1,
+  });
+  const command = await cancellation(client);
+  await answer(own(client, command), { status: "prevented" });
+  assert.deepEqual(await result, {
+    request_id: command.request_id,
+    alarm_id: "a1",
+    status: "conflict",
+    code: "alarm_not_found",
+    next_action: "none",
+  });
 });
 
 test("cancelling a snoozed alarm is due at its next ring and confirmed only by the phone's removal", async () => {
@@ -268,6 +326,43 @@ test("a cancellation based on an older revision is rejected and never retried", 
   assert.deepEqual(await fetched(client), []);
 });
 
+test("a snooze after the cancellation was sent cannot extend its deadline", async () => {
+  const client = await connect("160015");
+  await share(client, { version: 1, alarms: [alarm({})] });
+  const result = cancel(client, {
+    idempotency_key: "c1",
+    alarm_id: "a1",
+    expected_revision: 1,
+  });
+  const command = await cancellation(client);
+  // The person snoozes the alarm after the assistant asked.
+  await share(client, {
+    version: 2,
+    alarms: [alarm({ snoozed_until: "2099-01-15T01:40:00Z" })],
+  });
+  assert.equal(command.deadline, "2099-01-15T01:30:00Z");
+  const again = await fetched(client);
+  assert.ok(
+    again.every(
+      (found) =>
+        found.operation !== "cancel_alarm" ||
+        found.deadline === "2099-01-15T01:30:00Z",
+    ),
+  );
+  // A removal the phone applied during the snooze is past the deadline and is refused.
+  assert.equal(
+    (
+      await answer(own(client, command), {
+        status: "applied",
+        revision: 2,
+        applied_at: "2099-01-15T01:35:00Z",
+      })
+    ).status,
+    400,
+  );
+  assert.equal((await result).status, "queued");
+});
+
 test("cancelling an alarm the phone no longer has reports a conflict", async () => {
   const client = await connect("160006");
   await share(client, { version: 1, alarms: [alarm({})] });
@@ -313,6 +408,64 @@ test("an unconfirmed cancellation expires at the alarm's time without claiming s
   );
   assert.equal(late.status, 400);
   assert.deepEqual(await cancel(client, input), expired);
+});
+
+test("any paired assistant can cancel a current alarm, including a manual one, only at its current revision", async () => {
+  const first = await connect("160013");
+  const second = await connect("160014", first.key);
+  await share(first, {
+    version: 1,
+    alarms: [
+      alarm({
+        alarm_id: "m1",
+        revision: 3,
+        created_by: "user",
+        last_modified_by: "user",
+        last_time_changed_by: "user",
+      }),
+      alarm({ alarm_id: "a1", created_by: "another-assistant" }),
+    ],
+  });
+  // A cancellation for an older revision leaves the manual alarm alone without reaching the phone.
+  const stale = await cancel(second, {
+    idempotency_key: "c1",
+    alarm_id: "m1",
+    expected_revision: 2,
+  });
+  assert.deepEqual(stale, {
+    request_id: stale.request_id,
+    alarm_id: "m1",
+    status: "conflict",
+    code: "stale_revision",
+    current_revision: 3,
+    next_action: "correct_input",
+  });
+  assert.deepEqual(await fetched(second), []);
+  for (const [id, revision, key] of [
+    ["m1", 3, "c2"],
+    ["a1", 1, "c3"],
+  ]) {
+    const result = cancel(second, {
+      idempotency_key: key,
+      alarm_id: id,
+      expected_revision: revision,
+    });
+    const command = await fetchUntil(
+      second,
+      (found) => found.operation === "cancel_alarm" && found.alarm_id === id,
+    );
+    await answer(own(second, command), {
+      status: "applied",
+      revision: revision + 1,
+    });
+    assert.deepEqual(await result, {
+      request_id: command.request_id,
+      alarm_id: id,
+      status: "confirmed",
+      revision: revision + 1,
+      next_action: "none",
+    });
+  }
 });
 
 test("cancellation input is checked and other assistants cannot withdraw a request", async () => {
