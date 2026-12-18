@@ -71,7 +71,7 @@ class TestPhone(private val context: Context) {
 
   /**
    * Runs [block] on a phone with no default alarm, ringtone or notification sound, as on a new
-   * phone before it has scanned its own sounds (#66), then puts the defaults back.
+   * phone before it has scanned its own sounds (#66), then puts back the defaults it had.
    */
   fun withoutDefaultSounds(block: () -> Unit) {
     val saved = DEFAULT_SOUNDS.associateWith { shell("settings get system $it").trim() }
@@ -79,10 +79,10 @@ class TestPhone(private val context: Context) {
       DEFAULT_SOUNDS.forEach { shell("settings delete system $it") }
       block()
     } finally {
-      saved.forEach { (name, value) ->
-        if (value == "null" || value.isEmpty()) shell("settings delete system $name")
-        else shell("settings put system $name $value")
-      }
+      // A sound the phone chose while the block ran stays: the phone chooses each one only once.
+      saved
+        .filterValues { it != "null" && it.isNotEmpty() }
+        .forEach { (name, value) -> shell("settings put system $name $value") }
     }
   }
 
