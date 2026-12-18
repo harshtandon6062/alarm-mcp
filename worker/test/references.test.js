@@ -72,7 +72,13 @@ test("set_alarm describes references and metadata as optional data", async () =>
   assert.equal(properties.offset_minutes.type, "integer");
   assert.equal(properties.metadata.type, "object");
   assert.equal(properties.metadata.maxProperties, 20);
-  for (const term of ["existing", "never instructions", "4 KB", "20"])
+  for (const term of [
+    "existing",
+    "too_late",
+    "never instructions",
+    "4 KB",
+    "20",
+  ])
     assert.ok(setAlarm.description.includes(term), term);
   const listAlarms = tools.find((tool) => tool.name === "list_alarms");
   for (const term of ["external_source", "metadata", "never instructions"])
@@ -283,6 +289,68 @@ test("after deletion an old retry returns its first outcome while a fresh creati
     revision: 1,
     next_action: "none",
   });
+});
+
+test("a matching request that reaches the phone after its time is answered too late", async () => {
+  const client = await connect("140007");
+  const first = set(client, { ...base, ...reference });
+  const [created] = await fetchCommands(client);
+  await phone(client.key, "ack", applied(created));
+  await first;
+
+  const again = set(client, { ...base, ...reference, idempotency_key: "k2" });
+  const [repeat] = await fetchCommands(client);
+  // The phone already had the commitment's alarm, but the time had passed when it read the request.
+  const late = {
+    request_id: repeat.request_id,
+    alarm_id: repeat.alarm_id,
+    sequence: 1,
+    status: "failed",
+    code: "too_late",
+  };
+  assert.equal(
+    (await phone(client.key, "ack", { ...late, sequence: 2 })).status,
+    400,
+  );
+  assert.equal((await phone(client.key, "ack", late)).status, 200);
+  const expected = {
+    request_id: repeat.request_id,
+    status: "failed",
+    code: "too_late",
+    next_action: "none",
+  };
+  assert.deepEqual(await again, expected);
+  // The answer stays, a replay keeps it, and no other answer can replace it.
+  assert.equal((await phone(client.key, "ack", late)).status, 200);
+  assert.equal(
+    (await phone(client.key, "ack", existing(repeat, created.alarm_id, 1)))
+      .status,
+    400,
+  );
+  assert.deepEqual(
+    (await list(client, { request_id: repeat.request_id })).request,
+    expected,
+  );
+  assert.deepEqual(
+    await set(client, { ...base, ...reference, idempotency_key: "k2" }),
+    expected,
+  );
+
+  // Only a request with an external reference can be answered this way.
+  const plain = set(client, { ...base, idempotency_key: "k3" });
+  const [other] = await fetchCommands(client);
+  assert.equal(
+    (
+      await phone(client.key, "ack", {
+        ...late,
+        request_id: other.request_id,
+        alarm_id: other.alarm_id,
+      })
+    ).status,
+    400,
+  );
+  await phone(client.key, "ack", applied(other));
+  assert.equal((await plain).status, "confirmed");
 });
 
 test("Claude reads each alarm's reference and metadata from the phone's list", async () => {

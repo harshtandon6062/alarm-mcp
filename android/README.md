@@ -490,7 +490,7 @@ These checks used the local Worker. The list has not been checked with live Clau
 
 An assistant may tie a request to a commitment with an external source and ID, such as a calendar and an event in it. The phone keeps the reference, `reference_time`, `offset_minutes` and custom metadata with the alarm and sends them in the current list. Edits, toggles, deletion with Undo, snoozes and restarts keep them. Recent never holds them.
 
-When a request arrives for a source and ID that a current alarm already has, the phone leaves that alarm exactly as it is, even if the person turned it off or another assistant created it. It saves a receipt for the request and sends `existing` with the alarm's ID and revision at that moment, so a repeat of the request gets the same answer. Nothing is scheduled. A deleted alarm is no longer current, so a fresh request creates a new one, while a repeat of the earlier request still gets its first receipt. A match after the requested time is not answered, like any late request.
+When a request arrives for a source and ID that a current alarm already has, the phone leaves that alarm exactly as it is, even if the person turned it off or another assistant created it. It saves a receipt for the request and sends `existing` with the alarm's ID and revision at that moment, so a repeat of the request gets the same answer. Nothing is scheduled. A deleted alarm is no longer current, so a fresh request creates a new one, while a repeat of the earlier request still gets its first receipt. If the person then taps Undo, the deleted alarm comes back without the source and ID, which stay with the newer alarm. It keeps its other details, its metadata and who created it. A match read after the requested time is answered `too_late`: nothing changes or is scheduled, and the receipt keeps that answer for a repeat. Other late requests are still not answered. Matching uses the pair of source and ID on this phone only, whoever created the alarm. Harsh settled these rules on 18 December 2026 ([ADR 0007](../docs/adr/0007-one-alarm-per-external-reference.md)).
 
 Metadata is stored as the JSON object the Worker accepted and is never shown in the app.
 
@@ -499,7 +499,8 @@ Metadata is stored as the JSON object the Worker accepted and is never shown in 
 | `CommitmentTest#aMatchingRequestGetsTheCurrentAlarmUnchangedEvenWhenItIsOff` | Another assistant's request returns the disabled alarm unchanged, once, across a restart |
 | `CommitmentTest#onlyTheSameSourceAndIdMatch` | A different source, a different ID or no reference creates an alarm |
 | `CommitmentTest#afterDeletionAFreshRequestCreatesAnAlarmButAReplayDoesNot` | Deletion frees the reference, and a replay never recreates the alarm |
-| `CommitmentTest#aMatchAfterTheRequestedTimeIsNotAnswered` | A late match gets no receipt |
+| `CommitmentTest#aMatchAfterTheRequestedTimeIsAnsweredTooLate` | A late match changes nothing and keeps a `too_late` receipt across a restart |
+| `CommitmentTest#undoAfterTheReferenceWasTakenRestoresTheAlarmWithoutIt` | Undo brings back the deleted alarm without the reference a newer alarm took, keeping everything else |
 | `CommitmentTest#theReferenceAndMetadataStayThroughChangesAndRestarts` | The reference and metadata survive changes and a restart |
 | `DeliveryTest#aRequestForAKnownCommitmentGetsTheExistingAlarm` | End to end through the local Worker: Claude sees the reference and metadata, gets `existing` for the disabled alarm, creates a new one after deletion, and a replay returns the first result |
 

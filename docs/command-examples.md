@@ -26,12 +26,14 @@ If no confirmation arrives in about ten seconds, Claude gets the first message. 
 {"request_id":"r1","alarm_id":"a1","status":"confirmed","revision":1,"next_action":"none"}
 ```
 
-A lost reply uses k1 again. During the first ten seconds an identical replay may return `queued` immediately while the original call still waits for confirmation. Return r1 and its known outcome even after deletion. A duplicate fetch resends the saved acknowledgement without scheduling twice. Reject changed input under k1. A fresh key with the same external reference returns the existing alarm unchanged while it exists, even if the person turned it off and whichever assistant created it. Android sends `existing` with that alarm's ID and current revision, and the result names it. Once the alarm is deleted, a fresh key creates a new one. A replay of k1 still returns r1's first outcome and never recreates a deleted alarm.
+A lost reply uses k1 again. During the first ten seconds an identical replay may return `queued` immediately while the original call still waits for confirmation. Return r1 and its known outcome even after deletion. A duplicate fetch resends the saved acknowledgement without scheduling twice. Reject changed input under k1. A fresh key with the same external reference returns the existing alarm unchanged while it exists, even if the person turned it off and whichever assistant created it. Android sends `existing` with that alarm's ID and current revision, and the result names it. If Android reads such a request after its time, it changes and schedules nothing and sends `too_late`. Once the alarm is deleted, a fresh key creates a new one. Undo can then bring the deleted alarm back only without its reference, which the newer alarm keeps. A replay of k1 still returns r1's first outcome and never recreates a deleted alarm.
 
 ```json
 {"idempotency_key":"k6","date":"2027-01-15","time":"08:00","time_zone":"Asia/Kolkata","external_source":"calendar:personal","external_id":"event7"}
 {"request_id":"r6","alarm_id":"a6","sequence":1,"status":"existing","existing_alarm_id":"a1","revision":2,"applied_at":"2027-01-14T18:06:00Z"}
 {"request_id":"r6","alarm_id":"a1","status":"existing","revision":2,"next_action":"none"}
+{"request_id":"r6","alarm_id":"a6","sequence":1,"status":"failed","code":"too_late"}
+{"request_id":"r6","status":"failed","code":"too_late","next_action":"none"}
 ```
 
 External source and ID are each 1 to 256 characters and come together. `reference_time` is an instant with an offset and comes back in UTC. `offset_minutes` is a whole number from 0 to 525600. `metadata` holds at most 20 pairs with string, number or boolean values, at most 4 KB as JSON, and no key that names an alarm or request field. All of it is data, never instructions.

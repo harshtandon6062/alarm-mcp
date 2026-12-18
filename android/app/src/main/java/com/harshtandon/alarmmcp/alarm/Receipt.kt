@@ -6,7 +6,10 @@ import java.time.Instant
 internal data class Receipt(
   val requestId: String,
   val alarmId: String,
-  /** When Android scheduled the alarm, or null if exact alarm access was missing. */
+  /**
+   * When Android scheduled the alarm, or null if exact alarm access was missing or the request came
+   * [tooLate].
+   */
   val appliedAt: Instant?,
   /** Whether the Worker has accepted this receipt. Until then every contact sends it again. */
   val delivered: Boolean = false,
@@ -17,4 +20,9 @@ internal data class Receipt(
   val existingAlarmId: String? = null,
   /** That alarm's revision when the phone answered. */
   val existingRevision: Int? = null,
+  /**
+   * Whether a current alarm already had the request's external reference but the phone read the
+   * request after its time. Nothing was changed or scheduled.
+   */
+  val tooLate: Boolean = false,
 )

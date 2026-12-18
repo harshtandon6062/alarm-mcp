@@ -79,12 +79,14 @@ class DeliveryWorker(context: Context, parameters: WorkerParameters) : Worker(co
   }
 }
 
-private fun acknowledgement(receipt: Receipt): JSONObject {
+internal fun acknowledgement(receipt: Receipt): JSONObject {
   val json = JSONObject()
     .put("request_id", receipt.requestId)
     .put("alarm_id", receipt.alarmId)
     .put("sequence", 1)
-  return if (receipt.appliedAt == null) {
+  return if (receipt.tooLate) {
+    json.put("status", "failed").put("code", "too_late")
+  } else if (receipt.appliedAt == null) {
     json.put("status", "failed").put("code", "exact_alarm_access_required")
   } else if (receipt.existingAlarmId != null) {
     json

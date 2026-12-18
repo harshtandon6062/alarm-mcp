@@ -1,6 +1,7 @@
 package com.harshtandon.alarmmcp.alarm
 
 import androidx.test.platform.app.InstrumentationRegistry
+import com.harshtandon.alarmmcp.delivery.acknowledgement
 import java.nio.file.Files
 import java.time.Instant
 import org.junit.After
@@ -113,12 +114,63 @@ class CommitmentTest {
   }
 
   @Test
-  fun aMatchAfterTheRequestedTimeIsNotAnswered() {
+  fun aMatchAfterTheRequestedTimeIsAnsweredTooLate() {
     val alarms = open()
     alarms.answer(first)
+    val before = alarms.current.value
+    registered.clear()
     now = second.scheduledAt
-    assertNull(alarms.answer(second))
-    assertEquals(listOf(first.id), alarms.undelivered().map { it.alarmId })
+
+    val late = checkNotNull(alarms.answer(second))
+    assertTrue(late.tooLate)
+    assertEquals("r2", late.requestId)
+    assertEquals(second.id, late.alarmId)
+    assertNull(late.appliedAt)
+    assertNull(late.existingAlarmId)
+    assertEquals(before, alarms.current.value)
+    assertTrue("Nothing was scheduled", registered.isEmpty())
+    // The Worker hears that the request came too late, with no time it was applied.
+    val sent = acknowledgement(late)
+    assertEquals("failed", sent.getString("status"))
+    assertEquals("too_late", sent.getString("code"))
+    assertEquals(late.requestId, sent.getString("request_id"))
+    assertTrue(sent.isNull("applied_at"))
+
+    // The answer stays until the Worker has it, even after a restart.
+    assertEquals(late, alarms.answer(second))
+    val reopened = open()
+    assertEquals(late, reopened.answer(second))
+    assertTrue(late in reopened.undelivered())
+    assertEquals(before, reopened.current.value)
+  }
+
+  @Test
+  fun undoAfterTheReferenceWasTakenRestoresTheAlarmWithoutIt() {
+    val alarms = open()
+    alarms.answer(first)
+    alarms.delete(first.id)
+    checkNotNull(alarms.answer(second))
+
+    assertTrue(alarms.undoDelete() is SaveResult.Saved)
+    for (opened in listOf(alarms, open())) {
+      val restored = checkNotNull(opened.find(first.id))
+      assertNull(restored.externalSource)
+      assertNull(restored.externalId)
+      // Everything else stays, including who created it and the other details.
+      assertEquals("Airport", restored.label)
+      assertEquals("r1", restored.requestId)
+      assertEquals("g1", restored.createdBy)
+      assertEquals(first.referenceTime, restored.referenceTime)
+      assertEquals(30, restored.offsetMinutes)
+      assertEquals(first.metadata, restored.metadata)
+      val kept = checkNotNull(opened.find(second.id))
+      assertEquals("calendar:personal", kept.externalSource)
+      assertEquals("event7", kept.externalId)
+    }
+
+    // The reference now belongs only to the newer alarm.
+    val third = second.copy(id = "third", requestId = "r3", createdBy = "g1")
+    assertEquals(second.id, checkNotNull(alarms.answer(third)).existingAlarmId)
   }
 
   @Test
