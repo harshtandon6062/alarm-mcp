@@ -10,4 +10,11 @@ internal data class Receipt(
   val appliedAt: Instant?,
   /** Whether the Worker has accepted this receipt. Until then every contact sends it again. */
   val delivered: Boolean = false,
+  /**
+   * The current alarm that already had the request's external reference, which the request left
+   * unchanged. [alarmId] is then the ID the request offered, which no alarm uses.
+   */
+  val existingAlarmId: String? = null,
+  /** That alarm's revision when the phone answered. */
+  val existingRevision: Int? = null,
 )

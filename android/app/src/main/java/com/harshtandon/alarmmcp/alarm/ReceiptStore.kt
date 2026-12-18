@@ -21,6 +21,8 @@ internal class ReceiptStore(directory: File) {
         alarmId = item.getString("alarmId"),
         appliedAt = item.optString("appliedAt").takeIf { it.isNotEmpty() }?.let(Instant::parse),
         delivered = item.getBoolean("delivered"),
+        existingAlarmId = item.optString("existingAlarmId").takeIf { item.has("existingAlarmId") },
+        existingRevision = if (item.has("existingRevision")) item.getInt("existingRevision") else null,
       )
     }
   }
@@ -34,6 +36,8 @@ internal class ReceiptStore(directory: File) {
           .put("alarmId", it.alarmId)
           .put("appliedAt", it.appliedAt?.toString())
           .put("delivered", it.delivered)
+          .putOpt("existingAlarmId", it.existingAlarmId)
+          .putOpt("existingRevision", it.existingRevision)
       )
     }
     file.writeText(json.toString())

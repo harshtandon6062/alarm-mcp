@@ -460,3 +460,20 @@ The session ran from 14:43:22 to 14:49:28 IST and ended when the runner finished
 The round trip moves the local Worker's clock forward instead of waiting two minutes. The test stands in for FCM by delivering the push itself.
 
 These checks used the local Worker. The list has not been checked with live Claude, real pushes or a physical phone.
+
+### Existing commitments (#14)
+
+An assistant may tie a request to a commitment with an external source and ID, such as a calendar and an event in it. The phone keeps the reference, `reference_time`, `offset_minutes` and custom metadata with the alarm and sends them in the current list. Edits, toggles, deletion with Undo, snoozes and restarts keep them. Recent never holds them.
+
+When a request arrives for a source and ID that a current alarm already has, the phone leaves that alarm exactly as it is, even if the person turned it off or another assistant created it. It saves a receipt for the request and sends `existing` with the alarm's ID and revision at that moment, so a repeat of the request gets the same answer. Nothing is scheduled. A deleted alarm is no longer current, so a fresh request creates a new one, while a repeat of the earlier request still gets its first receipt. A match after the requested time is not answered, like any late request.
+
+Metadata is stored as the JSON object the Worker accepted and is never shown in the app.
+
+| Method | Checks |
+| --- | --- |
+| `CommitmentTest#aMatchingRequestGetsTheCurrentAlarmUnchangedEvenWhenItIsOff` | Another assistant's request returns the disabled alarm unchanged, once, across a restart |
+| `CommitmentTest#onlyTheSameSourceAndIdMatch` | A different source, a different ID or no reference creates an alarm |
+| `CommitmentTest#afterDeletionAFreshRequestCreatesAnAlarmButAReplayDoesNot` | Deletion frees the reference, and a replay never recreates the alarm |
+| `CommitmentTest#aMatchAfterTheRequestedTimeIsNotAnswered` | A late match gets no receipt |
+| `CommitmentTest#theReferenceAndMetadataStayThroughChangesAndRestarts` | The reference and metadata survive changes and a restart |
+| `DeliveryTest#aRequestForAKnownCommitmentGetsTheExistingAlarm` | End to end through the local Worker: Claude sees the reference and metadata, gets `existing` for the disabled alarm, creates a new one after deletion, and a replay returns the first result |

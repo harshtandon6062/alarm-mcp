@@ -75,9 +75,13 @@ const server = createServer(async (req, res) => {
         // A single intercepted wake-up can cover both pending requests.
         wake = resolve;
       });
+      // A JSON body holds set_alarm arguments that replace the defaults.
+      const change = body.toString().startsWith("{")
+        ? JSON.parse(body.toString())
+        : {};
       result = batch
         ? Promise.all([set(), set({ idempotency_key: "second" })])
-        : set();
+        : set(change);
       if (body.toString() === "two") {
         // Wait out both queue timeouts so one fetch returns both requests.
         const second = { idempotency_key: "second", time: "08:00" };

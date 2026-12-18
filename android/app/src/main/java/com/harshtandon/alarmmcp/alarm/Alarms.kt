@@ -123,7 +123,9 @@ class Alarms internal constructor(
 
   /**
    * Applies an assistant's request once. A repeat gets the first receipt, even after the alarm is
-   * gone. Returns null after the deadline or when Android could not register the alarm.
+   * gone. A request whose external reference matches a current alarm, whoever made it and even if
+   * it is off, leaves that alarm unchanged and gets it back. Returns null after the deadline or when
+   * Android could not register the alarm.
    */
   @Synchronized
   internal fun answer(request: Alarm): Receipt? {
@@ -131,6 +133,14 @@ class Alarms internal constructor(
     receipts[request.id]?.let {
       check(it.requestId == requestId)
       return it
+    }
+    // An interrupted registration of this request was already the commitment's alarm.
+    val existing = if (request.id in registering) null else committed(request)
+    if (existing != null) {
+      val answeredAt = now()
+      if (!request.scheduledAt.isAfter(answeredAt)) return null
+      return Receipt(requestId, request.id, answeredAt, false, existing.id, existing.revision)
+        .also { keep(listOf(it)) }
     }
     val receipt =
       when (val result = schedule(request)) {
@@ -140,6 +150,13 @@ class Alarms internal constructor(
       }
     keep(listOf(receipt))
     return receipt
+  }
+
+  /** The current alarm with the same external source and ID as [request], if it has them. */
+  private fun committed(request: Alarm): Alarm? {
+    val source = request.externalSource ?: return null
+    val id = request.externalId ?: return null
+    return state.value.firstOrNull { it.externalSource == source && it.externalId == id }
   }
 
   /** Receipts the Worker may not have, including those for alarms that are gone. */
