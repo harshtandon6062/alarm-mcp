@@ -110,6 +110,8 @@ def run_case(name, method, zone):
     # Right after boot, and after each reset above, Android still has broadcasts queued. A test
     # that waits for the app to react to a broadcast would otherwise wait behind them.
     adb('shell', 'am', 'wait-for-broadcast-barrier', timeout=180)
+    if name == REBOOT:
+        print('App alarms after restart: ' + app_alarms(adb('shell', 'dumpsys', 'alarm')))
     options = []
     if name == DELIVERY:
         options = ['-e', 'localWorker', 'true']
@@ -135,6 +137,11 @@ def restart():
     """Restarts the phone and waits until a person could use it again."""
     boot = Path('/proc/sys/kernel/random/boot_id')
     before = adb('shell', 'cat', str(boot))
+    # Android tells only apps that are not stopped that it has started. Ending a test can stop the
+    # app, which a person's app never is, so open it once as a person would have.
+    print('App stopped before restart: ' + stopped(adb('shell', 'dumpsys', 'package', PKG)))
+    adb('shell', 'am', 'start', '-W', '-n', PKG + '/.MainActivity', timeout=60)
+    adb('shell', 'input', 'keyevent', 'KEYCODE_HOME')
     adb('reboot', timeout=60)
     for _ in range(150):
         time.sleep(2)
@@ -147,6 +154,25 @@ def restart():
         raise RuntimeError('Restart timed out')
     adb('shell', 'input', 'keyevent', 'KEYCODE_WAKEUP')
     adb('shell', 'wm', 'dismiss-keyguard')
+
+
+def stopped(dump):
+    found = re.search(r'\bstopped=(true|false)\b', dump)
+    return found[1] if found else 'unknown'
+
+
+def app_alarms(dump):
+    """How many of the app's alarms Android holds, by type and receiver, and nothing else."""
+    lines = dump.splitlines()
+    counts = {}
+    for index, line in enumerate(lines):
+        found = re.match(rf'\s*(RTC_WAKEUP|RTC|ELAPSED_WAKEUP|ELAPSED) #\d+: Alarm\{{.* {re.escape(PKG)}\}}', line)
+        if not found:
+            continue
+        tag = next((l.split('tag=', 1)[1].strip() for l in lines[index + 1:index + 4] if 'tag=' in l), '?')
+        key = found[1] + ' ' + re.sub(r'[^\w.*:/$]', '?', tag)[:120]
+        counts[key] = counts.get(key, 0) + 1
+    return '; '.join(f'{n} {key}' for key, n in counts.items()) or 'none'
 
 
 def alarm_sound_now():

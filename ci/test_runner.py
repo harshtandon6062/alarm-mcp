@@ -85,6 +85,25 @@ class RunnerTest(unittest.TestCase):
         self.assertLess(new_boot, barrier)
         self.assertLess(barrier, start)
 
+    def test_the_app_alarm_summary_names_only_types_and_receivers(self):
+        dump = (
+            '  RTC_WAKEUP #0: Alarm{1a type 0 origWhen 17 window 0 com.harshtandon.alarmmcp}\n'
+            '    tag=*walarm*:com.harshtandon.alarmmcp/.ringing.AlarmReceiver\n'
+            '    type=RTC_WAKEUP origWhen=2026-12-18 secret\n'
+            '  RTC_WAKEUP #1: Alarm{2b type 0 origWhen 18 window 0 com.harshtandon.alarmmcp}\n'
+            '    tag=*walarm*:com.harshtandon.alarmmcp/.ringing.AlarmReceiver\n'
+            '  RTC #2: Alarm{3c type 1 origWhen 19 window 600000 com.harshtandon.alarmmcp}\n'
+            '    tag=*alarm*:com.harshtandon.alarmmcp/.ringing.AlarmReceiver\n'
+            '  RTC_WAKEUP #3: Alarm{4d type 0 origWhen 20 window 0 com.other}\n'
+            '    tag=*walarm*:com.other/.Secret\n')
+        self.assertEqual(runner.app_alarms(dump),
+                         '2 RTC_WAKEUP *walarm*:com.harshtandon.alarmmcp/.ringing.AlarmReceiver; '
+                         '1 RTC *alarm*:com.harshtandon.alarmmcp/.ringing.AlarmReceiver')
+        self.assertEqual(runner.app_alarms(''), 'none')
+        self.assertEqual(runner.stopped('  User 0: ceDataInode=1 installed=true hidden=false suspended=false'
+                                        ' distractionFlags=0 stopped=true notLaunched=false enabled=0'), 'true')
+        self.assertEqual(runner.stopped('nothing'), 'unknown')
+
     def test_failure_blocks_dependent_but_continues(self):
         seen = []
         def execute(name, method):
