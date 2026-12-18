@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
@@ -33,18 +34,25 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.harshtandon.alarmmcp.R
 import com.harshtandon.alarmmcp.alarm.Alarm
+import com.harshtandon.alarmmcp.alarm.Outcome
+import com.harshtandon.alarmmcp.alarm.RecentAlarm
 
 /** A brief message at the bottom of the list. [onEnd] says whether the person chose [action]. */
 class Notice(val text: String, val action: String? = null, val onEnd: (Boolean) -> Unit)
@@ -61,6 +69,8 @@ fun AlarmListScreen(
   onConnectAssistant: (() -> Unit)?,
   notice: Notice?,
   banner: @Composable () -> Unit = {},
+  recent: List<RecentAlarm> = emptyList(),
+  onReuseAlarm: (RecentAlarm) -> Unit = {},
 ) {
   val clock by rememberPhoneClock()
   val snackbars = remember { SnackbarHostState() }
@@ -140,6 +150,7 @@ fun AlarmListScreen(
             onDelete = { onDeleteAlarm(alarm) },
           )
         }
+        recentSection(recent, clock, onReuseAlarm)
       }
     }
   }
@@ -199,6 +210,88 @@ private fun AlarmRow(
     )
   }
 }
+
+/** Alarms that ended in the last week, collapsed until the person opens them. */
+private fun LazyListScope.recentSection(
+  recent: List<RecentAlarm>,
+  clock: PhoneClock,
+  onReuse: (RecentAlarm) -> Unit,
+) {
+  if (recent.isEmpty()) return
+  item(key = "recent") {
+    var open by rememberSaveable { mutableStateOf(false) }
+    // One item, so that opening or closing the section moves the list once.
+    RecentHeader(open) { open = !open }
+    if (open) {
+      Column {
+        recent.forEach { RecentRow(it, clock, onReuse = { onReuse(it) }) }
+      }
+    }
+  }
+}
+
+@Composable
+private fun RecentHeader(open: Boolean, onToggle: () -> Unit) {
+  ListItem(
+    modifier =
+      Modifier.clickable(
+          onClickLabel = stringResource(if (open) R.string.hide_recent else R.string.show_recent),
+          onClick = onToggle,
+        )
+        .semantics { heading() },
+    headlineContent = {
+      Text(stringResource(R.string.recent), style = MaterialTheme.typography.titleMedium)
+    },
+    trailingContent = {
+      Icon(
+        painterResource(R.drawable.ic_expand_more),
+        contentDescription = null,
+        modifier = Modifier.rotate(if (open) 180f else 0f),
+      )
+    },
+  )
+}
+
+@Composable
+private fun RecentRow(alarm: RecentAlarm, clock: PhoneClock, onReuse: () -> Unit) {
+  val time = localTime(alarm.scheduledAt, clock)
+  val day = dayAndDate(alarm.scheduledAt.atZone(clock.zone).toLocalDate(), clock)
+  val reuseName = listOfNotNull(alarm.label, time).joinToString()
+  val reuseDescription = stringResource(R.string.reuse_alarm, reuseName)
+  ListItem(
+    modifier = Modifier.semantics(mergeDescendants = true) {},
+    headlineContent = { Text(time, style = MaterialTheme.typography.titleLarge) },
+    supportingContent = {
+      Column {
+        if (alarm.label != null) Text(alarm.label, style = MaterialTheme.typography.titleMedium)
+        Text(day)
+        Text(stringResource(alarm.outcome.text()), color = alarm.outcome.color())
+      }
+    },
+    trailingContent = {
+      TextButton(
+        onClick = onReuse,
+        modifier = Modifier.semantics { contentDescription = reuseDescription },
+      ) {
+        Text(stringResource(R.string.reuse))
+      }
+    },
+    colors = subduedColors(),
+  )
+}
+
+private fun Outcome.text() =
+  when (this) {
+    Outcome.Completed -> R.string.outcome_completed
+    Outcome.Missed -> R.string.outcome_missed
+    Outcome.Skipped -> R.string.outcome_skipped
+  }
+
+/** A missed alarm stands out, because the person may not know that it rang. */
+@Composable
+private fun Outcome.color() =
+  if (this == Outcome.Missed) MaterialTheme.colorScheme.error
+  else MaterialTheme.colorScheme.onSurfaceVariant
 
 /** Plainly quieter than an alarm that will ring, and still easy to read. */
 @Composable

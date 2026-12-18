@@ -52,6 +52,7 @@ import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.view.WindowCompat
 import com.harshtandon.alarmmcp.R
 import com.harshtandon.alarmmcp.alarm.Alarm
+import com.harshtandon.alarmmcp.alarm.RecentAlarm
 import com.harshtandon.alarmmcp.alarm.SaveResult
 import java.time.Instant
 import java.time.LocalDate
@@ -63,7 +64,8 @@ import java.time.temporal.ChronoUnit
 
 /**
  * Lets the person choose the local date, time and label of a new alarm, or change those of [alarm].
- * It covers the screen so that the clock dial, date, label and Save all fit.
+ * A new alarm can start from the time and label of [reused], an alarm that is over, on the next
+ * date that time comes. It covers the screen so that the clock dial, date, label and Save all fit.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -74,10 +76,12 @@ fun AlarmEditor(
   onSave: (Instant, String?) -> Unit,
   onDelete: () -> Unit,
   onCancel: () -> Unit,
+  reused: RecentAlarm? = null,
 ) {
   val clock by rememberPhoneClock()
   val start = remember {
     alarm?.nextRing?.toLocalMinute(clock.zone)
+      ?: reused?.scheduledAt?.toLocalMinute(clock.zone)
       ?: clock.now.toLocalMinute(clock.zone).plusHours(1)
   }
   val timeState =
@@ -88,7 +92,7 @@ fun AlarmEditor(
     )
   LaunchedEffect(clock.is24Hour) { timeState.is24hour = clock.is24Hour }
   var typing by rememberSaveable { mutableStateOf(false) }
-  var label by rememberSaveable { mutableStateOf(alarm?.label.orEmpty()) }
+  var label by rememberSaveable { mutableStateOf((alarm?.label ?: reused?.label).orEmpty()) }
   var currentDate by rememberSaveable { mutableStateOf(start.toLocalDate().takeIf { alarm != null }) }
   var chosenDate by rememberSaveable { mutableStateOf<LocalDate?>(null) }
   var choosingDate by rememberSaveable { mutableStateOf(false) }
