@@ -48,7 +48,7 @@ Use the same origin for the Worker’s `ORIGIN` binding. The committed Wrangler 
 
 Call `set_alarm` with `idempotency_key`, `date` (YYYY-MM-DD), `time` (HH:mm), an IANA `time_zone` and an optional `label`. Ambiguous and nonexistent local times require correction. An assistant may tie the alarm to a commitment with `external_source` and `external_id`, and add `reference_time`, `offset_minutes` and up to 20 `metadata` pairs. A fresh key for a commitment that already has a current alarm gets status `existing` with that alarm, unchanged. The phone decides, because only it knows whether the alarm still exists. See [command examples](../docs/command-examples.md).
 
-The Worker stores one request per grant and key in the installation's SQLite Durable Object. A high-priority FCM data message carries only a constant sync flag. The phone authenticates with its installation key to register a token, fetch pending commands and acknowledge scheduling. An FCM response cannot confirm an alarm. Without evidence the tool returns queued after about ten seconds. Use the original key for an identical replay. Grant revocation is tracked in #20.
+The Worker stores one request per grant and key in the installation's SQLite Durable Object. A high-priority FCM data message carries only a constant sync flag. The phone authenticates with its installation key to register a token, fetch pending commands and acknowledge scheduling. An FCM response cannot confirm an alarm. Without evidence the tool returns queued after about ten seconds. Use the original key for an identical replay. Disconnecting one assistant is described under [Disconnecting one assistant (#20)](#disconnecting-one-assistant-20).
 
 ### Live configuration
 
@@ -106,6 +106,20 @@ The phone answers with one of these:
 Idempotency keys are shared with `set_alarm`, so a key used by one tool is `idempotency_key_reused` in the other. A creation that already ended cannot be withdrawn and returns `request_not_pending` with its status. An alarm the Worker does not know returns `unknown_alarm`. These failures are not saved, so the key can be used again.
 
 `test/cancel.test.js` covers each row above, immediate withdrawal, the queued warning, expiry at the alarm's time and input checks.
+
+### Disconnecting one assistant (#20)
+
+The phone posts `{"grant_id":"…"}` to `/phone/revoke` with its installation key. The ID is the pairing request ID that `initialize` returns as `grant_id`. The call needs no other grant, answers `{"status":"revoked"}` and succeeds again when repeated, because the phone retries until it hears back. An ID that is not a request ID returns 400.
+
+- From then on that grant's MCP calls get 401 with `Bearer error="invalid_token"`, and a refresh or a late code exchange gets `invalid_grant`. The Durable Object checks this on every call, so it holds before the stored OAuth grant and its tokens are removed in the background.
+- Its requests and cancellations still waiting for the phone are never fetched or woken for again. Their rows stay, so a receipt the phone saved before it disconnected is still received. A change the phone already applied stays in place.
+- Other grants, their work and the phone's alarms are untouched. When the last grant goes, the phone's `/phone/fetch` gets 401 as it did before pairing.
+- An Allow that is revoked before the browser finishes never becomes a grant: `/finish` returns 400. Pairing again makes a new grant with a new ID, so discarded work never resumes.
+- New grants record `grant_id` in their OAuth metadata so the stored grant can be found. Grants made before this change carry no such ID. Their stored records go when the assistant next tries to renew, or when they expire, and the checks above refuse them meanwhile.
+
+Deleting the saved alarm list after the last grant is #21.
+
+`test/disconnect.test.js` covers each point above with two assistants on one phone.
 
 ### Delivery retries (#18)
 

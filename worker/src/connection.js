@@ -35,8 +35,22 @@ function page(flow, waiting = false, status = 200) {
   );
 }
 
+// Removes the stored OAuth grant made for this pairing, with its tokens.
+async function forget(env, installation, id) {
+  let cursor;
+  do {
+    const page = await env.OAUTH_PROVIDER.listUserGrants(installation, {
+      cursor,
+    });
+    for (const grant of page.items)
+      if (grant.metadata?.grant_id === id)
+        await env.OAUTH_PROVIDER.revokeGrant(grant.id, installation);
+    cursor = page.cursor;
+  } while (cursor);
+}
+
 export const connection = {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const path = new URL(request.url).pathname;
     const db = env.PAIRING.getByName("codes");
     if (["/authorize", "/pair", "/phone/start"].includes(path)) {
@@ -114,8 +128,21 @@ export const connection = {
             ? Response.json({ status: "cancelled" })
             : error(400);
         if (!(await db.allow(installation, id))) return error(400);
-        await commands.approve(id);
+        if (!(await commands.approve(id))) return error(400);
         return Response.json({ status: "approved" });
+      }
+      // Disconnects one assistant. It works with or without other grants, and
+      // repeating it succeeds, because the phone retries until it hears back.
+      if (path === "/phone/revoke") {
+        const id = (await request.json().catch(() => null))?.grant_id;
+        if (typeof id !== "string" || !/^[a-f0-9-]{36}$/.test(id))
+          return error(400);
+        await commands.revoke(id);
+        // The phone's record already blocks the grant, and so do the checks on
+        // every call and renewal. Removing the stored grant also drops its
+        // tokens, so a failure here only leaves them unusable, not working.
+        ctx.waitUntil(forget(env, installation, id));
+        return Response.json({ status: "revoked" });
       }
       if (path === "/phone/status") {
         const state = await db.status(installation);
@@ -142,13 +169,18 @@ export const connection = {
       if (row?.status === "approved") {
         // Allow may have persisted the decision but failed to install the grant.
         // Never issue credentials until this installation can fetch its commands.
-        await env.COMMANDS.getByName(row.installation).approve(row.request_id);
+        if (
+          !(await env.COMMANDS.getByName(row.installation).approve(
+            row.request_id,
+          ))
+        )
+          return error(400);
         const auth = JSON.parse(row.auth);
         const { redirectTo } = await env.OAUTH_PROVIDER.completeAuthorization({
           request: auth,
           userId: row.installation,
           scope: auth.scope,
-          metadata: { assistant: "Claude" },
+          metadata: { assistant: "Claude", grant_id: row.request_id },
           props: {
             installation_id: row.installation,
             grant_id: row.request_id,

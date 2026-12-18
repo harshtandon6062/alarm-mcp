@@ -199,6 +199,7 @@ export class Commands extends DurableObject {
     this.preparing = null;
     this.woken = 0;
     this.sql.exec("CREATE TABLE IF NOT EXISTS grants (id TEXT PRIMARY KEY)");
+    this.sql.exec("CREATE TABLE IF NOT EXISTS revoked (id TEXT PRIMARY KEY)");
     this.sql.exec(`CREATE TABLE IF NOT EXISTS requests (
  request_id TEXT PRIMARY KEY, alarm_id TEXT UNIQUE, grant_id TEXT, key TEXT,
  deadline INTEGER, payload TEXT, digest BLOB, outcome TEXT, UNIQUE(grant_id,key))`);
@@ -212,8 +213,25 @@ export class Commands extends DurableObject {
  target_request_id TEXT, expected_revision INTEGER, sequence INTEGER,
  deadline INTEGER, digest BLOB, outcome TEXT, UNIQUE(grant_id,key))`);
   }
+  // A disconnected grant never comes back, so a late approval cannot revive it.
   approve(id) {
+    if (this.revoked(id)) return false;
     this.sql.exec("INSERT OR IGNORE INTO grants VALUES (?)", id);
+    return true;
+  }
+  revoked(id) {
+    return (
+      this.sql.exec("SELECT 1 FROM revoked WHERE id=?", id).toArray().length > 0
+    );
+  }
+  // The phone disconnects one assistant. Its work still waiting for the phone is
+  // left out of every fetch and wake-up from now on, and pairing again makes a
+  // new grant, so it never resumes. Requests keep their rows so a receipt the
+  // phone saved earlier is still received. Other grants and alarms stay.
+  revoke(id) {
+    this.sql.exec("INSERT OR IGNORE INTO revoked VALUES (?)", id);
+    this.sql.exec("DELETE FROM grants WHERE id=?", id);
+    this.planWakeUp();
   }
   authorized() {
     return this.sql.exec("SELECT 1 FROM grants LIMIT 1").toArray().length > 0;
