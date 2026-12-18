@@ -32,6 +32,78 @@ class RunnerTest(unittest.TestCase):
         self.assertEqual(assistant[0], (runner.DELIVERY, runner.LAST))
         self.assertEqual(assistant[1][0], runner.ASSISTANT)
 
+    def test_the_restart_check_follows_its_setup_directly(self):
+        setup = (runner.BEFORE_REBOOT, runner.REBOOTED[1])
+        for suite in ('full', 'class:' + runner.REBOOT):
+            cases = runner.plan(suite)
+            checks = [case for case in cases if case[0] == runner.REBOOT]
+            self.assertTrue(checks)
+            self.assertEqual(cases[cases.index(checks[0]) - 1], setup)
+        self.assertEqual(runner.plan('class:' + runner.REBOOT)[0], setup)
+
+    def test_a_failed_restart_setup_blocks_the_check_after_the_restart(self):
+        seen = []
+        def execute(name, method):
+            seen.append(name)
+            if name == runner.BEFORE_REBOOT:
+                raise RuntimeError('private')
+        output = io.StringIO()
+        with patch.dict(os.environ, GITHUB_STEP_SUMMARY=''), patch.object(runner, 'diagnostics'), \
+                patch.object(runner, 'adb', side_effect=['device', 'RUNNING_UNLOCKED']), contextlib.redirect_stdout(output):
+            with self.assertRaisesRegex(RuntimeError, 'Incomplete'):
+                runner.exercise([(runner.BEFORE_REBOOT, runner.REBOOTED[1]),
+                                 (runner.REBOOT, runner.REBOOTED[0])], execute)
+        self.assertEqual(seen, [runner.BEFORE_REBOOT])
+        self.assertIn('BLOCKED ' + runner.REBOOT, output.getvalue())
+
+    def test_the_check_after_a_restart_runs_on_a_new_boot_without_resetting_the_app(self):
+        calls = []
+        boots = iter(['old', 'old', 'old', 'new', 'new'])
+        def adb(*args, timeout=30):
+            calls.append(args)
+            if args == ('shell', 'cat', '/proc/sys/kernel/random/boot_id'):
+                return next(boots)
+            if args == ('get-state',):
+                return 'device'
+            if args == ('shell', 'getprop', 'sys.boot_completed'):
+                return '1'
+            if args == ('shell', 'am', 'get-started-user-state', '0'):
+                return 'RUNNING_UNLOCKED'
+            if 'instrument' in args:
+                return 'OK (1 test)\nINSTRUMENTATION_STATUS_CODE: 0\nINSTRUMENTATION_CODE: -1'
+            return ''
+        with patch.object(runner, 'adb', side_effect=adb), patch.object(runner.time, 'sleep'):
+            runner.run_case(runner.REBOOT, runner.REBOOTED[0], 'Etc/UTC')
+        self.assertIn(('reboot',), calls)
+        self.assertFalse([call for call in calls if call[:3] == ('shell', 'pm', 'clear')
+                          or call[:3] == ('shell', 'appops', 'reset')])
+        restart = calls.index(('reboot',))
+        new_boot = max(i for i, call in enumerate(calls) if call[-1:] == ('/proc/sys/kernel/random/boot_id',))
+        barrier = calls.index(('shell', 'am', 'wait-for-broadcast-barrier'))
+        start = next(i for i, call in enumerate(calls) if 'instrument' in call)
+        self.assertLess(restart, new_boot)
+        self.assertLess(new_boot, barrier)
+        self.assertLess(barrier, start)
+
+    def test_the_app_alarm_summary_names_only_types_and_receivers(self):
+        dump = (
+            '  RTC_WAKEUP #0: Alarm{1a type 0 origWhen 17 window 0 com.harshtandon.alarmmcp}\n'
+            '    tag=*walarm*:com.harshtandon.alarmmcp/.ringing.AlarmReceiver\n'
+            '    type=RTC_WAKEUP origWhen=2026-12-18 secret\n'
+            '  RTC_WAKEUP #1: Alarm{2b type 0 origWhen 18 window 0 com.harshtandon.alarmmcp}\n'
+            '    tag=*walarm*:com.harshtandon.alarmmcp/.ringing.AlarmReceiver\n'
+            '  RTC #2: Alarm{3c type 1 origWhen 19 window 600000 com.harshtandon.alarmmcp}\n'
+            '    tag=*alarm*:com.harshtandon.alarmmcp/.ringing.AlarmReceiver\n'
+            '  RTC_WAKEUP #3: Alarm{4d type 0 origWhen 20 window 0 com.other}\n'
+            '    tag=*walarm*:com.other/.Secret\n')
+        self.assertEqual(runner.app_alarms(dump),
+                         '2 RTC_WAKEUP *walarm*:com.harshtandon.alarmmcp/.ringing.AlarmReceiver; '
+                         '1 RTC *alarm*:com.harshtandon.alarmmcp/.ringing.AlarmReceiver')
+        self.assertEqual(runner.app_alarms(''), 'none')
+        self.assertEqual(runner.stopped('  User 0: ceDataInode=1 installed=true hidden=false suspended=false'
+                                        ' distractionFlags=0 stopped=true notLaunched=false enabled=0'), 'true')
+        self.assertEqual(runner.stopped('nothing'), 'unknown')
+
     def test_failure_blocks_dependent_but_continues(self):
         seen = []
         def execute(name, method):

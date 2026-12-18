@@ -39,7 +39,7 @@ confirmed alarm each reach Android once and retain their own receipts.
 time, that one failed restore leaves the others scheduled, and that an alarm that came due
 without access is not registered late. `ExactAlarmAccessTest` repeats the snooze check with
 Android's own schedule. An alarm that came due without access stays in the list for now.
-#11 will record it as Missed.
+#11 did not change this. Whether it should move to Recent as Missed is still open.
 
 | Behaviour | Test method |
 | --- | --- |
@@ -238,6 +238,31 @@ The list, swipe, Undo and blocked list were checked in light appearance, dark ap
 ### Cloud checks on the merged tree
 
 On 17 December 2026 `cloud/9-controls` merged `integration/agent-alarm` at `8803082` into the work above without conflicts. On a disposable cloud machine with JDK 17 and Android SDK 36, the debug, instrumentation and `devicetest` APKs built, both unit tests passed and `lintDebug` reported no errors. The Worker's `npm test` passed with three tests skipped, and `npm run test:expiry` passed all 76. `ci/android-tests.py list` finds 127 instrumentation methods. The full emulator run on the GitHub-hosted runner is recorded on #9.
+
+## Recovering alarms after a restart (#11)
+
+Android forgets every alarm when the phone restarts. Once the phone has started, Agent Alarm gives back each enabled alarm's next ring, including a snooze, and each disabled alarm's silent skip, without the app being opened. An enabled alarm that came due while the phone was off moves to Recent as Missed and shows a "Missed alarm" notification. It never rings late. A disabled one moves to Recent as Skipped without a notification. Commands are fetched after this, as before.
+
+| Behaviour | Test method |
+| --- | --- |
+| Give back each enabled ring once, a snooze at its snoozed time, and each disabled alarm's skip, leaving the list, Recent and receipts unchanged | `RecoveryTest#aRebootRestoresEachEnabledRingOnceIncludingASnooze` |
+| Move enabled alarms due while the phone was off to Recent as Missed and return them for a notification, never ringing them; move disabled ones to Recent as Skipped | `RecoveryTest#alarmsDueWhileThePhoneWasOffAreMissedAndNeverRingLate` |
+| Without exact alarm access after a restart, ring nothing, then give the rings back once when access returns | `RecoveryTest#withoutExactAlarmAccessAfterARebootTheRingsReturnOnceAccessDoes` |
+| Across a real emulator restart: two rings and one skip come back before the app is opened, the snooze rings next, nothing rings late, one missed notification names the enabled alarm and none names the disabled one, and the list keeps only the future alarms | `RestartTest#beforeARestartAlarmsAreSetSnoozedDisabledAndDueSoon`, then `devicetest.RestartRecoveryTest#afterARestartOnlyFutureRingsReturnAndMissedAlarmsOnlyNotify` |
+
+`RecoveryTest` uses private storage, a controlled clock and a fake phone, and simulates a restart by reopening the saved state with a phone that holds no alarms. The two emulator cases run as a pair. `ci/android-tests.py` opens the app once, restarts the emulator with `adb reboot`, waits for a new boot that a person could use, and runs the second case from the separate `devicetest` app, because instrumenting Agent Alarm itself would stop it and Android drops a stopped app's alarms. The second case waits up to five minutes for the alarms to return, because the hosted emulator tells apps that it has started one after another.
+
+### Checks
+
+On 18 December 2026 on a disposable cloud machine with JDK 17 and Android SDK 36, branched from `integration/agent-alarm` at `6a049af`, the debug, instrumentation and `devicetest` APKs built, both unit tests passed and `lintDebug` reported no errors. `ci/test_runner.py` passed 18 tests. `ci/android-tests.py list` finds 132 instrumentation methods. The Worker was not changed.
+
+- `RecoveryTest` was written first and run on the JVM with a small `AtomicFile` stand-in. With recovery stubbed to do nothing, the first two tests failed. The access test passed even then, so it never failed. All three pass with the change. `AlarmDeliveryTest`, `ControlTest`, `EditTest` and `SnoozeTest` gave the same results on that stand-in with and without the change.
+- The runner's restart tests failed before the restart support existed.
+- On the GitHub-hosted API 36 emulator, the restart pair failed at the ring check without the boot receiver change, and passed with it. The first run with the receiver change also failed there, before the check waited for Android's start-up broadcast. That failed run showed the app was not stopped and held no alarms yet.
+
+The full emulator run is recorded on #11.
+
+Not tested: a physical phone, an alarm due between the restart and the first unlock (Android tells apps only after unlock, and the alarms are kept in storage that opens only then), and a phone that stays off for hours.
 
 ## Remote alarms
 

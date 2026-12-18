@@ -12,7 +12,9 @@ import androidx.work.OutOfQuotaPolicy
 import androidx.work.WorkManager
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
+import com.harshtandon.alarmmcp.AgentAlarmApplication
 import com.harshtandon.alarmmcp.BuildConfig
+import com.harshtandon.alarmmcp.ringing.notifyMissedAlarm
 import java.util.concurrent.TimeUnit
 
 class WakeService : FirebaseMessagingService() {
@@ -24,9 +26,16 @@ class WakeService : FirebaseMessagingService() {
 }
 
 /** Pushes can be lost while the phone is off, so a restart also counts as contact. */
+/** After a restart, gives Android back the alarms it forgot and tells the person what was missed. */
 class RestartReceiver : BroadcastReceiver() {
   override fun onReceive(context: Context, intent: Intent) {
-    if (intent.action == Intent.ACTION_BOOT_COMPLETED) fetchCommands(context)
+    if (intent.action != Intent.ACTION_BOOT_COMPLETED) return
+    try {
+      (context.applicationContext as AgentAlarmApplication).alarms.recoverAfterReboot()
+        .forEach { notifyMissedAlarm(context, it) }
+    } finally {
+      fetchCommands(context)
+    }
   }
 }
 
