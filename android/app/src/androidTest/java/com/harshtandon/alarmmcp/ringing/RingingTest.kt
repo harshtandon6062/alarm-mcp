@@ -186,9 +186,14 @@ class RingingTest {
       composeRule.onAllNodesWithText("No alarms yet", substring = true).fetchSemanticsNodes().size == 1
     }
     phone.device.openNotification()
-    phone.waitForText("Missed alarm")
-    phone.waitForTextContaining("Airport")
-    phone.waitForTextContaining("Take passport")
+    try {
+      phone.waitForText("Missed alarm")
+      phone.waitForTextContaining("Airport")
+      phone.waitForTextContaining("Take passport")
+    } finally {
+      // Close the shade so the next test cannot find these labels in it.
+      phone.device.pressHome()
+    }
   }
 
   @Test
