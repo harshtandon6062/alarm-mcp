@@ -68,6 +68,8 @@ fun AlarmListScreen(
   onDeleteAlarm: (Alarm) -> Unit,
   onConnectAssistant: (() -> Unit)?,
   notice: Notice?,
+  /** Replaces Connect assistant once any assistant is connected or being disconnected. */
+  onManageAssistants: (() -> Unit)? = null,
   banner: @Composable () -> Unit = {},
   recent: List<RecentAlarm> = emptyList(),
   onReuseAlarm: (RecentAlarm) -> Unit = {},
@@ -89,7 +91,11 @@ fun AlarmListScreen(
       TopAppBar(
         title = { Text(stringResource(R.string.app_name)) },
         actions = {
-          if (onConnectAssistant != null) {
+          if (onManageAssistants != null) {
+            TextButton(onClick = onManageAssistants) {
+              Text(stringResource(R.string.assistants))
+            }
+          } else if (onConnectAssistant != null) {
             TextButton(onClick = onConnectAssistant) {
               Text(stringResource(R.string.connect_assistant))
             }

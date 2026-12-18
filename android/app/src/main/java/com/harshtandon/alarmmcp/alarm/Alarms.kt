@@ -121,17 +121,29 @@ class Alarms internal constructor(
     Log.e("AgentAlarm", "Alarm registration failed (${failure.javaClass.simpleName})")
   }
 
-  /** The grant broadcast and activity resume can arrive together, in either order. */
+  /**
+   * Checks whether Android allows exact alarms and returns the alarms this check moved to Recent as
+   * Missed, so the person can be told once. The grant broadcast and activity resume can arrive
+   * together, in either order.
+   *
+   * Without access no alarm can ring, so every enabled alarm that is due moves to Recent as Missed
+   * instead of ringing late, and each remaining one gets a silent check at its time, which Android
+   * delivers without access. With access, an alarm Android lost while access was off moves to
+   * Recent once it is clearly overdue, while a ring that is merely in flight is left to Android.
+   * Alarms in [ringing] are never missed here: one still ringing after the app restarts may keep
+   * ringing while access remains.
+   */
   @Synchronized
-  fun refreshExactAlarmAccess() {
+  fun refreshExactAlarmAccess(ringing: Set<String> = emptySet()): List<Alarm> {
     val allowed = try {
       scheduler.canScheduleExactAlarms()
     } catch (failure: Exception) {
       logRegistrationFailure(failure)
-      return
+      return emptyList()
     }
-    if (!allowed) return accessWithdrawn()
+    if (!allowed) return withoutAccess(ringing)
     exactAlarms.value = true
+    val missed = missDue(ringing, now().minus(IN_FLIGHT)) { it.id in restore }
     for (alarm in state.value) {
       if (!alarm.enabled || alarm.id !in restore || !alarm.nextRing.isAfter(now())) continue
       try {
@@ -139,17 +151,52 @@ class Alarms internal constructor(
         scheduler.schedule(alarm)
         restore.remove(alarm.id)
       } catch (_: SecurityException) {
-        return accessWithdrawn()
+        return missed + withoutAccess(ringing)
       } catch (failure: Exception) {
         // Keep this alarm for a later refresh and let the rest ring.
         logRegistrationFailure(failure)
       }
     }
+    return missed
+  }
+
+  /** Whether Android allows exact alarms right now. If that cannot be read, assume it does. */
+  fun hasExactAlarmAccess(): Boolean =
+    try {
+      scheduler.canScheduleExactAlarms()
+    } catch (failure: Exception) {
+      logRegistrationFailure(failure)
+      true
+    }
+
+  private fun missDue(ringing: Set<String>, dueBy: Instant, lost: (Alarm) -> Boolean): List<Alarm> {
+    val missed =
+      state.value.filter {
+        it.enabled && it.id !in ringing && !it.nextRing.isAfter(dueBy) && lost(it)
+      }
+    if (missed.isNotEmpty()) finish(missed.map { it.id }.toSet(), Outcome.Missed)
+    return missed
   }
 
   private fun accessWithdrawn() {
     exactAlarms.value = false
     state.value.mapTo(restore) { it.id }
+  }
+
+  /** Reports what came due without access and asks Android for a check at each remaining time. */
+  private fun withoutAccess(ringing: Set<String>): List<Alarm> {
+    accessWithdrawn()
+    skipPassed()
+    val missed = missDue(ringing, now()) { true }
+    for (alarm in state.value) {
+      if (!alarm.enabled) continue
+      try {
+        scheduler.scheduleDueCheck(alarm)
+      } catch (failure: Exception) {
+        logRegistrationFailure(failure)
+      }
+    }
+    return missed
   }
 
   /**
@@ -165,9 +212,9 @@ class Alarms internal constructor(
     val missed = state.value.filter { it.enabled && !it.nextRing.isAfter(now()) }
     if (missed.isNotEmpty()) finish(missed.map { it.id }.toSet(), Outcome.Missed)
     state.value.mapTo(restore) { it.id }
-    refreshExactAlarmAccess()
+    val missedSince = refreshExactAlarmAccess()
     state.value.filter { !it.enabled }.forEach(::expectSkip)
-    return missed
+    return missed + missedSince
   }
 
   fun save(scheduledAt: Instant, label: String? = null): SaveResult =
@@ -758,6 +805,9 @@ class Alarms internal constructor(
     val LIST_ORDER = compareBy<Alarm>({ !it.enabled }, { it.nextRing })
     val SNOOZE: Duration = Duration.ofMinutes(10)
     val KEEP_RECENT: Duration = Duration.ofDays(7)
+
+    /** How long Android may take to deliver a ring that is due. Overdue beyond this, it was lost. */
+    val IN_FLIGHT: Duration = Duration.ofMinutes(1)
   }
 }
 

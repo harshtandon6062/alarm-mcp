@@ -249,3 +249,10 @@ export async function clientRegistrationLifetime(clientId) {
   const client = await kv.get("client:" + clientId, "json");
   return client.registrationExpiresAt - client.registrationDate;
 }
+
+/** How many OAuth grants are stored for this installation. */
+export async function storedGrants(installation) {
+  const kv = await server.getKVNamespace("OAUTH_KV");
+  const { keys } = await kv.list({ prefix: "grant:" + installation + ":" });
+  return keys.length;
+}

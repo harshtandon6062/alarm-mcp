@@ -38,8 +38,8 @@ confirmed alarm each reach Android once and retain their own receipts.
 `alarm.SnoozeTest` checks that returned access restores a snoozed alarm once at its snoozed
 time, that one failed restore leaves the others scheduled, and that an alarm that came due
 without access is not registered late. `ExactAlarmAccessTest` repeats the snooze check with
-Android's own schedule. An alarm that came due without access stays in the list for now.
-#11 did not change this. Whether it should move to Recent as Missed is still open.
+Android's own schedule. An alarm that came due without access moves to Recent as Missed
+(#40); see "Alarms missed without exact alarm access (#40)" below.
 
 | Behaviour | Test method |
 | --- | --- |
@@ -49,6 +49,8 @@ Android's own schedule. An alarm that came due without access stays in the list 
 | Show the banner while a saved alarm cannot ring, and clear it once fixed | `ExactAlarmAccessTest#aBannerOffersTheFixWhileASavedAlarmCannotRing` |
 | Restore saved, snoozed and assistant alarms once when access returns | `ExactAlarmAccessTest#allowingExactAlarmsAgainWithTheAppClosedRestoresASavedAlarmOnce`, `ExactAlarmAccessTest#aSnoozedAlarmIsRestoredAtItsSnoozedTimeOnce`, `AssistantAlarmAccessTest` |
 | Never ring late for an alarm that came due without access | `ExactAlarmAccessTest#anAlarmThatCameDueWithoutAccessDoesNotRingLate` |
+| Report an alarm that came due without access as missed, with the fix, without opening the app | `ExactAlarmAccessTest#anAlarmThatComesDueWithoutAccessIsReportedMissedWithTheFix` |
+| Withdrawing access while an alarm rings reports it missed and does not crash | `ExactAlarmAccessTest#withdrawingAccessWhileAnAlarmRingsReportsItMissedWithoutACrash` |
 | Say an edit was not saved without access, keep what was typed, and save it after the fix | `ExactAlarmAccessTest#anEditWithoutAccessIsKeptUntilThePersonAllowsItAndSavesAgain` |
 | Copy controls, countdown, expiry, regeneration, Allow, Cancel and lost replies | `PairingScreenTest` |
 
@@ -293,6 +295,40 @@ On 18 December 2026 on a disposable cloud machine with JDK 17 and Android SDK 36
 - On the GitHub-hosted API 36 emulator, all three `RecentAlarmsTest` methods failed before the screen existed, because there was no Recent section ([run 50221236703](https://github.com/harshtandon6062/alarm-mcp/actions/runs/50221236703)). With the screen built, the collapsed section test passed and both reuse tests failed because they looked for the typed hour field while the editor showed the dial. After the tests switched to typing, as `CreateAndEditAlarmTest` does, all three passed ([run 50224107170](https://github.com/harshtandon6062/alarm-mcp/actions/runs/50224107170)).
 
 Not tested: an alarm withdrawn by an assistant, because cancellation (#16) is not integrated yet. It should never appear in Recent. Also not tested: a physical phone.
+
+## Alarms missed without exact alarm access (#40)
+
+Harsh decided on 18 December 2026 (decision A, [ADR 0009](../docs/adr/0009-missed-without-exact-alarm-access.md)) that an alarm that comes due while
+exact alarm access is off never rings late. It moves to Recent as Missed and the missed-alarm
+notification says Android was not allowing exact alarms, with an **Allow exact alarms** button.
+
+- Withdrawing access drops the exact ring and stops the app, so every alarm also has a silent
+  inexact check at its time (RTC, up to ten minutes late), which Android keeps without access.
+  Without access it reports the alarm missed; with access it does nothing, because the ring
+  itself is on its way.
+- Opening the app, the grant broadcast and a restart report what came due meanwhile. With access,
+  an alarm is reported only when it is over a minute overdue and not ringing, so a ring Android is
+  delivering is left alone.
+- A ring that Android repeats after restarting the app resumes only while access remains. Without
+  access it is reported missed and the service stops before any foreground start, so nothing
+  crashes. A ring delivered just as access is withdrawn is reported the same way.
+- Android repeats a stopped service's request only after twice the time it has held it, so a
+  ringing alarm renews its request every five seconds. The notice then comes within about a
+  minute however long the alarm had rung.
+- A phone restart keeps the #11 behaviour; its notices add the explanation when access is off.
+  Direct Boot is a separate, undecided question.
+
+| Behaviour | Test method |
+| --- | --- |
+| Miss, never ring late, an alarm that came due without access, and restore the rest | `alarm.MissedWithoutAccessTest#anAlarmThatComesDueWithoutAccessIsMissedAndNeverRingsLate` |
+| Register a silent check for each future alarm while access is off | `alarm.MissedWithoutAccessTest#withoutAccessEachFutureAlarmGetsACheckAtItsTime` |
+| Report as missed what came due before access returned | `alarm.MissedWithoutAccessTest#accessReturnedAfterAnAlarmCameDueReportsItMissedInsteadOfRingingIt` |
+| Leave a ring that Android is about to deliver | `alarm.MissedWithoutAccessTest#aRingThatAndroidIsAboutToDeliverIsLeftToRing` |
+| Keep ringing after a process restart while access remains | `alarm.MissedWithoutAccessTest#anAlarmStillRingingAfterTheAppRestartsKeepsRingingWhileAccessRemains` |
+| Skip silently an alarm that was off | `alarm.MissedWithoutAccessTest#anAlarmThatWasOffWhenItCameDueWithoutAccessIsSkippedSilently` |
+| Notice with the fix, app closed, Android's own schedule | `ExactAlarmAccessTest#anAlarmThatComesDueWithoutAccessIsReportedMissedWithTheFix` |
+| Access withdrawn while ringing: missed, no crash | `ExactAlarmAccessTest#withdrawingAccessWhileAnAlarmRingsReportsItMissedWithoutACrash` |
+| Access withdrawn 40 s into a ring: notice within a minute | `ExactAlarmAccessTest#withdrawingAccessLongAfterAnAlarmStartedRingingStillReportsItMissedPromptly` |
 
 ## Remote alarms
 
@@ -624,3 +660,32 @@ The alarm list and the ringing screen collect app state through `collectOnMainTh
 The `RingingTest` miss is not caused by this change. Under the test rule, the alarm screen only draws new frames while the test calls the Compose rule, and the ringing tests wait with UiAutomator. When Android delivers two alarms due together a moment apart, the screen opens with one and never shows the other. #61 tracks that test-only problem.
 
 The debug, instrumentation and `devicetest` APKs built with JDK 17, the unit tests passed and `lintDebug` reported 0 errors. `PairingScreen` still finishes its requests after `withContext(Dispatchers.IO)`, which under the test rule can also resume off the main thread. It has not failed, and this change leaves it as it is.
+
+## Disconnecting one assistant (#20)
+
+Once any assistant is connected, the top bar shows **Assistants** instead of **Connect assistant**. The screen lists each assistant with its name and the date it was allowed, a **Disconnect** action and a way to connect another one. Last activity is left for #23.
+
+Disconnect asks first and explains what survives: the assistant can no longer view or change alarms, its requests that have not reached the phone are discarded, alarms already on the phone stay, other assistants stay connected, a change it asked for may already have taken effect, and using it again needs a new code.
+
+- The phone saves the disconnection in `revoking-<origin>` in no-backup storage and only then removes the approval, so the grant is blocked at once, even after a crash. Commands for it are ignored even if a fetch returns them.
+- It then posts `/phone/revoke`. If the Worker cannot be reached, the assistant stays listed as **Disconnect pending** with a warning that the server may still allow access, and a network-constrained `RevocationWorker` keeps trying with growing gaps.
+- Every fetch sends waiting disconnections first and fetches nothing if one cannot be sent. A refusal from the Worker is final and the grant stays blocked.
+- Approvals now store the assistant's name. Older approvals have none and show as Claude, the only assistant the Worker has named so far.
+
+| Check | Where |
+| --- | --- |
+| Name and connection date for each assistant | `DisconnectTest#listsEachAssistantWithItsNameAndConnectionDate` (JVM) |
+| Only the chosen assistant is revoked and blocked | `DisconnectTest#disconnectingOnlineRevokesOnlyThatAssistant` |
+| Offline: blocked at once, also after a restart, and shown as pending | `DisconnectTest#disconnectingOfflineBlocksAtOnceAndShowsItAsPending` |
+| The revocation goes before the next fetch and is sent once | `DisconnectTest#reconnectingSendsTheRevocationBeforeFetchingWork` |
+| No fetch while the revocation cannot be sent | `DisconnectTest#noWorkIsFetchedWhileTheRevocationCannotBeSent` |
+| Disconnecting the last assistant offline still reaches the Worker | `DisconnectTest#disconnectingTheLastAssistantOfflineStillSendsTheRevocation` |
+| A refused revocation is not retried and the grant stays blocked | `DisconnectTest#aRefusedRevocationIsNotRetriedAndTheAssistantStaysBlocked` |
+| Pairing again never unblocks the old grant | `DisconnectTest#pairingAgainMakesANewGrantAndLeavesTheOldOneBlocked` |
+| A disconnection cut short by a crash is finished later | `DisconnectTest#anInterruptedDisconnectionIsFinishedLater` |
+| The list, its dates and Connect another assistant | `AssistantsTest#showsEachAssistantWithItsConnectionDateAndADisconnectAction` |
+| The confirmation and what it says survives | `AssistantsTest#confirmsAndExplainsWhatSurvivesBeforeDisconnecting` |
+| Disconnect pending and its warning | `AssistantsTest#aPendingDisconnectionWarnsThatTheServerMayStillAllowAccess` |
+| No assistants | `AssistantsTest#withNoAssistantsOffersToConnectOne` |
+
+Not tested: a physical phone, and the whole flow on an emulator against the local Worker.

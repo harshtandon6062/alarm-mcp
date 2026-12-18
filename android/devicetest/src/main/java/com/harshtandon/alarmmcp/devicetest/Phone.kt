@@ -56,6 +56,15 @@ internal class Phone {
 
   fun shows(text: String): Boolean = device.hasObject(By.textContains(text))
 
+  fun waitFor(text: String, withinMillis: Long): Boolean =
+    device.wait(Until.hasObject(By.textContains(text)), withinMillis) ?: false
+
+  /** Whether one of Agent Alarm's notifications has a button named [action], even if collapsed. */
+  fun notificationOffers(action: String): Boolean =
+    shell("dumpsys notification --noredact")
+      .split("NotificationRecord(")
+      .any { record -> "pkg=$APP" in record && "\"$action\"" in record }
+
   fun tap(label: String) {
     val target = By.text(label)
     checkNotNull(device.wait(Until.findObject(target), TIMEOUT)) { "No “$label”" }.click()

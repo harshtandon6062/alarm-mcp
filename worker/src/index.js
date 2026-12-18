@@ -1,6 +1,6 @@
 export { Commands } from "./commands.js";
 import { mcp } from "./mcp.js";
-import OAuthProvider from "@cloudflare/workers-oauth-provider";
+import OAuthProvider, { OAuthError } from "@cloudflare/workers-oauth-provider";
 import { connection } from "./connection.js";
 export { Pairing } from "./pairing.js";
 
@@ -20,6 +20,16 @@ async function boundedRequest(request) {
 }
 
 const refreshLifetime = 90 * 24 * 60 * 60;
+// A grant the phone disconnected gets no new tokens. Answering invalid_grant
+// also removes the stored grant.
+async function tokenExchangeCallback({ props, env }) {
+  if (
+    await env.COMMANDS.getByName(props.installation_id).revoked(props.grant_id)
+  )
+    throw new OAuthError("invalid_grant", {
+      description: "The phone disconnected this assistant",
+    });
+}
 const missing = { fetch: () => new Response(null, { status: 404 }) };
 export default {
   async fetch(request, env, ctx) {
@@ -31,6 +41,7 @@ export default {
       apiRoute: "/mcp",
       apiHandler: mcp,
       defaultHandler: connection,
+      tokenExchangeCallback,
       clientIdMetadataDocumentEnabled: false,
       authorizeEndpoint: "/authorize",
       tokenEndpoint: "/token",

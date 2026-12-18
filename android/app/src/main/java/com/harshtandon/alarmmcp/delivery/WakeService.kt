@@ -31,8 +31,10 @@ class RestartReceiver : BroadcastReceiver() {
   override fun onReceive(context: Context, intent: Intent) {
     if (intent.action != Intent.ACTION_BOOT_COMPLETED) return
     try {
-      (context.applicationContext as AgentAlarmApplication).alarms.recoverAfterReboot()
-        .forEach { notifyMissedAlarm(context, it) }
+      val alarms = (context.applicationContext as AgentAlarmApplication).alarms
+      val missed = alarms.recoverAfterReboot()
+      val withoutAccess = !alarms.canScheduleExactAlarms.value
+      missed.forEach { notifyMissedAlarm(context, it, withoutAccess) }
     } finally {
       fetchCommands(context)
     }

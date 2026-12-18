@@ -8,6 +8,6 @@ export class Commands extends LiveCommands {
       this.ctx.storage.kv.put("failed-approval", true);
       throw new Error("Grant storage unavailable");
     }
-    super.approve(id);
+    return super.approve(id);
   }
 }
