@@ -184,6 +184,37 @@ const alarmFields = {
   metadata: optional((value) => isMetadata(value, Infinity)),
 };
 
+// How an alarm an assistant created ended, as the phone reports it with its list
+// (#29). Only its creating grant may read it, and only until seven days after
+// the alarm was due to ring.
+const OUTCOMES = new Set([
+  "deleted",
+  "dismissed",
+  "missed",
+  "skipped",
+  "cancelled",
+]);
+const KEEP_OUTCOME_MS = 7 * 24 * 60 * 60 * 1000;
+const outcomeFields = {
+  alarm_id: isText,
+  created_by: isText,
+  scheduled_at: isInstant,
+  outcome: (value) => OUTCOMES.has(value),
+  outcome_at: isInstant,
+  external_source: optional(isReference),
+  external_id: optional(isReference),
+};
+// What the creating assistant reads. The due time and author stay here.
+const SHARED_OUTCOME = [
+  "alarm_id",
+  "external_source",
+  "external_id",
+  "outcome",
+  "outcome_at",
+];
+const outcomeEnds = ({ scheduled_at }) =>
+  Date.parse(scheduled_at) + KEEP_OUTCOME_MS;
+
 // Custom metadata cannot pose as a field Agent Alarm or the tools define.
 const reserved = new Set([
   ...Object.keys(alarmFields),
@@ -343,6 +374,8 @@ export class Commands extends DurableObject {
   revoke(id) {
     this.sql.exec("INSERT OR IGNORE INTO revoked VALUES (?)", id);
     this.sql.exec("DELETE FROM grants WHERE id=?", id);
+    // Its alarms' outcomes go with it (#29).
+    this.keepOutcomes();
     this.planWakeUp();
   }
   authorized() {
@@ -378,9 +411,13 @@ export class Commands extends DurableObject {
     );
   }
   planWakeUp() {
-    const at = this.wakeUpAt();
-    if (at === null) this.ctx.storage.deleteAlarm();
-    else this.ctx.storage.setAlarm(at);
+    // Outcome records also go on time while nobody calls (#29).
+    const at = [
+      this.wakeUpAt(),
+      ...(this.ctx.storage.kv.get("outcomes") ?? []).map(outcomeEnds),
+    ].filter((time) => time !== null);
+    if (!at.length) this.ctx.storage.deleteAlarm();
+    else this.ctx.storage.setAlarm(Math.min(...at));
   }
   countWakeUp() {
     const { kv } = this.ctx.storage;
@@ -389,6 +426,12 @@ export class Commands extends DurableObject {
     this.planWakeUp();
   }
   async alarm() {
+    if (
+      (this.ctx.storage.kv.get("outcomes") ?? []).some(
+        (record) => outcomeEnds(record) <= Date.now(),
+      )
+    )
+      this.keepOutcomes();
     const at = this.wakeUpAt();
     if (at === null || at > Date.now()) return this.planWakeUp();
     // Save the next attempt first, so a restart during this one cannot lose it.
@@ -560,7 +603,14 @@ export class Commands extends DurableObject {
         Object.entries(alarmFields).every(([key, valid]) =>
           valid(alarm?.[key]),
         ),
-      )
+      ) ||
+      (data.outcomes !== undefined &&
+        (!Array.isArray(data.outcomes) ||
+          !data.outcomes.every((record) =>
+            Object.entries(outcomeFields).every(([key, valid]) =>
+              valid(record?.[key]),
+            ),
+          )))
     )
       return false;
     const { kv } = this.ctx.storage;
@@ -569,7 +619,8 @@ export class Commands extends DurableObject {
       Number.isSafeInteger(data.as_of) && data.as_of <= now ? data.as_of : 0;
     let saved = kv.get("snapshot");
     const current = saved?.as_of ?? 0;
-    if (!(data.version <= saved?.version))
+    const newer = !(data.version <= saved?.version);
+    if (newer)
       saved = {
         version: data.version,
         synced_at: new Date(now).toISOString(),
@@ -584,12 +635,61 @@ export class Commands extends DurableObject {
     // The saved copy was taken after every lower number, so it is at least as
     // current as any of them, even one that arrives later.
     kv.put("snapshot", { ...saved, as_of: Math.max(current, as_of) });
+    // A copy taken before a disconnection still carries that grant's records,
+    // so they are dropped again here.
+    if (newer)
+      this.keepOutcomes(
+        (data.outcomes ?? []).map((record) =>
+          Object.fromEntries(
+            Object.keys(outcomeFields)
+              .filter((key) => record[key] !== undefined)
+              .map((key) => [key, record[key]]),
+          ),
+        ),
+      );
     kv.put(
       "unlisted",
       (kv.get("unlisted") ?? []).filter((change) => this.unlisted(change)),
     );
     if (!this.outdated()) this.readers.forEach((done) => done());
     return true;
+  }
+  // Saves the outcome records of grants still paired that are not yet due to
+  // go, and plans when the next one goes.
+  keepOutcomes(records = this.ctx.storage.kv.get("outcomes") ?? []) {
+    const { kv } = this.ctx.storage;
+    const grants = new Set(
+      this.sql
+        .exec("SELECT id FROM grants")
+        .toArray()
+        .map(({ id }) => id),
+    );
+    const now = Date.now();
+    const kept = records.filter(
+      (record) => grants.has(record.created_by) && outcomeEnds(record) > now,
+    );
+    if (kept.length) kv.put("outcomes", kept);
+    else kv.delete("outcomes");
+    this.planWakeUp();
+    return kept;
+  }
+  // The outcomes of alarms this grant created, without anything else about them.
+  outcomesFor(grant_id) {
+    const { kv } = this.ctx.storage;
+    const saved = kv.get("outcomes") ?? [];
+    const records = saved.some((record) => outcomeEnds(record) <= Date.now())
+      ? this.keepOutcomes(saved)
+      : saved;
+    return records
+      .filter((record) => record.created_by === grant_id)
+      .map((record) =>
+        Object.fromEntries(
+          SHARED_OUTCOME.filter((key) => key in record).map((key) => [
+            key,
+            record[key],
+          ]),
+        ),
+      );
   }
   // Whether the saved list may have been taken before this confirmed change.
   unlisted({ alarm_id, revision, at }) {
@@ -664,10 +764,12 @@ export class Commands extends DurableObject {
         synced_at: null,
         warning: "Current alarms are unavailable.",
       };
+    const outcomes = this.outcomesFor(grant.id);
     return {
       alarms: saved.alarms,
       synced_at: saved.synced_at,
       ...(this.outdated() && { warning: "This list may be outdated." }),
+      ...(outcomes.length && { outcomes }),
     };
   }
   result({ outcome, request_id, alarm_id, deadline }) {
