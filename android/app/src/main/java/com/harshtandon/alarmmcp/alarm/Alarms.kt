@@ -197,7 +197,9 @@ class Alarms internal constructor(
       return it
     }
     // A cancellation that overtook this creation stops it for good.
-    if (cancellations.values.any { it.alarmId == request.id }) return null
+    if (cancellations.values.any { it.alarmId == request.id && it.status != Cancellation.Status.NotDelivered }) {
+      return null
+    }
     // An interrupted registration of this request was already the commitment's alarm.
     val existing = if (request.id in registering) null else committed(request)
     if (existing != null) {
@@ -368,6 +370,42 @@ class Alarms internal constructor(
       alarm == null -> registering[request.alarmId]?.let(::abandon)
     }
     return answer
+  }
+
+  /**
+   * Answers the Worker's question, asked after the deadline of a creation it never heard about
+   * (#19): the receipt the phone kept, or, if it never had the request, an answer saying so, which
+   * also refuses any late copy of it for good. Returns null while an interrupted registration means
+   * Android may still ring the alarm.
+   */
+  @Synchronized
+  internal fun reconcileCreation(requestId: String, alarmId: String): Reconciled<Receipt>? {
+    receipts[alarmId]?.let { return if (it.requestId == requestId) Reconciled(it, false) else null }
+    find(alarmId)?.let { alarm ->
+      return if (alarm.requestId == requestId) receiptFor(alarm)?.let { Reconciled(it, false) } else null
+    }
+    if (alarmId in registering) return null
+    val answer = Receipt(requestId, alarmId, appliedAt = null, notDelivered = true)
+    keep(listOf(answer))
+    return Reconciled(answer, firstTime = true)
+  }
+
+  /** As [reconcileCreation], for an update. The phone saves its answer before changing the alarm. */
+  @Synchronized
+  internal fun reconcileUpdate(requestId: String, alarmId: String, sequence: Int): Reconciled<UpdateAnswer> {
+    updates[requestId]?.let { return Reconciled(it, false) }
+    val answer = UpdateAnswer(requestId, alarmId, sequence, UpdateAnswer.Status.NotDelivered, null, now())
+    keep(answer)
+    return Reconciled(answer, firstTime = true)
+  }
+
+  /** As [reconcileCreation], for a cancellation. The phone saves its answer before removing the alarm. */
+  @Synchronized
+  internal fun reconcileCancellation(requestId: String, alarmId: String, sequence: Int): Reconciled<Cancellation> {
+    cancellations[requestId]?.let { return Reconciled(it, false) }
+    val answer = Cancellation(requestId, alarmId, sequence, Cancellation.Status.NotDelivered, null, now())
+    keepCancellation(answer)
+    return Reconciled(answer, firstTime = true)
   }
 
   /** Answers to cancellations that the Worker may not have. */
