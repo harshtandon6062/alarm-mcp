@@ -185,6 +185,15 @@ test("an edit cannot remove the creation's time or move it into the past", async
     }),
     { status: "failed", code: "unknown_request", next_action: "correct_input" },
   );
+  // An alarm still needs its expected revision.
+  assert.deepEqual(
+    await update(other, {
+      idempotency_key: "u4",
+      alarm_id: queued.alarm_id,
+      changes: { label: "Taxi" },
+    }),
+    { status: "failed", code: "invalid_input", next_action: "correct_input" },
+  );
   // Selectors cannot be mixed.
   const mixed = await rpc(other.access_token, "tools/call", {
     name: "update_alarm",

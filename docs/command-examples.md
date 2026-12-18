@@ -85,7 +85,7 @@ For a current alarm, cancel_alarm targets its ID and revision. Confirmation mean
 {"request_id":"r4","alarm_id":"a1","status":"confirmed","revision":4,"next_action":"none"}
 ```
 
-For a separate pending creation r5, use target_request_id instead. A pending update uses the same selector with changes. The two results below are alternative outcomes for cancel_alarm.
+For a separate pending creation r5, use target_request_id instead. The two results below are alternative outcomes for cancel_alarm.
 
 ```json
 {"idempotency_key":"k6","target_request_id":"r5"}
@@ -94,6 +94,19 @@ For a separate pending creation r5, use target_request_id instead. A pending upd
 ```
 
 Only a definitely unsent creation permits immediate withdrawal. Otherwise wait for phone evidence. Preserve each operation's authorization, deadline and outcome when combining edits.
+
+A pending update uses the same selector with changes. While the phone has not fetched r5, the change goes into r5, so the phone sets the alarm once with the latest value of each field, and r7 shares r5's outcome. Its deadline is the earlier of r5's time and any new time. A cancel of r5 then withdraws r7 too. Once r5 may be on the phone, r7 follows it as its own update for revision 1.
+
+```json
+{"idempotency_key":"k7","target_request_id":"r5","changes":{"label":"Taxi"}}
+{"request_id":"r7","alarm_id":"a5","status":"confirmed","revision":1,"target_request_id":"r5","next_action":"none"}
+```
+
+A cancel_alarm withdraws the same assistant's changes to that alarm that the phone has not fetched, with superseded_by naming the cancellation. Another assistant's changes still go to the phone.
+
+```json
+{"request_id":"r8","alarm_id":"a5","status":"withdrawn","superseded_by":"r6","target_request_id":"r5","next_action":"none"}
+```
 
 ## 5. Failures and authorization
 

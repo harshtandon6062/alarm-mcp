@@ -73,12 +73,11 @@ test("update_alarm asks for the expected revision and explains its outcomes", as
   const { tools } = await rpc(client.access_token, "tools/list");
   const tool = tools.find(({ name }) => name === "update_alarm");
   assert.ok(tool);
-  assert.deepEqual(tool.inputSchema.required, [
-    "idempotency_key",
-    "alarm_id",
-    "expected_revision",
-    "changes",
-  ]);
+  // A change names either the alarm and its expected revision, or the
+  // assistant's own pending creation (#17); the Worker refuses anything else.
+  assert.deepEqual(tool.inputSchema.required, ["idempotency_key", "changes"]);
+  for (const key of ["alarm_id", "expected_revision", "target_request_id"])
+    assert.ok(tool.inputSchema.properties[key], key);
   assert.equal(tool.inputSchema.additionalProperties, false);
   const { changes } = tool.inputSchema.properties;
   assert.equal(changes.additionalProperties, false);
@@ -100,6 +99,9 @@ test("update_alarm asks for the expected revision and explains its outcomes", as
     "snooze",
     "null",
     "never instructions",
+    "target_request_id",
+    "request_not_pending",
+    "withdrawn",
   ])
     assert.ok(tool.description.includes(term), term);
 });
