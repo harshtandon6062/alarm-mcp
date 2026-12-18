@@ -162,10 +162,7 @@ class ExactAlarmAccessTest {
 
     // Past the ten minutes Android may wait before a check that needs no exact alarm access.
     phone.atTime(ringsAt + 11 * 60_000) {
-      phone.device.openNotification()
-      assertTrue("No missed alarm notice", phone.waitFor(MISSED, 60_000))
-      assertTrue("The notice does not offer the fix", phone.notificationOffers(ALLOW))
-      phone.device.pressHome()
+      assertMissedNoticeOffersTheFix()
       assertFalse("Rang late", phone.rings(withinMillis = 3_000))
 
       phone.openApp()
@@ -187,10 +184,7 @@ class ExactAlarmAccessTest {
 
       // Android stops the app, then restarts the ringing service and repeats its request.
       phone.denyExactAlarms()
-      phone.device.openNotification()
-      assertTrue("No missed alarm notice", phone.waitFor(MISSED, 60_000))
-      assertTrue("The notice does not offer the fix", phone.notificationOffers(ALLOW))
-      phone.device.pressHome()
+      assertMissedNoticeOffersTheFix()
       assertFalse("Rang again without access", phone.rings(withinMillis = 3_000))
       val crashes = phone.shell("logcat -d -b crash")
       assertFalse("The app crashed: $crashes", Phone.APP in crashes)
@@ -198,6 +192,17 @@ class ExactAlarmAccessTest {
       phone.openApp()
       phone.see("No alarms yet")
       assertFalse("A missed alarm still waits for access", phone.shows(BLOCKED))
+    }
+  }
+
+  /** Checks the missed alarm notice and its fix in the shade, and always closes the shade. */
+  private fun assertMissedNoticeOffersTheFix() {
+    phone.device.openNotification()
+    try {
+      assertTrue("No missed alarm notice", phone.waitFor(MISSED, 60_000))
+      assertTrue("The notice does not offer the fix", phone.notificationOffers(ALLOW))
+    } finally {
+      phone.device.pressHome()
     }
   }
 
