@@ -43,7 +43,10 @@ class Alarms internal constructor(
 
   private val recentState = MutableStateFlow(recentStore.read())
 
-  /** Alarms that ended in the last seven days, latest first. Older ones go when the next one ends. */
+  /**
+   * Alarms that ended in the last seven days, latest first. Older ones go when the app opens, when
+   * another alarm ends and when [dropExpiredRecent] runs.
+   */
   val recent: StateFlow<List<RecentAlarm>> = recentState.asStateFlow()
 
   private val deletedAlarm = MutableStateFlow<Alarm?>(null)
@@ -59,6 +62,7 @@ class Alarms internal constructor(
     contents.saved.mapTo(restore) { it.id }
     contents.registering.associateByTo(registering) { it.id }
     skipPassed()
+    dropExpiredRecent()
     // The app can stop after saving an alarm but before saving its receipt.
     val missing = state.value.filter { it.id !in receipts }.mapNotNull(::receiptFor)
     if (missing.isNotEmpty()) keep(missing)
@@ -418,6 +422,15 @@ class Alarms internal constructor(
   fun skipPassed() {
     val passed = state.value.filter { !it.enabled && !it.nextRing.isAfter(now()) }
     if (passed.isNotEmpty()) finish(passed.map { it.id }.toSet(), Outcome.Skipped)
+  }
+
+  /** Forgets Recent alarms that ended seven or more days ago, here and in storage. */
+  @Synchronized
+  fun dropExpiredRecent() {
+    val kept = recentState.value.filter { it.endedAt.isAfter(now().minus(KEEP_RECENT)) }
+    if (kept.size == recentState.value.size) return
+    recentStore.write(kept)
+    recentState.value = kept
   }
 
   @Synchronized

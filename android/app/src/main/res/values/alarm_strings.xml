@@ -18,4 +18,12 @@
     <string name="turn_on_needs_exact_alarms">This alarm is still off. Android must allow Agent Alarm to set exact alarms.</string>
     <string name="undo_passed">This alarm’s time has passed, so it was not restored.</string>
     <string name="undo_unavailable">This alarm is back but turned off because Android could not schedule it.</string>
+    <string name="recent">Recent</string>
+    <string name="show_recent">Show recent alarms</string>
+    <string name="hide_recent">Hide recent alarms</string>
+    <string name="outcome_completed">Completed</string>
+    <string name="outcome_missed">Missed</string>
+    <string name="outcome_skipped">Skipped</string>
+    <string name="reuse">Reuse</string>
+    <string name="reuse_alarm">Reuse %1$s</string>
 </resources>
