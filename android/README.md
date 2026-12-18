@@ -38,8 +38,8 @@ confirmed alarm each reach Android once and retain their own receipts.
 `alarm.SnoozeTest` checks that returned access restores a snoozed alarm once at its snoozed
 time, that one failed restore leaves the others scheduled, and that an alarm that came due
 without access is not registered late. `ExactAlarmAccessTest` repeats the snooze check with
-Android's own schedule. An alarm that came due without access stays in the list for now.
-#11 did not change this. Whether it should move to Recent as Missed is still open.
+Android's own schedule. An alarm that came due without access moves to Recent as Missed
+(#40); see "Alarms missed without exact alarm access (#40)" below.
 
 | Behaviour | Test method |
 | --- | --- |
@@ -49,6 +49,8 @@ Android's own schedule. An alarm that came due without access stays in the list 
 | Show the banner while a saved alarm cannot ring, and clear it once fixed | `ExactAlarmAccessTest#aBannerOffersTheFixWhileASavedAlarmCannotRing` |
 | Restore saved, snoozed and assistant alarms once when access returns | `ExactAlarmAccessTest#allowingExactAlarmsAgainWithTheAppClosedRestoresASavedAlarmOnce`, `ExactAlarmAccessTest#aSnoozedAlarmIsRestoredAtItsSnoozedTimeOnce`, `AssistantAlarmAccessTest` |
 | Never ring late for an alarm that came due without access | `ExactAlarmAccessTest#anAlarmThatCameDueWithoutAccessDoesNotRingLate` |
+| Report an alarm that came due without access as missed, with the fix, without opening the app | `ExactAlarmAccessTest#anAlarmThatComesDueWithoutAccessIsReportedMissedWithTheFix` |
+| Withdrawing access while an alarm rings reports it missed and does not crash | `ExactAlarmAccessTest#withdrawingAccessWhileAnAlarmRingsReportsItMissedWithoutACrash` |
 | Say an edit was not saved without access, keep what was typed, and save it after the fix | `ExactAlarmAccessTest#anEditWithoutAccessIsKeptUntilThePersonAllowsItAndSavesAgain` |
 | Copy controls, countdown, expiry, regeneration, Allow, Cancel and lost replies | `PairingScreenTest` |
 
@@ -263,6 +265,36 @@ On 18 December 2026 on a disposable cloud machine with JDK 17 and Android SDK 36
 The full emulator run is recorded on #11.
 
 Not tested: a physical phone, an alarm due between the restart and the first unlock (Android tells apps only after unlock, and the alarms are kept in storage that opens only then), and a phone that stays off for hours.
+
+## Alarms missed without exact alarm access (#40)
+
+Harsh decided on 18 December 2026 (decision A, ADR 0007) that an alarm that comes due while
+exact alarm access is off never rings late. It moves to Recent as Missed and the missed-alarm
+notification says Android was not allowing exact alarms, with an **Allow exact alarms** button.
+
+- Withdrawing access drops the exact ring and stops the app, so every alarm also has a silent
+  inexact check at its time (RTC, up to ten minutes late), which Android keeps without access.
+  Without access it reports the alarm missed; with access it does nothing, because the ring
+  itself is on its way.
+- Opening the app, the grant broadcast and a restart report what came due meanwhile. With access,
+  an alarm is reported only when it is over a minute overdue and not ringing, so a ring Android is
+  delivering is left alone.
+- A ring that Android repeats after restarting the app resumes only while access remains. Without
+  access it is reported missed and the service stops before any foreground start, so nothing
+  crashes. A ring delivered just as access is withdrawn is reported the same way.
+- A phone restart keeps the #11 behaviour; its notices add the explanation when access is off.
+  Direct Boot is a separate, undecided question.
+
+| Behaviour | Test method |
+| --- | --- |
+| Miss, never ring late, an alarm that came due without access, and restore the rest | `alarm.MissedWithoutAccessTest#anAlarmThatComesDueWithoutAccessIsMissedAndNeverRingsLate` |
+| Register a silent check for each future alarm while access is off | `alarm.MissedWithoutAccessTest#withoutAccessEachFutureAlarmGetsACheckAtItsTime` |
+| Report as missed what came due before access returned | `alarm.MissedWithoutAccessTest#accessReturnedAfterAnAlarmCameDueReportsItMissedInsteadOfRingingIt` |
+| Leave a ring that Android is about to deliver | `alarm.MissedWithoutAccessTest#aRingThatAndroidIsAboutToDeliverIsLeftToRing` |
+| Keep ringing after a process restart while access remains | `alarm.MissedWithoutAccessTest#anAlarmStillRingingAfterTheAppRestartsKeepsRingingWhileAccessRemains` |
+| Skip silently an alarm that was off | `alarm.MissedWithoutAccessTest#anAlarmThatWasOffWhenItCameDueWithoutAccessIsSkippedSilently` |
+| Notice with the fix, app closed, Android's own schedule | `ExactAlarmAccessTest#anAlarmThatComesDueWithoutAccessIsReportedMissedWithTheFix` |
+| Access withdrawn while ringing: missed, no crash | `ExactAlarmAccessTest#withdrawingAccessWhileAnAlarmRingsReportsItMissedWithoutACrash` |
 
 ## Remote alarms
 

@@ -32,6 +32,7 @@ import com.harshtandon.alarmmcp.pairing.PairingClient
 import com.harshtandon.alarmmcp.pairing.PairingScreen
 import com.harshtandon.alarmmcp.ringing.RingingActivity
 import com.harshtandon.alarmmcp.ringing.RingingService
+import com.harshtandon.alarmmcp.ringing.reportMissedAlarms
 import com.harshtandon.alarmmcp.ui.AlarmEditor
 import com.harshtandon.alarmmcp.ui.AlarmListScreen
 import com.harshtandon.alarmmcp.ui.Notice
@@ -75,7 +76,7 @@ class MainActivity : ComponentActivity() {
         val clock by rememberPhoneClock()
         LaunchedEffect(clock) { alarms.skipPassed() }
         LifecycleResumeEffect(Unit) {
-          alarms.refreshExactAlarmAccess()
+          reportMissedAlarms(this@MainActivity, alarms)
           fetchCommands(this@MainActivity, register = true)
           onPauseOrDispose {}
         }

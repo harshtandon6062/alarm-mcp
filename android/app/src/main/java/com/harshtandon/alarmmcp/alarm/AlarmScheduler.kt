@@ -4,10 +4,12 @@ import android.app.AlarmManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.util.Log
 import androidx.core.app.AlarmManagerCompat
 import androidx.core.net.toUri
 import com.harshtandon.alarmmcp.MainActivity
 import com.harshtandon.alarmmcp.ringing.AlarmReceiver
+import com.harshtandon.alarmmcp.ringing.DueCheckReceiver
 
 internal interface AlarmScheduler {
   fun canScheduleExactAlarms(): Boolean
@@ -17,7 +19,10 @@ internal interface AlarmScheduler {
   /** Replaces a disabled alarm's ring with a silent broadcast soon after its time. */
   fun scheduleSkip(alarm: Alarm)
 
-  /** A silent broadcast soon after an alarm's time, which needs no exact alarm access. */
+  /**
+   * A silent broadcast soon after an alarm's time, which Android delivers even without exact alarm
+   * access. If access is gone by then, the alarm is reported missed instead of waiting silently.
+   */
   fun scheduleDueCheck(alarm: Alarm) {}
 
   fun cancel(id: String)
@@ -41,6 +46,21 @@ internal class AndroidAlarmScheduler(private val context: Context) : AlarmSchedu
       AlarmManager.AlarmClockInfo(alarm.nextRing.toEpochMilli(), showIntent),
       ringIntent(alarm.id),
     )
+    // Withdrawing access drops the ring but not this check. The ring must never wait for it.
+    try {
+      scheduleDueCheck(alarm)
+    } catch (failure: Exception) {
+      Log.e("AgentAlarm", "Due check registration failed (${failure.javaClass.simpleName})")
+    }
+  }
+
+  override fun scheduleDueCheck(alarm: Alarm) {
+    alarmManager.setWindow(
+      AlarmManager.RTC,
+      alarm.nextRing.toEpochMilli(),
+      SKIP_WINDOW_MILLIS,
+      dueCheckIntent(alarm.id),
+    )
   }
 
   override fun scheduleSkip(alarm: Alarm) {
@@ -54,7 +74,10 @@ internal class AndroidAlarmScheduler(private val context: Context) : AlarmSchedu
     )
   }
 
-  override fun cancel(id: String) = alarmManager.cancel(ringIntent(id))
+  override fun cancel(id: String) {
+    alarmManager.cancel(ringIntent(id))
+    alarmManager.cancel(dueCheckIntent(id))
+  }
 
   private fun ringIntent(alarmId: String): PendingIntent =
     PendingIntent.getBroadcast(
@@ -63,6 +86,14 @@ internal class AndroidAlarmScheduler(private val context: Context) : AlarmSchedu
       Intent(context, AlarmReceiver::class.java)
         .setData("agentalarm://alarm/$alarmId".toUri())
         .putExtra(AlarmReceiver.EXTRA_ALARM_ID, alarmId),
+      PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+    )
+
+  private fun dueCheckIntent(alarmId: String): PendingIntent =
+    PendingIntent.getBroadcast(
+      context,
+      0,
+      Intent(context, DueCheckReceiver::class.java).setData("agentalarm://check/$alarmId".toUri()),
       PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
 

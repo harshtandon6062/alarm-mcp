@@ -13,7 +13,11 @@ class AlarmReceiver internal constructor(private val load: (Context) -> Alarms) 
   override fun onReceive(context: Context, intent: Intent) {
     val alarmId = intent.getStringExtra(EXTRA_ALARM_ID) ?: return
     val alarms = load(context)
-    alarms.receive(alarmId)?.let { RingingService.ring(context, it) }
+    val alarm = alarms.receive(alarmId) ?: return
+    // Android may deliver a ring just as access is withdrawn. Ringing then would crash, and
+    // ringing later would be wrong, so the alarm is reported missed instead.
+    if (alarms.hasExactAlarmAccess()) RingingService.ring(context, alarm)
+    else reportMissedAlarms(context, alarms)
   }
 
   companion object {
