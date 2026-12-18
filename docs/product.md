@@ -119,7 +119,7 @@ When multiple alarms ring at the same instant, play one ringtone and show every 
 
 After reboot, reschedule future enabled alarms. For alarms missed while the phone was off, post a missed-alarm notification without ringing late.
 
-Use the default alarm ringtone and vibration. Show the time, label, snooze and dismiss controls. Each snooze postpones ringing by ten minutes, with no limit on snoozes. Snoozing keeps the alarm active and visible. Dismissal moves it to Recent. After ten minutes of unattended ringing, stop, move the alarm to Recent and post a missed-alarm notification.
+Use the default alarm ringtone and vibration. When the phone has no default sound to play, as on a new phone before it has scanned its own sounds, play the app's own beeps instead so the alarm is never silent. Show the time, label, snooze and dismiss controls. Each snooze postpones ringing by ten minutes, with no limit on snoozes. Snoozing keeps the alarm active and visible. Dismissal moves it to Recent. After ten minutes of unattended ringing, stop, move the alarm to Recent and post a missed-alarm notification.
 
 ## Delivery and validation
 
