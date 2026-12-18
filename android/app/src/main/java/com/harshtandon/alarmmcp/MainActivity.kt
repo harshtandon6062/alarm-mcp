@@ -19,7 +19,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleResumeEffect
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.harshtandon.alarmmcp.access.AccessGuide
@@ -35,6 +34,7 @@ import com.harshtandon.alarmmcp.ringing.RingingService
 import com.harshtandon.alarmmcp.ui.AlarmEditor
 import com.harshtandon.alarmmcp.ui.AlarmListScreen
 import com.harshtandon.alarmmcp.ui.Notice
+import com.harshtandon.alarmmcp.ui.collectOnMainThread
 import com.harshtandon.alarmmcp.ui.rememberPhoneClock
 import com.harshtandon.alarmmcp.ui.theme.AgentAlarmTheme
 import com.harshtandon.alarmmcp.ui.timeUntil
@@ -51,15 +51,15 @@ class MainActivity : ComponentActivity() {
     showRingingScreenWhileAlarmRings()
     setContent {
       AgentAlarmTheme {
-        val current by alarms.current.collectAsStateWithLifecycle()
+        val current by alarms.current.collectOnMainThread()
         var editing by rememberSaveable { mutableStateOf(false) }
         var guidingAfterSave by rememberSaveable { mutableStateOf(false) }
         var editingId by rememberSaveable { mutableStateOf<String?>(null) }
         var reusingId by rememberSaveable { mutableStateOf<String?>(null) }
-        val recent by alarms.recent.collectAsStateWithLifecycle()
+        val recent by alarms.recent.collectOnMainThread()
         var saved by remember { mutableStateOf<Alarm?>(null) }
         var problem by remember { mutableStateOf<SaveResult?>(null) }
-        val deleted by alarms.deleted.collectAsStateWithLifecycle()
+        val deleted by alarms.deleted.collectOnMainThread()
         var notice by remember { mutableStateOf<Notice?>(null) }
         fun say(text: Int, action: Int? = null, onAction: () -> Unit = {}) {
           notice =
@@ -73,7 +73,7 @@ class MainActivity : ComponentActivity() {
           notice = null
           alarms.delete(id)
         }
-        val exactAlarmsAllowed by alarms.canScheduleExactAlarms.collectAsStateWithLifecycle()
+        val exactAlarmsAllowed by alarms.canScheduleExactAlarms.collectOnMainThread()
         val clock by rememberPhoneClock()
         LaunchedEffect(clock) {
           alarms.skipPassed()

@@ -35,10 +35,10 @@ import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import com.harshtandon.alarmmcp.R
 import com.harshtandon.alarmmcp.alarm.Alarm
+import com.harshtandon.alarmmcp.ui.collectOnMainThread
 import com.harshtandon.alarmmcp.ui.theme.AgentAlarmTheme
 import java.util.Date
 import kotlinx.coroutines.delay
@@ -62,7 +62,7 @@ class RingingActivity : ComponentActivity() {
     window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     setContent {
       AgentAlarmTheme(dark = true) {
-        val ringing by RingingService.ringing.collectAsStateWithLifecycle()
+        val ringing by RingingService.ringing.collectOnMainThread()
         // Keep the last alarms on screen while it closes.
         var shown by remember { mutableStateOf(ringing) }
         if (ringing.isNotEmpty()) shown = ringing
