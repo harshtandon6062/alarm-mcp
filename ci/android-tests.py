@@ -122,7 +122,7 @@ def run_case(name, method, zone):
     try:
         output = adb('shell', 'am', 'instrument', '-w', '-r', *options, '-e', 'class',
                      PKG + '.' + key, runner + '/androidx.test.runner.AndroidJUnitRunner',
-                     timeout=780 if unattended else 240)
+                     timeout=780 if unattended or name == REBOOT else 240)
     finally:
         if unattended:
             # Android's own record of the sound, so the ten minutes need not be read from the test.

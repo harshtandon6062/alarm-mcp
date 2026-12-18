@@ -1,5 +1,6 @@
 package com.harshtandon.alarmmcp.devicetest
 
+import android.os.SystemClock
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.uiautomator.By
 import org.junit.Assert.assertEquals
@@ -19,6 +20,12 @@ class RestartRecoveryTest {
   @Test
   fun afterARestartOnlyFutureRingsReturnAndMissedAlarmsOnlyNotify() {
     // Checked before the app opens, because opening it also gives Android the alarms back.
+    // Android tells apps one after another that it has started, which takes minutes on this emulator.
+    val deadline = SystemClock.elapsedRealtime() + 5 * 60_000
+    while (phone.receiverAlarms("RTC_WAKEUP") < 2 || phone.receiverAlarms("RTC") < 1) {
+      if (SystemClock.elapsedRealtime() > deadline) break
+      SystemClock.sleep(1_000)
+    }
     val now = System.currentTimeMillis()
     val tags = phone.alarmTags()
     assertEquals("Rings for Wake up and the snoozed Coffee in $tags", 2, phone.receiverAlarms("RTC_WAKEUP"))
