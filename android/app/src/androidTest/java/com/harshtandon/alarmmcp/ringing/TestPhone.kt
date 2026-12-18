@@ -69,6 +69,23 @@ class TestPhone(private val context: Context) {
     shell("locksettings clear --old $PIN")
   }
 
+  /**
+   * Runs [block] on a phone with no default alarm, ringtone or notification sound, as on a new
+   * phone before it has scanned its own sounds (#66), then puts back the defaults it had.
+   */
+  fun withoutDefaultSounds(block: () -> Unit) {
+    val saved = DEFAULT_SOUNDS.associateWith { shell("settings get system $it").trim() }
+    try {
+      DEFAULT_SOUNDS.forEach { shell("settings delete system $it") }
+      block()
+    } finally {
+      // A sound the phone chose while the block ran stays: the phone chooses each one only once.
+      saved
+        .filterValues { it != "null" && it.isNotEmpty() }
+        .forEach { (name, value) -> shell("settings put system $name $value") }
+    }
+  }
+
   /** Moves the phone's clock so a later alarm comes due without waiting for it. */
   fun moveClockTo(time: Instant) {
     shell("settings put global auto_time 0")
@@ -129,5 +146,6 @@ class TestPhone(private val context: Context) {
 
   private companion object {
     const val PIN = "1234"
+    val DEFAULT_SOUNDS = listOf("alarm_alert", "ringtone", "notification_sound")
   }
 }

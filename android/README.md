@@ -103,6 +103,8 @@ Sound and vibration were read from Android's player and vibrator state, not hear
 
 Alarms that ring together share one sound, dark screen and notification. `RingingTest` creates them as assistant requests to check that their receipts never change. It moves the emulator's clock to reach each snooze. The timeout test waits ten real minutes.
 
+A new phone chooses its default alarm, ringtone and notification sounds only after it has scanned its own sounds, which on the hosted emulator takes a minute or two after its first start. Until then Android reports no default sound, so the first alarm used to ring with no sound at all. When no default sound plays, the app now plays its own short beeps (`res/raw/fallback_alarm.wav`, four 880 Hz beeps generated for this app), and logs that it did (#66). `RingingTest#anAlarmRingsAloudBeforeThePhoneHasChosenItsDefaultSounds` removes the three defaults to check this.
+
 When an alarm stops, the app ends the vibration before it releases the sound (#38). After ten minutes of ringing, releasing the sound once took 128 ms on the hosted emulator, and in that gap the phone vibrated with no sound. That is why `RingingTest` twice found vibration after the ten-minute stop.
 
 | Behaviour | Result |

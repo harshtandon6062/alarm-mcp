@@ -139,30 +139,44 @@ class RingingService : Service() {
 
   private fun ringingIds() = ringing.value.map { it.id }.toSet()
 
-  /** Falls back to other default sounds because the person's alarm sound may be missing. */
+  /**
+   * Falls back to other default sounds because the person's alarm sound may be missing, then to
+   * the app's own sound. A new phone has no default sounds until it has scanned them (#66).
+   */
   private fun playAlarmSound(): MediaPlayer? =
     sequenceOf(
         RingtoneManager.TYPE_ALARM,
         RingtoneManager.TYPE_RINGTONE,
         RingtoneManager.TYPE_NOTIFICATION,
       )
-      .firstNotNullOfOrNull(::playDefaultSound)
+      .firstNotNullOfOrNull(::playDefaultSound) ?: playOwnSound()
 
   private fun playDefaultSound(type: Int): MediaPlayer? {
     val uri = RingtoneManager.getActualDefaultRingtoneUri(this, type) ?: return null
+    return play("Default sound of type $type") { setDataSource(this@RingingService, uri) }
+  }
+
+  private fun playOwnSound(): MediaPlayer? {
+    Log.w(TAG, "No default sound plays, so the app's own sound does")
+    return play("The app's own sound") {
+      resources.openRawResourceFd(R.raw.fallback_alarm).use { setDataSource(it) }
+    }
+  }
+
+  private fun play(sound: String, setSource: MediaPlayer.() -> Unit): MediaPlayer? {
     val candidate = MediaPlayer()
     try {
       candidate.setAudioAttributes(ALARM_AUDIO)
       candidate.setWakeMode(this, PowerManager.PARTIAL_WAKE_LOCK)
-      candidate.setDataSource(this, uri)
+      candidate.setSource()
       candidate.isLooping = true
       candidate.prepare()
       candidate.start()
       return candidate
     } catch (error: IOException) {
-      Log.w(TAG, "Default sound of type $type is unavailable", error)
+      Log.w(TAG, "$sound is unavailable", error)
     } catch (error: SecurityException) {
-      Log.w(TAG, "Default sound of type $type is not readable", error)
+      Log.w(TAG, "$sound is not readable", error)
     }
     candidate.release()
     return null
