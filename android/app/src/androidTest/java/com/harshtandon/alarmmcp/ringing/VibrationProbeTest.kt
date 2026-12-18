@@ -33,9 +33,11 @@ class VibrationProbeTest {
     phone.restoreClock()
   }
 
-  @Test fun tenUnattendedProbeA() = probe("A", 570_000)
+  @Test fun tenUnattendedProbeC() = probe("C", 570_000)
 
-  @Test fun tenUnattendedProbeB() = probe("B", 570_000)
+  @Test fun tenUnattendedProbeD() = probe("D", 570_000)
+
+  @Test fun tenUnattendedProbeE() = probe("E", 570_000)
 
   private fun probe(round: String, waitMillis: Long) {
     phone.lock()
