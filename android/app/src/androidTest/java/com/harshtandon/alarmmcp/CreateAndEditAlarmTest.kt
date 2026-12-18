@@ -47,6 +47,11 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TestName
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.assertTextContains
 import org.junit.runner.RunWith
 
 /**
@@ -56,6 +61,7 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class CreateAndEditAlarmTest {
   @get:Rule val composeRule = createAndroidComposeRule<MainActivity>()
+  @get:Rule val testName = TestName()
 
   private val context: Context = InstrumentationRegistry.getInstrumentation().targetContext
   private val alarmManager = context.getSystemService(AlarmManager::class.java)
@@ -70,7 +76,8 @@ class CreateAndEditAlarmTest {
     if (Build.VERSION.SDK_INT >= 33) {
       shell("pm grant ${context.packageName} ${Manifest.permission.POST_NOTIFICATIONS}")
     }
-    setPhoneZone(zoneAtOffset(noonOffset))
+    // PROBE: offset-zero probes swap the zone ID without moving the clock, as at 12:xx UTC.
+    setPhoneZone(if (testName.methodName.startsWith("probeZero")) "Etc/GMT+0" else zoneAtOffset(noonOffset))
   }
 
   @After
@@ -309,6 +316,42 @@ class CreateAndEditAlarmTest {
     composeRule.onNodeWithText("Leave for the airport").assertIsDisplayed()
     assertNextAlarm(LocalDate.now().atTime(19, 25))
   }
+
+  // PROBE ONLY, not for merging: each check is on its own line so a failure's line says which one.
+  private fun recreateProbe() {
+    openNewAlarm()
+    typeTime("7", "25", "PM")
+    labelField().performScrollTo().performTextReplacement("Leave for the airport")
+    composeRule.activityRule.scenario.recreate()
+    composeRule.onNodeWithContentDescription("for hour").assertTextContains("07") // P2 hour kept
+    composeRule.onNodeWithText("Save").assertIsEnabled() // P3 save allowed
+    composeRule.onNodeWithText("Save").assertIsDisplayed() // P4 save visible
+    save()
+    composeRule.onAllNodesWithText("Save").assertCountEquals(0) // P5 editor closed
+    assertNextAlarm(LocalDate.now().atTime(19, 25)) // P6 saved and registered
+    composeRule.onNodeWithText("7:25 PM").assertExists() // P7 listed
+    composeRule.onNodeWithText("7:25 PM").assertIsDisplayed() // P8 shown at once
+  }
+
+  @Test fun probeZero1() = recreateProbe()
+
+  @Test fun probeZero2() = recreateProbe()
+
+  @Test fun probeZero3() = recreateProbe()
+
+  @Test fun probeZero4() = recreateProbe()
+
+  @Test fun probeZero5() = recreateProbe()
+
+  @Test fun probeZero6() = recreateProbe()
+
+  @Test fun probeNoon1() = recreateProbe()
+
+  @Test fun probeNoon2() = recreateProbe()
+
+  @Test fun probeNoon3() = recreateProbe()
+
+  @Test fun probeNoon4() = recreateProbe()
 
   @Test
   fun anAlarmIsStillListedWithItsLabelAfterTheAppRestarts() {
