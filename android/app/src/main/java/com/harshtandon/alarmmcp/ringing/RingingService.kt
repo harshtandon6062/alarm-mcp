@@ -131,9 +131,13 @@ class RingingService : Service() {
   }
 
   private fun silence() {
-    player?.release()
-    player = null
-    vibrator.cancel()
+    endAlarmOutputs(
+      stopVibration = { vibrator.cancel() },
+      stopSound = {
+        player?.release()
+        player = null
+      },
+    )
     timeouts.removeCallbacksAndMessages(null)
     wakeLock.release()
     ringingAlarms.value = emptyList()

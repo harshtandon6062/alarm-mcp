@@ -16,6 +16,7 @@ class Alarms internal constructor(
   private val recentStore: RecentStore,
   private val scheduler: AlarmScheduler,
   private val receiptStore: ReceiptStore,
+  private val cancellationStore: CancellationStore? = null,
   private val now: () -> Instant = Instant::now,
 ) {
   constructor(
@@ -25,6 +26,7 @@ class Alarms internal constructor(
     RecentStore(context.filesDir),
     AndroidAlarmScheduler(context),
     ReceiptStore(context.filesDir),
+    CancellationStore(context.filesDir),
   )
 
   private val state = MutableStateFlow<List<Alarm>>(emptyList())
@@ -55,6 +57,9 @@ class Alarms internal constructor(
   val deleted: StateFlow<Alarm?> = deletedAlarm.asStateFlow()
 
   private val receipts = receiptStore.read().associateByTo(mutableMapOf()) { it.alarmId }
+
+  private val cancellations =
+    (cancellationStore?.read() ?: emptyList()).associateByTo(mutableMapOf()) { it.requestId }
 
   init {
     val contents = store.read()
@@ -192,7 +197,9 @@ class Alarms internal constructor(
 
   /**
    * Applies an assistant's request once. A repeat gets the first receipt, even after the alarm is
-   * gone. Returns null after the deadline or when Android could not register the alarm.
+   * gone. A request whose external reference matches a current alarm, whoever made it and even if
+   * it is off, leaves that alarm unchanged and gets it back, or is answered too late after its time.
+   * Any other request returns null after the deadline or when Android could not register the alarm.
    */
   @Synchronized
   internal fun answer(request: Alarm): Receipt? {
@@ -200,6 +207,21 @@ class Alarms internal constructor(
     receipts[request.id]?.let {
       check(it.requestId == requestId)
       return it
+    }
+    // A cancellation that overtook this creation stops it for good.
+    if (cancellations.values.any { it.alarmId == request.id }) return null
+    // An interrupted registration of this request was already the commitment's alarm.
+    val existing = if (request.id in registering) null else committed(request)
+    if (existing != null) {
+      val answeredAt = now()
+      // Never schedule late. Say so, because the assistant can do nothing more with this request.
+      val receipt =
+        if (request.scheduledAt.isAfter(answeredAt)) {
+          Receipt(requestId, request.id, answeredAt, false, existing.id, existing.revision)
+        } else {
+          Receipt(requestId, request.id, appliedAt = null, tooLate = true)
+        }
+      return receipt.also { keep(listOf(it)) }
     }
     val receipt =
       when (val result = schedule(request)) {
@@ -211,6 +233,9 @@ class Alarms internal constructor(
     return receipt
   }
 
+  /** The current alarm with the same external source and ID as [request], if it has them. */
+  private fun committed(request: Alarm): Alarm? = state.value.firstOrNull { it.sameReferenceAs(request) }
+
   /** Receipts the Worker may not have, including those for alarms that are gone. */
   @Synchronized
   internal fun undelivered(): List<Receipt> = receipts.values.filterNot { it.delivered }
@@ -218,6 +243,88 @@ class Alarms internal constructor(
   @Synchronized
   internal fun markDelivered(receipt: Receipt) {
     if (receipts[receipt.alarmId]?.delivered == false) keep(listOf(receipt.copy(delivered = true)))
+  }
+
+  /**
+   * Removes an assistant's alarm once, if it is unchanged since the assistant read it. A repeat
+   * gets the first answer. Returns null at or after the deadline, which a later snooze cannot
+   * extend, or while the alarm is due to ring.
+   */
+  @Synchronized
+  internal fun cancel(request: CancelRequest): Cancellation? {
+    cancellations[request.requestId]?.let { answered ->
+      // The app can stop after saving the answer but before removing the alarm.
+      if (answered.status == Cancellation.Status.Removed) find(answered.alarmId)?.let(::remove)
+      return answered
+    }
+    if (!now().isBefore(request.deadline)) return null
+    val alarm = find(request.alarmId)
+    if (alarm != null && !alarm.nextRing.isAfter(now())) return null
+    val answer =
+      Cancellation(
+        requestId = request.requestId,
+        alarmId = request.alarmId,
+        sequence = request.sequence,
+        status =
+          when {
+            alarm == null && request.alarmId !in receipts -> Cancellation.Status.Prevented
+            alarm == null -> Cancellation.Status.Absent
+            alarm.revision != request.expectedRevision -> Cancellation.Status.Conflict
+            else -> Cancellation.Status.Removed
+          },
+        revision =
+          when {
+            alarm == null -> null
+            alarm.revision != request.expectedRevision -> alarm.revision
+            else -> alarm.revision + 1
+          },
+        appliedAt = now(),
+      )
+    // Record the answer first, so a creation that arrives later finds it even after a crash.
+    keepCancellation(answer)
+    when {
+      answer.status == Cancellation.Status.Removed -> remove(checkNotNull(alarm))
+      alarm == null -> registering[request.alarmId]?.let(::abandon)
+    }
+    return answer
+  }
+
+  /** Answers to cancellations that the Worker may not have. */
+  @Synchronized
+  internal fun undeliveredCancellations(): List<Cancellation> =
+    cancellations.values.filterNot { it.delivered }
+
+  @Synchronized
+  internal fun markDelivered(cancellation: Cancellation) {
+    if (cancellations[cancellation.requestId]?.delivered == false)
+      keepCancellation(cancellation.copy(delivered = true))
+  }
+
+  private fun keepCancellation(cancellation: Cancellation) {
+    cancellations[cancellation.requestId] = cancellation
+    cancellationStore?.write(cancellations.values)
+  }
+
+  /** Takes an assistant's cancelled alarm off the list. It does not go to Recent. */
+  private fun remove(alarm: Alarm) {
+    update(state.value - alarm)
+    restore.remove(alarm.id)
+    unregister(alarm.id)
+  }
+
+  /** Stops a creation whose registration was interrupted. It was never confirmed. */
+  private fun abandon(alarm: Alarm) {
+    discardRegistration(alarm)
+    unregister(alarm.id)
+  }
+
+  private fun unregister(id: String) {
+    // Once the alarm is gone, receive ignores a ring that is already on its way.
+    try {
+      scheduler.cancel(id)
+    } catch (failure: Exception) {
+      logRegistrationFailure(failure)
+    }
   }
 
   private fun receiptFor(alarm: Alarm): Receipt? =
@@ -388,14 +495,15 @@ class Alarms internal constructor(
   }
 
   /**
-   * Puts the [deleted] alarm back as it was, or returns null if there is none. Once its time has
+   * Puts the [deleted] alarm back as it was, or returns null if there is none. If a newer alarm took
+   * its external reference meanwhile, it returns without that reference. Once its time has
    * passed it stays deleted, or goes to Recent as Skipped if it was off. Without exact alarm access it
    * returns like every other blocked alarm, to be scheduled when access does. If Android refuses it
    * for another reason it returns turned off, because it would not ring.
    */
   @Synchronized
   fun undoDelete(): SaveResult? {
-    val restored = (deletedAlarm.value ?: return null).changedByPerson()
+    val restored = (deletedAlarm.value ?: return null).changedByPerson().withoutTakenReference()
     deletedAlarm.value = null
     if (!restored.enabled) {
       update(state.value + restored)
@@ -419,6 +527,17 @@ class Alarms internal constructor(
   fun forgetDeleted(alarm: Alarm) {
     if (deletedAlarm.value == alarm) deletedAlarm.value = null
   }
+
+  /**
+   * A newer alarm may have taken this alarm's external reference while it was deleted. Only one
+   * current alarm may have a reference, so this one returns without it and keeps everything else.
+   */
+  private fun Alarm.withoutTakenReference(): Alarm =
+    if (state.value.none { it.sameReferenceAs(this) }) this
+    else copy(externalSource = null, externalId = null)
+
+  private fun Alarm.sameReferenceAs(other: Alarm) =
+    externalSource != null && externalSource == other.externalSource && externalId == other.externalId
 
   private fun Alarm.changedByPerson() =
     copy(revision = revision + 1, lastModifiedBy = USER, lastModifiedAt = now())

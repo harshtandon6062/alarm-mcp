@@ -8,7 +8,7 @@ npm test
 npm run test:expiry
 ```
 
-The last command includes a five-minute wall-clock check for unused, pending and approved codes. The tests use local workerd, SQLite and KV. They do not contact Claude. The MCP endpoint supports initialization, set_alarm, and list_alarms for current alarms and request lookup. The delivery tests use an ephemeral signing key and intercept both Google OAuth and FCM locally.
+The last command includes a five-minute wall-clock check for unused, pending and approved codes. The tests use local workerd, SQLite and KV. They do not contact Claude. The MCP endpoint supports initialization, set_alarm, list_alarms for current alarms and request lookup, and cancel_alarm. The delivery tests use an ephemeral signing key and intercept both Google OAuth and FCM locally.
 
 ## Phone smoke test
 
@@ -46,7 +46,7 @@ Use the same origin for the Worker’s `ORIGIN` binding. The committed Wrangler 
 
 ## Remote scheduling
 
-Call `set_alarm` with `idempotency_key`, `date` (YYYY-MM-DD), `time` (HH:mm), an IANA `time_zone` and an optional `label`. Ambiguous and nonexistent local times require correction. External references and metadata are tracked in #14.
+Call `set_alarm` with `idempotency_key`, `date` (YYYY-MM-DD), `time` (HH:mm), an IANA `time_zone` and an optional `label`. Ambiguous and nonexistent local times require correction. An assistant may tie the alarm to a commitment with `external_source` and `external_id`, and add `reference_time`, `offset_minutes` and up to 20 `metadata` pairs. A fresh key for a commitment that already has a current alarm gets status `existing` with that alarm, unchanged. The phone decides, because only it knows whether the alarm still exists. See [command examples](../docs/command-examples.md).
 
 The Worker stores one request per grant and key in the installation's SQLite Durable Object. A high-priority FCM data message carries only a constant sync flag. The phone authenticates with its installation key to register a token, fetch pending commands and acknowledge scheduling. An FCM response cannot confirm an alarm. Without evidence the tool returns queued after about ten seconds. Use the original key for an identical replay. Grant revocation is tracked in #20.
 
@@ -80,6 +80,32 @@ Pair again when upgrading the development scaffold from #3. Earlier approvals la
 Call `list_alarms` with the `request_id` returned by `set_alarm`. The `request` field reports that operation's outcome, including its original revision after confirmation. Unknown IDs and IDs belonging to other grants both return `request.status = "unavailable"`. A confirmed request alone cannot tell you whether the alarm still exists.
 
 The default suite runs a real workerd restart with temporary SQLite and KV storage, discards an MCP response and retries the original key. It also verifies duplicate acknowledgement, pending and failed outcomes, same-phone grant isolation and cross-installation isolation. On 16 December 2026 `npm run test:expiry` passed all 22 tests, including real-time pairing expiry, and Wrangler bundled the Worker locally with both SQLite bindings. The [Android checks](../android/README.md#lost-replies-5) cover the phone side.
+
+### Cancelling alarms (#16)
+
+Call `cancel_alarm` with an `idempotency_key` and one selector:
+
+- `alarm_id` and `expected_revision` from `list_alarms`, for a current alarm. Any paired assistant can cancel any current alarm. If the saved list already shows a newer revision, the call returns a `stale_revision` conflict with `current_revision` at once and never reaches the phone.
+- `target_request_id` from `set_alarm`, for the caller's own creation that is still pending. Other grants get `unknown_request`.
+
+A creation the phone has never fetched is withdrawn at once without contacting the phone. The call returns `confirmed` with `target_status: "withdrawn"`, and the creation's own outcome, from a replay or `list_alarms`, becomes `withdrawn`. Once any fetch has returned the creation, even one whose reply was lost, the Worker treats it as possibly received.
+
+Otherwise the Worker queues a `cancel_alarm` command for the phone with the next sequence for that alarm and waits about ten seconds. Its deadline is the alarm's next ring when the call arrived: the snooze time for a snoozed alarm, otherwise the scheduled time. A later snooze cannot extend it. Until the phone answers the call returns `queued` with a warning that the alarm may still ring. After the deadline it returns `expired` with the same warning as `set_alarm`, never success. A late answer from the phone is refused.
+
+The phone answers with one of these:
+
+| Phone answer | Result |
+| --- | --- |
+| `applied` with the new revision | `confirmed` with that revision |
+| `prevented`: the phone never applied the creation and refuses it from then on | For a cancellation of a creation that is still open, `confirmed` with `target_status: "withdrawn"`, and the creation is withdrawn. Otherwise `conflict` with `alarm_not_found` and `next_action: "none"` |
+| `absent`: the phone applied the alarm once and it is gone | `conflict` with `alarm_not_found` and `next_action: "none"`. An open creation stays open, so its own receipt still settles it |
+| `conflict` with `stale_revision` | `conflict` with `current_revision` and `next_action: "correct_input"` |
+
+"Withdrawn" always means the creation was prevented, never that an alarm was removed. An alarm that was set is only reported cancelled when the phone confirms its removal, and until then the call keeps its warning that the alarm may still ring (Harsh's decision B2, recorded in `docs/adr/0008-assistant-cancellation.md`).
+
+Idempotency keys are shared with `set_alarm`, so a key used by one tool is `idempotency_key_reused` in the other. A creation that already ended cannot be withdrawn and returns `request_not_pending` with its status. An alarm the Worker does not know returns `unknown_alarm`. These failures are not saved, so the key can be used again.
+
+`test/cancel.test.js` covers each row above, immediate withdrawal, the queued warning, expiry at the alarm's time and input checks.
 
 ### Delivery retries (#18)
 
@@ -140,3 +166,13 @@ The list never alters a request's outcome. A request stays queued, then expired,
 `test/refresh.test.js` covers reads of an older list on the clock described in [delivery retries](#delivery-retries-18), and `test/list.test.js` covers the list itself.
 
 On 17 December 2026 `npm run test:expiry` passed all 76 tests, and `npm audit` found no vulnerabilities. Wrangler's local dry run bundled the Worker. The phone side is covered by the [Android checks](../android/README.md#current-alarms-13). These checks used no live services.
+
+### Commitments (#14)
+
+`set_alarm` accepts `external_source` and `external_id` together, each 1 to 256 characters, an optional `reference_time` with an offset, an optional whole `offset_minutes` from 0 to 525600 and optional `metadata`. Metadata holds at most 20 pairs, at most 4 KB as JSON, with string, finite number or boolean values. A key may not repeat the name of an alarm, request or tool field, in any case. Anything else is `invalid_input` and nothing reaches the phone. `reference_time` is stored and returned in UTC. These fields are part of the idempotency key's input, so changing any of them under the same key gives `idempotency_key_reused`. A request without them keeps the digest it had before.
+
+The Worker passes them to the phone in the command's `changes` and never interprets them. The phone decides whether a current alarm already has the reference, because the Worker's copy of the list may be out of date. It answers `existing` with that alarm's ID and revision. The result then carries that alarm's ID instead of the one the request offered. The Worker accepts `existing` only for a request with a reference and before its deadline. If the phone reads such a request after its time, it schedules nothing and answers `too_late`, which the Worker accepts only for a request with a reference and returns as `failed` with code `too_late` and `next_action` none. A replay of any key returns its first outcome, so it never recreates a deleted alarm.
+
+`list_alarms` returns the reference, `reference_time`, `offset_minutes` and `metadata` with each alarm that has them. Its description, like that of `set_alarm`, tells assistants to treat them as data.
+
+`test/references.test.js` covers the schema, 33 invalid inputs, the limits, `existing`, `too_late`, deletion and replay, and the list.

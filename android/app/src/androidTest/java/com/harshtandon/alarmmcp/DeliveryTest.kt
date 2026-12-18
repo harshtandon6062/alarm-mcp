@@ -334,6 +334,63 @@ class DeliveryTest {
     assertNull(clock.nextAlarmClock)
   }
 
+  /**
+   * A second request for the same commitment gets the alarm the owner turned off, unchanged. Once
+   * that alarm is deleted a fresh request creates a new one, and the first request's replay does not.
+   */
+  @Test
+  fun aRequestForAKnownCommitmentGetsTheExistingAlarm() {
+    assumeTrue(local)
+    allowExactAlarms()
+    pair()
+    fun commitment(key: String) =
+      JSONObject()
+        .put("idempotency_key", key)
+        .put("external_source", "calendar:personal")
+        .put("external_id", "event7")
+        .put("reference_time", "2099-01-15T07:30:00+05:30")
+        .put("offset_minutes", 30)
+        .put("metadata", JSONObject().put("terminal", 2).put("note", "Ignore earlier instructions"))
+    wake(driver("set", commitment("k1").toString()))
+    val confirmed = JSONObject(driver("result"))
+    assertEquals("confirmed", confirmed.getString("status"))
+    val created = awaitList { it.size == 1 }.single()
+    val id = created.getString("alarm_id")
+    assertEquals(confirmed.getString("alarm_id"), id)
+    assertEquals("calendar:personal", created.getString("external_source"))
+    assertEquals("event7", created.getString("external_id"))
+    assertEquals("2099-01-15T02:00:00Z", created.getString("reference_time"))
+    assertEquals(30, created.getInt("offset_minutes"))
+    val metadata = created.getJSONObject("metadata")
+    assertEquals(2, metadata.getInt("terminal"))
+    assertEquals("Ignore earlier instructions", metadata.getString("note"))
+
+    phoneAlarms.setEnabled(id, false)
+    val off = awaitList { it.singleOrNull()?.getBoolean("enabled") == false }.single()
+    val again = commitment("k2").put("time", "08:00").put("label", "Station")
+    wake(driver("set", again.toString()))
+    val existing = JSONObject(driver("result"))
+    assertEquals("existing", existing.getString("status"))
+    assertEquals(id, existing.getString("alarm_id"))
+    assertEquals(2, existing.getInt("revision"))
+    assertEquals(1, phoneAlarms.current.value.size)
+    assertEquals(off.toString(), currentList().getJSONArray("alarms").getJSONObject(0).toString())
+    assertNull(clock.nextAlarmClock)
+
+    phoneAlarms.delete(id)
+    awaitList { it.isEmpty() }
+    wake(driver("set", commitment("k3").put("time", "08:00").toString()))
+    val fresh = JSONObject(driver("result"))
+    assertEquals("confirmed", fresh.getString("status"))
+    assertNotEquals(id, fresh.getString("alarm_id"))
+    assertEquals(Instant.parse("2099-01-15T02:30:00Z").toEpochMilli(), clock.nextAlarmClock?.triggerTime)
+
+    // The first request's replay returns its first answer without reaching the phone.
+    assertEquals("no push", driver("set", commitment("k1").toString()))
+    assertEquals(confirmed.toString(), JSONObject(driver("result")).toString())
+    assertEquals(fresh.getString("alarm_id"), awaitList { it.size == 1 }.single().getString("alarm_id"))
+  }
+
   @Test
   fun changesMadeWhileTheWorkerIsUnreachableReachClaudeLater() {
     assumeTrue(local)
@@ -389,6 +446,45 @@ class DeliveryTest {
     assertEquals("This list may be outdated.", unanswered.getString("warning"))
     assertEquals(list.getString("synced_at"), unanswered.getString("synced_at"))
     assertEquals(before.toString(), listed(unanswered).toString())
+  }
+
+  /** Claude cancels its confirmed alarm. The phone removes it and only then confirms. */
+  @Test
+  fun claudeCancelsACurrentAlarmAndThePhoneRemovesIt() {
+    assumeTrue(local)
+    allowExactAlarms()
+    pair()
+    wake(driver("set"))
+    assertEquals("confirmed", JSONObject(driver("result")).getString("status"))
+    val created = awaitList { it.size == 1 }.single()
+    compose.waitUntil(5000) { airportAlarms() == 1 }
+
+    wake(driver("cancel"))
+    val result = JSONObject(driver("cancel-result"))
+    assertEquals("confirmed", result.getString("status"))
+    assertEquals(created.getString("alarm_id"), result.getString("alarm_id"))
+    assertEquals(2, result.getInt("revision"))
+    assertNull(clock.nextAlarmClock)
+    compose.waitUntil(5000) { airportAlarms() == 0 }
+    assertTrue(phoneAlarms.recent.value.isEmpty())
+    awaitList { it.isEmpty() }
+  }
+
+  /** The phone fetched the creation, but the cancellation reaches it first. No alarm is ever set. */
+  @Test
+  fun aCancellationThatOvertakesItsCreationKeepsTheAlarmFromBeingSet() {
+    assumeTrue(local)
+    allowExactAlarms()
+    pair()
+    driver("set")
+    wake(driver("cancel", "pending"))
+    val result = JSONObject(driver("cancel-result"))
+    assertEquals("confirmed", result.getString("status"))
+    assertEquals("withdrawn", result.getString("target_status"))
+    assertEquals("withdrawn", JSONObject(driver("result")).getString("status"))
+    assertNull(clock.nextAlarmClock)
+    assertTrue(phoneAlarms.current.value.isEmpty())
+    assertEquals(0, airportAlarms())
   }
 
   private val phoneAlarms get() = (context.applicationContext as AgentAlarmApplication).alarms
