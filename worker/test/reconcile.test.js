@@ -246,6 +246,13 @@ test("updates and cancellations are reconciled after their deadline in the same 
     expected_revision: 1,
   });
   assert.equal(removal.status, "queued");
+  await share(client, { version: 2, alarms: [listed(when)] });
+  assert.deepEqual(await lookup(client, removal.request_id), removal);
+  const other = await connectClient("190099", client.key);
+  assert.deepEqual(await lookup(other, removal.request_id), {
+    status: "unavailable",
+    next_action: "none",
+  });
   // Before the deadline neither question is asked and neither answer counts.
   assert.equal((await fetched(client)).reconcile, undefined);
   const removalQuestion = {
@@ -312,6 +319,7 @@ test("updates and cancellations are reconciled after their deadline in the same 
     failed,
   );
   assert.equal((await fetched(client)).reconcile, undefined);
+  assert.deepEqual(await lookup(client, removal.request_id), failed);
   // Once one answer is saved no other replaces it.
   assert.equal((await answer(client, sent, notDelivered)).status, 400);
 });
@@ -522,5 +530,6 @@ test("Claude discovers what not_delivered means and how long outcomes last", asy
   }
   const { description } = tools.find((tool) => tool.name === "list_alarms");
   assert.match(description, /seven days/);
+  assert.match(description, /cancel_alarm/);
   assert.match(description, /not_delivered/);
 });

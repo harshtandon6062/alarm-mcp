@@ -161,7 +161,7 @@ The phone posts its whole current list to `/phone/sync` as `{"version":3,"as_of"
 - Its `as_of` is no earlier than the last time a read asked the phone for a list.
 - It includes every change the phone has confirmed, or was taken after the confirmation.
 
-A fresh list returns at once. Otherwise the Worker wakes the phone and waits up to ten seconds. If the phone answers, the call returns its list without a warning. If not, the call returns the last list with a warning. A `request_id` is looked up after the wait, so its outcome includes anything the phone confirmed meanwhile.
+A fresh list returns at once. Otherwise the Worker wakes the phone and waits up to ten seconds. If the phone answers, the call returns its list without a warning. If not, the call returns the last list with a warning. Only the requesting grant can look up its creation, update or cancellation by `request_id`. The lookup runs after the wait, so its outcome includes anything the phone confirmed meanwhile.
 
 #### Wake-ups for reads
 
