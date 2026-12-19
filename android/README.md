@@ -616,6 +616,25 @@ Each answer is saved without the change in `updates.json` and repeated for the s
 
 The new tests were written before the code they check, so the instrumentation APK first failed to compile against the old app. On 18 December 2026 the GitHub-hosted API 36 emulator ran `UpdateTest` on the merge of `f6640f4` into `dd59f35`: 8/8 passed on the first attempt ([run 50263753908](https://github.com/harshtandon6062/alarm-mcp/actions/runs/50263753908)).
 
+### Late confirmations (#19)
+
+After a request's deadline the Worker's fetch reply can carry a `reconcile` list of requests it never got an answer for. The phone answers each one, for paired assistants only, after it has handled the commands in the same reply.
+
+- If it kept an answer, it sends that answer again, so a lost confirmation of timely application still reaches the Worker.
+- If it never had the request, it saves a `not_delivered` answer and sends it. A later copy of that request then gets the same answer and is never applied. A `not_delivered` cancellation does not stop a creation, because nothing was cancelled.
+- If the creation's registration with Android was interrupted, it answers nothing, because Android may still ring the alarm.
+- The first time it records that it never had a creation, it posts one "Alarm not set" notification with the requested date and time, on its own "Alarms that were not set" channel. Nothing is posted for a request that is only unconfirmed, for an update or a cancellation, or for a request the phone read after its time (`too_late`).
+
+| Method | Checks |
+| --- | --- |
+| `ReconcileTest#aCreationThePhoneNeverHadIsReportedNotDeliveredAndCanNeverBeSetLater` | The answer is new only once, is resent until accepted and survives a restart, and a late copy of the creation sets nothing |
+| `ReconcileTest#aCreationThePhoneSetGetsItsSavedReceiptAgain` | A creation the phone applied gets its saved receipt, even after the alarm rang |
+| `ReconcileTest#aCreationWhoseRegistrationWasInterruptedStaysUncertain` | No answer while Android may still ring the alarm |
+| `ReconcileTest#aChangeThePhoneNeverHadIsReportedNotDeliveredAndARepeatGetsItsFirstAnswer` | Updates and cancellations the phone never had are answered `not_delivered` once and leave the alarm unchanged |
+| `ReconcileTest#aCancellationThePhoneNeverHadDoesNotStopACreation` | Only an applied cancellation stops a later creation |
+| `ReconcileTest#aChangeThePhoneAnsweredGetsThatAnswerAgain` | Saved answers to an update and a cancellation are sent again |
+| `DeliveryTest#anAlarmThatNeverReachedThePhoneIsReportedNotDeliveredAndNeverSet` | End to end with the local Worker: the phone is unreachable until after the alarm's time, Claude's lookup changes from `expired` to `not_delivered`, one notice is posted and no alarm is set |
+
 ## The ringing screen in tests (#61)
 
 The Compose test rule draws the frames of every window in the app, the ringing screen included, and only while the test is calling the rule. The ringing tests used to wait with UiAutomator alone, so the ringing screen kept its first frame. When Android delivered two alarms due together a moment apart, the screen opened with one and never showed the other, and `RingingTest#alarmsDueTogetherShareOneSoundAndScreenAndAreDismissedTogether` timed out waiting for "Take passport". Ringing-screen waits now go through `composeRule.waitForText(phone, …)` in `ScreenWaits.kt`, which waits with `composeRule.waitUntil` around the same UiAutomator check and timeouts. No assertion changed.
@@ -644,7 +663,7 @@ The debug, instrumentation and `devicetest` APKs built with JDK 17, the unit tes
 
 ## Disconnecting one assistant (#20)
 
-Once any assistant is connected, the top bar shows **Assistants** instead of **Connect assistant**. The screen lists each assistant with its name and the date it was allowed, a **Disconnect** action and a way to connect another one. Last activity is left for #23.
+The list opens from **Settings › Connected assistants** (#23). It shows each assistant with its name, the date it was allowed, its last request (see below), a **Disconnect** action and a way to connect another one.
 
 Disconnect asks first and explains what survives: the assistant can no longer view or change alarms, its requests that have not reached the phone are discarded, alarms already on the phone stay, other assistants stay connected, a change it asked for may already have taken effect, and using it again needs a new code.
 
@@ -702,3 +721,34 @@ On 18 December 2026 on a disposable cloud machine with JDK 17 and Android SDK 36
 - On the GitHub-hosted API 36 emulator: `DeliveryTest` 22 of 22 with the local Worker ([run 50361432906](https://github.com/harshtandon6062/alarm-mcp/actions/runs/50361432906)), `pairing.ApprovalTest` 3 of 3 ([run 50364588700](https://github.com/harshtandon6062/alarm-mcp/actions/runs/50364588700)), `alarm.ControlTest` 18 of 18 ([run 50366222473](https://github.com/harshtandon6062/alarm-mcp/actions/runs/50366222473)) and `alarm.CancelTest` 8 of 8 ([run 50367975908](https://github.com/harshtandon6062/alarm-mcp/actions/runs/50367975908)), each on the first attempt. The new `DeliveryTest` and `ApprovalTest` cases were not run red first.
 
 Not tested: a snoozed alarm's retention, which waits for Harsh's decision, and a physical phone. The full suite runs at integration.
+
+## Appearance and Settings (#23)
+
+The top bar always has a **Settings** button (a gear). **Connect assistant** stays next to it until an assistant is connected, and Settings keeps it either way. Settings offers:
+
+- **Connected assistants**, the list above. Each row now also says when that assistant's last request reached this phone, or **No requests yet**. The phone notes a request the first time a fetch returns it from a connected assistant, in `activity-<origin>` in no-backup storage, and ignores the same request fetched again. Reads of the alarm list go to the Worker only, so they don't count. The note goes once the disconnection reaches the Worker.
+- **Appearance**: System default, Light or Dark, kept in the app's own preferences and applied to every screen of the app, including the system bar icons. The ringing screen stays dark whatever is chosen.
+- **Permissions**, which opens Android's settings page for Agent Alarm.
+- **About**: the version, **How to connect an assistant** (the connection steps), and **Privacy policy**, **Terms of use**, **Help** and **Report a problem**. Their addresses come from `-PprivacyUrl`, `-PtermsUrl`, `-PhelpUrl` and `-PreportUrl` (https only). A build without an address leaves that row out, so debug builds show none of the four until the addresses exist.
+
+Without a Worker origin, as in a release build without `-PworkerOrigin`, Settings leaves out the two connection rows.
+
+| Check | Where |
+| --- | --- |
+| A fetched request becomes only its own assistant's last activity, kept across restarts | `AssistantActivityTest#aRequestThatReachesThePhoneBecomesOnlyItsOwnAssistantsLastActivity` (JVM) |
+| No activity before the first request | `AssistantActivityTest#anAssistantHasNoActivityUntilItsFirstRequestArrives` |
+| The same request fetched again does not move it; a new one does | `AssistantActivityTest#theSameWaitingRequestFetchedAgainDoesNotMoveTheLastActivity` |
+| Disconnected or unknown assistants record nothing | `AssistantActivityTest#requestsFromADisconnectedOrUnknownAssistantRecordNothing` |
+| Last request, or No requests yet, in the list | `AssistantsTest#showsWhenEachAssistantLastSentARequest` |
+| The chosen appearance is selected and a new choice is reported | `SettingsScreenTest#theCurrentAppearanceIsSelectedAndChoosingAnotherReportsIt` |
+| Connected assistants, Permissions, connection steps and Back | `SettingsScreenTest#connectedAssistantsPermissionsAndConnectionInstructionsEachOpen` |
+| No connection rows without a Worker | `SettingsScreenTest#withoutAnAssistantServiceTheConnectionRowsAreLeftOut` |
+| Version and each link's address | `SettingsScreenTest#aboutShowsTheVersionAndOpensEachLink` |
+| A link without an address is left out | `SettingsScreenTest#aLinkThisBuildHasNoAddressForIsLeftOut` |
+| Settings opens from the list; Back and the Back key return | `SettingsTest#settingsOpensFromTheAlarmListAndBackReturnsToIt` |
+| Dark applies to the app and survives the screen being recreated | `SettingsTest#aChosenAppearanceAppliesToTheWholeAppAndIsKept` |
+| System default follows a dark phone, and Light overrides it | `SettingsTest#systemDefaultFollowsThePhoneAndLightOverridesIt` |
+| Permissions opens Android's settings, and Back returns | `SettingsTest#permissionsOpenAndroidsSettingsForTheApp` |
+| Connected assistants opens the list, and Back returns to Settings | `SettingsTest#connectedAssistantsOpensTheirListAndBackReturnsToSettings` |
+
+`SettingsTest` reads the list's colour from its pixels. The ringing screen's darkness in light appearance is `RingingTest`'s existing check. Not tested: a physical phone, TalkBack, and real addresses for the four links.

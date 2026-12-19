@@ -1,6 +1,9 @@
 package com.harshtandon.alarmmcp
 
+import android.Manifest
 import android.app.AlarmManager
+import android.app.Notification
+import android.app.NotificationManager
 import android.content.Intent
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -585,6 +588,49 @@ class DeliveryTest {
     assertTrue(phoneAlarms.recent.value.isEmpty())
     assertFalse(driver("list").contains("Station"))
   }
+
+  /**
+   * The phone was out of reach until after the alarm's time (#19). Once it is back, the Worker asks
+   * about the request, the phone says it never had it, Claude gets a verified failure and the person
+   * is told once that the alarm was not set. The phone sets nothing.
+   */
+  @Test
+  fun anAlarmThatNeverReachedThePhoneIsReportedNotDeliveredAndNeverSet() {
+    assumeTrue(local)
+    allowExactAlarms()
+    instrumentation.uiAutomation.grantRuntimePermission(
+      context.packageName,
+      Manifest.permission.POST_NOTIFICATIONS,
+    )
+    pair()
+    driver("offline", "true")
+    val signal = driver("set", driver("soon", "3"))
+    assertEquals("queued", JSONObject(driver("result")).getString("status"))
+    driver("skip", (4 * 60_000).toString())
+    assertEquals("expired", JSONObject(driver("lookup")).getString("status"))
+    driver("offline", "false")
+    wake(signal)
+    var outcome = JSONObject()
+    compose.waitUntil(20_000) {
+      outcome = JSONObject(driver("lookup"))
+      outcome.getString("status") != "expired"
+    }
+    assertEquals("failed", outcome.getString("status"))
+    assertEquals("not_delivered", outcome.getString("code"))
+    compose.waitUntil(5000) { notSetNotices() == 1 }
+    // Another contact asks nothing more and tells the person nothing new.
+    wake(signal)
+    Thread.sleep(2000)
+    assertEquals(1, notSetNotices())
+    assertTrue(phoneAlarms.current.value.isEmpty())
+    assertNull(clock.nextAlarmClock)
+    assertEquals(0, airportAlarms())
+  }
+
+  private fun notSetNotices() =
+    context.getSystemService(NotificationManager::class.java).activeNotifications.count {
+      it.notification.extras.getString(Notification.EXTRA_TITLE) == context.getString(R.string.alarm_not_set)
+    }
 
   private val phoneAlarms get() = (context.applicationContext as AgentAlarmApplication).alarms
 

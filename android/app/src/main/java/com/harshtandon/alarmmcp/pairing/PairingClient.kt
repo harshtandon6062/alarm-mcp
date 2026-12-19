@@ -8,6 +8,7 @@ import java.net.URL
 import java.security.SecureRandom
 import java.time.Instant
 import java.util.Base64
+import org.json.JSONArray
 import org.json.JSONObject
 
 internal data class Approval(val assistant: String, val requestId: String) : Serializable
@@ -19,14 +20,20 @@ internal data class Assistant(
   val connectedAt: Instant,
   /** Blocked on this phone, but the Worker has not confirmed it yet. */
   val disconnectPending: Boolean,
+  /** When a request from this assistant last reached this phone, or null if none has yet. */
+  val lastActivity: Instant? = null,
 )
 
 private val grantId = Regex("[a-f0-9-]{36}")
+
+/** Recent request IDs kept per assistant, so a request fetched again is still recognised. */
+private const val SEEN_REQUESTS = 200
 
 // Blocking calls. Use Dispatchers.IO and the application's noBackupFilesDir.
 internal class PairingClient(
   private val origin: String,
   private val directory: File,
+  private val now: () -> Instant = Instant::now,
   private val connect: (URL) -> HttpURLConnection = { it.openConnection() as HttpURLConnection },
 ) {
   private val random = SecureRandom()
@@ -92,7 +99,38 @@ internal class PairingClient(
   private val revocations = File(directory, "revoking-" + Base64.getUrlEncoder().withoutPadding()
     .encodeToString(origin.toByteArray()))
 
+  /**
+   * Each assistant's activity, in a file named after its grant: when its newest request first
+   * reached this phone, then the requests it has sent since, so a retry does not count again.
+   */
+  private val activity = File(directory, "activity-" + Base64.getUrlEncoder().withoutPadding()
+    .encodeToString(origin.toByteArray()))
+
   private fun revoking(grant: String) = File(revocations, grant).exists()
+
+  private fun lastActivity(grant: String): Instant? =
+    File(activity, grant).takeIf { it.isFile }?.readLines()?.firstOrNull()?.toLongOrNull()
+      ?.let(Instant::ofEpochMilli)
+
+  /** Notes each new request from a connected assistant as that assistant's latest activity. */
+  private fun noteActivity(commands: JSONArray) {
+    for (index in 0 until commands.length()) {
+      val command = commands.optJSONObject(index) ?: continue
+      val grant = command.optString("grant_id")
+      val request = command.optString("request_id")
+      if (request.isEmpty() || !approved(grant)) continue
+      val file = File(activity, grant)
+      val seen = if (file.isFile) file.readLines().drop(1) else emptyList()
+      if (request in seen) continue
+      activity.mkdirs()
+      val temp = File.createTempFile("activity", null, directory)
+      temp.writeText(
+        (listOf(now().toEpochMilli().toString()) + (seen + request).takeLast(SEEN_REQUESTS))
+          .joinToString("\n")
+      )
+      if (!temp.renameTo(file)) temp.delete()
+    }
+  }
 
   fun paired() = approvals.list()?.any { !revoking(it) } == true
 
@@ -106,6 +144,7 @@ internal class PairingClient(
       name = file.readText().ifBlank { "Claude" },
       connectedAt = Instant.ofEpochMilli(file.lastModified()),
       disconnectPending = pending,
+      lastActivity = lastActivity(file.name),
     )
     val pending = revocations.listFiles().orEmpty().filter { it.name.matches(grantId) }
     val connected = approvals.listFiles().orEmpty()
@@ -151,6 +190,8 @@ internal class PairingClient(
           // The Worker can never accept it. The grant stays blocked on this phone.
         }
         File(approvals, marker.name).delete()
+        // Nothing about a disconnected assistant is kept.
+        File(activity, marker.name).delete()
       }
       marker.delete()
     }
@@ -168,7 +209,10 @@ internal class PairingClient(
    */
   fun fetch(): JSONObject {
     sendRevocations()
-    return post("fetch")
+    val reply = post("fetch")
+    // Settings shows it, but a phone that cannot note it must still apply the requests.
+    reply.optJSONArray("commands")?.let { runCatching { noteActivity(it) } }
+    return reply
   }
 
   fun acknowledge(result: JSONObject) {

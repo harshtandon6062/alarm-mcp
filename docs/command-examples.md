@@ -91,7 +91,7 @@ For a current alarm, cancel_alarm targets its ID and revision. Confirmation mean
 {"request_id":"r4","alarm_id":"a1","status":"confirmed","revision":4,"next_action":"none"}
 ```
 
-For a separate pending creation r5, use target_request_id instead. A pending update uses the same selector with changes. The two results below are alternative outcomes for cancel_alarm.
+For a separate pending creation r5, use target_request_id instead. The two results below are alternative outcomes for cancel_alarm.
 
 ```json
 {"idempotency_key":"k6","target_request_id":"r5"}
@@ -100,6 +100,19 @@ For a separate pending creation r5, use target_request_id instead. A pending upd
 ```
 
 Only a definitely unsent creation permits immediate withdrawal. Otherwise wait for phone evidence. Preserve each operation's authorization, deadline and outcome when combining edits.
+
+A pending update uses the same selector with changes. While the phone has not fetched r5, the change goes into r5, so the phone sets the alarm once with the latest value of each field, and r7 shares r5's outcome. Its deadline is the earlier of r5's time and any new time. A cancel of r5 then withdraws r7 too. Once r5 may be on the phone, r7 follows it as its own update for revision 1.
+
+```json
+{"idempotency_key":"k7","target_request_id":"r5","changes":{"label":"Taxi"}}
+{"request_id":"r7","alarm_id":"a5","status":"confirmed","revision":1,"target_request_id":"r5","next_action":"none"}
+```
+
+A cancel_alarm withdraws the same assistant's changes to that alarm that the phone has not fetched, with superseded_by naming the cancellation. Another assistant's changes still go to the phone.
+
+```json
+{"request_id":"r8","alarm_id":"a5","status":"withdrawn","superseded_by":"r6","target_request_id":"r5","next_action":"none"}
+```
 
 ## 5. Failures and authorization
 
@@ -115,6 +128,16 @@ Examples are independent. Either tool can return a temporary failure or invalid 
 {"request_id":"r8","status":"expired","warning":"Application is unconfirmed. The alarm may still ring.","next_action":"none"}
 {"request_id":"r9","status":"failed","code":"too_late","next_action":"none"}
 ```
+
+After the deadline the Worker asks the phone about every request it never answered, in the `reconcile` list of the fetch reply. The phone answers from what it kept, so a lost confirmation still arrives as proof of timely application, or says it never had the request. That second answer becomes a verified failure (#19). It replaces `expired` for a creation, an update or a cancellation, and the phone tells its owner about a creation that was never set.
+
+```json
+{"reconcile":[{"operation":"set_alarm","request_id":"r8","alarm_id":"a8","grant_id":"g1","sequence":1,"scheduled_at":"2027-01-15T01:30:00Z"}]}
+{"request_id":"r8","alarm_id":"a8","operation":"set_alarm","sequence":1,"status":"failed","code":"not_delivered"}
+{"request_id":"r8","status":"failed","code":"not_delivered","next_action":"none"}
+```
+
+Outcomes stay available for seven days after they end, and until the alarm's time if that is later. After that a lookup is `unavailable`.
 
 Retry a temporary failure with the same key and unchanged input. Use a fresh key after correcting invalid input or after the owner restores exact alarm access. A failed request with code `expired` was rejected because the time had passed. Status `expired` means an accepted request remains unconfirmed. Code `too_late` means the phone read the request after its time and set nothing; it replaces `expired` once the phone's reply arrives (#58). At or after the deadline neither side may start delivery or apply the change. Late proof of timely application corrects the result without replay.
 

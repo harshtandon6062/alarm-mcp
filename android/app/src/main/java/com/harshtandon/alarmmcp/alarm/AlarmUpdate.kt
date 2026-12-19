@@ -58,5 +58,7 @@ internal data class UpdateAnswer(
     NotFound,
     /** Android refused the new time without exact alarm access, so nothing changed. */
     AccessRequired,
+    /** The phone never had the request before its deadline, so nothing changed (#19). */
+    NotDelivered,
   }
 }
