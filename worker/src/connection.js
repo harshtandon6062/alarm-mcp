@@ -96,17 +96,19 @@ export const connection = {
           "/phone/sync",
         ].includes(path)
       ) {
-        if (!(await commands.authorized())) return error(401);
-        if (path === "/phone/sync")
-          return (await commands.sync(await request.json().catch(() => null)))
-            ? Response.json({ status: "received" })
+        const epoch = await commands.pairingEpoch();
+        if (!epoch) return error(401);
+        if (path === "/phone/sync" || path === "/phone/register") {
+          const data = await request.json().catch(() => null);
+          const sync = path === "/phone/sync";
+          const accepted = sync
+            ? await commands.sync(data, epoch)
+            : await commands.register(data?.token, epoch);
+          if (accepted === null) return error(401);
+          return accepted
+            ? Response.json({ status: sync ? "received" : "registered" })
             : error(400);
-        if (path === "/phone/register")
-          return (await commands.register(
-            (await request.json().catch(() => null))?.token,
-          ))
-            ? Response.json({ status: "registered" })
-            : error(400);
+        }
         if (path === "/phone/fetch")
           return Response.json(await commands.pending());
         return (await commands.ack(await request.json().catch(() => null)))

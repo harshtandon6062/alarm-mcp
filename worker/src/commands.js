@@ -403,6 +403,29 @@ export class Commands extends DurableObject {
     for (const table of ["ended", "offered", "targets"])
       this.sql.exec(`DELETE FROM ${table} WHERE request_id NOT IN (${kept})`);
   }
+  #grant(id) {
+    return this.sql.exec("SELECT id FROM grants WHERE id=?", id).toArray()[0];
+  }
+  // No await between the last check and saving a new change. A refresh
+  // lets another call take the key, or the owner disconnect this grant.
+  #priorChange(table, grant, key, digest, invalid, unknown) {
+    if (!this.#grant(grant)) return unknown;
+    const [row] = this.sql.exec(
+      `SELECT *,digest=? AS matches FROM ${table} WHERE grant_id=? AND key=?`,
+      digest,
+      grant,
+      key,
+    );
+    if (row) {
+      if (!row.matches) return invalid("idempotency_key_reused");
+      return table === "updates"
+        ? this.updateResult(row)
+        : this.cancelResult(row);
+    }
+    const other = table === "updates" ? "cancels" : "updates";
+    if (this.usedKey("requests", grant, key) || this.usedKey(other, grant, key))
+      return invalid("idempotency_key_reused");
+  }
   // Whether another tool's request already took this key.
   usedKey(table, grant_id, key) {
     return (
@@ -428,6 +451,8 @@ export class Commands extends DurableObject {
   // A disconnected grant never comes back, so a late approval cannot revive it.
   approve(id) {
     if (this.revoked(id)) return false;
+    if (!this.authorized())
+      this.ctx.storage.kv.put("pairing_epoch", crypto.randomUUID());
     this.sql.exec("INSERT OR IGNORE INTO grants VALUES (?)", id);
     return true;
   }
@@ -456,7 +481,7 @@ export class Commands extends DurableObject {
   // Google's request to wait and the reads' push allowance stay.
   forget() {
     const { kv } = this.ctx.storage;
-    for (const name of ["snapshot", "unlisted", "asked", "fcm", "wake"])
+    for (const name of ["snapshot", "unlisted", "asked", "fcm", "wake", "pairing_epoch"])
       kv.delete(name);
     for (const table of ["requests", "updates"])
       this.sql.exec(`UPDATE ${table} SET payload=NULL,key=NULL,digest=NULL`);
@@ -465,7 +490,14 @@ export class Commands extends DurableObject {
   authorized() {
     return this.sql.exec("SELECT 1 FROM grants LIMIT 1").toArray().length > 0;
   }
-  register(token) {
+  // Stable while any grant survives. Installations paired before this field
+  // existed keep their legacy epoch only until the last grant leaves.
+  pairingEpoch() {
+    if (!this.authorized()) return null;
+    return this.ctx.storage.kv.get("pairing_epoch") ?? "legacy";
+  }
+  register(token, epoch) {
+    if (!epoch || epoch !== this.pairingEpoch()) return null;
     if (typeof token !== "string" || !token || token.length > 4096)
       return false;
     const { kv } = this.ctx.storage;
@@ -708,7 +740,8 @@ export class Commands extends DurableObject {
   // The phone sends its whole list each time and numbers every copy. as_of is
   // the Worker's time it was given just before taking the copy, which shows how
   // current the copy is however long it took to arrive.
-  sync(data) {
+  sync(data, epoch) {
+    if (!epoch || epoch !== this.pairingEpoch()) return null;
     this.housekeep();
     if (
       !Number.isSafeInteger(data?.version) ||
@@ -846,9 +879,8 @@ export class Commands extends DurableObject {
         code: "invalid_input",
         next_action: "correct_input",
       };
-    const [grant] = this.sql.exec("SELECT id FROM grants WHERE id=?", grant_id);
-    if (grant && this.outdated()) await this.refresh();
-    const result = this.snapshot(grant);
+    if (this.outdated() && this.#grant(grant_id)) await this.refresh();
+    const result = this.snapshot(this.#grant(grant_id));
     if (!input.request_id) return result;
     const [row] = this.sql.exec(
       "SELECT request_id,alarm_id,deadline,outcome FROM requests WHERE grant_id=? AND request_id=? AND grant_id IN (SELECT id FROM grants)",
@@ -952,6 +984,7 @@ export class Commands extends DurableObject {
     if (Object.values(context).some((value) => value !== undefined))
       compared.push({ ...context, metadata: sorted(metadata) });
     const digest = await sha256(compared);
+    if (!this.#grant(grant_id)) return invalid("grant_revoked");
     const [existing] = this.sql.exec(
       "SELECT request_id,alarm_id,deadline,outcome,digest=? AS matches FROM requests WHERE grant_id=? AND key=?",
       digest,
@@ -1150,25 +1183,17 @@ export class Commands extends DurableObject {
           .sort(([a], [b]) => (a < b ? -1 : 1)),
       ),
     ]);
-    const [existing] = this.sql.exec(
-      "SELECT *,digest=? AS matches FROM updates WHERE grant_id=? AND key=?",
-      digest,
-      grant_id,
-      idempotency_key,
-    );
-    if (existing) {
-      if (!existing.matches) return invalid("idempotency_key_reused");
-      return this.updateResult(existing);
-    }
-    if (
-      this.usedKey("requests", grant_id, idempotency_key) ||
-      this.usedKey("cancels", grant_id, idempotency_key)
-    )
-      return invalid("idempotency_key_reused");
-    const [grant] = this.sql.exec("SELECT id FROM grants WHERE id=?", grant_id);
-    if (!grant) return invalid(byRequest ? "unknown_request" : "unknown_alarm");
+    const unknown = invalid(byRequest ? "unknown_request" : "unknown_alarm");
+    const prior = () =>
+      this.#priorChange("updates", grant_id, idempotency_key, digest, invalid, unknown);
+    const existing = prior();
+    if (existing) return existing;
     if (byRequest) return this.updateCreation(grant_id, input, payload, digest);
-    if (this.outdated()) await this.refresh();
+    if (this.outdated()) {
+      await this.refresh();
+      const replay = prior();
+      if (replay) return replay;
+    }
     const alarm = this.known(alarm_id);
     if (!alarm) return invalid("unknown_alarm");
     // Renaming uses the existing time, rescheduling the earlier of the two.
@@ -1567,24 +1592,11 @@ export class Commands extends DurableObject {
         ]),
       ),
     );
-    const [existing] = this.sql.exec(
-      "SELECT *,digest=? AS matches FROM cancels WHERE grant_id=? AND key=?",
-      digest,
-      grant_id,
-      idempotency_key,
-    );
-    if (existing) {
-      if (!existing.matches) return invalid("idempotency_key_reused");
-      return this.cancelResult(existing);
-    }
-    if (
-      this.usedKey("requests", grant_id, idempotency_key) ||
-      this.usedKey("updates", grant_id, idempotency_key)
-    )
-      return invalid("idempotency_key_reused");
     const unknown = invalid(byRequest ? "unknown_request" : "unknown_alarm");
-    const [grant] = this.sql.exec("SELECT id FROM grants WHERE id=?", grant_id);
-    if (!grant) return unknown;
+    const prior = () =>
+      this.#priorChange("cancels", grant_id, idempotency_key, digest, invalid, unknown);
+    const existing = prior();
+    if (existing) return existing;
     // A creation still on its way is cancelled through its request.
     const [target] = byRequest
       ? this.sql.exec(
@@ -1651,10 +1663,14 @@ export class Commands extends DurableObject {
         deadline: this.known(target.alarm_id)?.deadline ?? target.deadline,
       };
     } else {
-      if (this.outdated()) await this.refresh();
+      if (this.outdated()) {
+        await this.refresh();
+        const replay = prior();
+        if (replay) return replay;
+      }
       const alarm = this.known(alarm_id);
       if (!alarm) return unknown;
-      if (alarm.deadline <= now) return invalid("expired");
+      if (alarm.deadline <= Date.now()) return invalid("expired");
       if (alarm.revision > expected_revision)
         return save({
           alarm_id,
