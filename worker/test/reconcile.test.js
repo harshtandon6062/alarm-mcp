@@ -4,6 +4,7 @@
 // and keeps each outcome only as long as it is needed.
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
+import { isDeepStrictEqual } from "node:util";
 
 process.env.WORKER_ENTRY = "test/worker.js";
 const {
@@ -380,9 +381,15 @@ test("an outcome is kept seven days after the request ends, and its key guards a
   );
   const confirmed = await pending;
   assert.equal(confirmed.status, "confirmed");
-  // Seven days later the alarm is still ahead, so a replay must still find it.
-  await skip(client.key, 8 * day);
+  await skip(client.key, 7 * day - minute);
   assert.deepEqual(await lookup(client, confirmed.request_id), confirmed);
+  // History ends at seven days even though the original input is still valid.
+  await skip(client.key, minute);
+  assert.deepEqual(await lookup(client, confirmed.request_id), {
+    status: "unavailable",
+    next_action: "none",
+  });
+  await skip(client.key, day);
   assert.deepEqual(await set(client, creation("k1", when)), confirmed);
   assert.deepEqual((await fetched(client)).commands, []);
   // Once its time has passed a replay can create nothing, so the record goes.
@@ -396,6 +403,72 @@ test("an outcome is kept seven days after the request ends, and its key guards a
     code: "expired",
     next_action: "correct_input",
   });
+});
+
+test("moving an unsent creation earlier does not shorten replay protection for its original key", async () => {
+  const client = await connect("190010");
+  const original = creation("k1", ahead(30 * 24 * 60));
+  const earlier = ahead(24 * 60);
+  const queued = await set(client, original);
+  assert.equal(queued.status, "queued");
+  const move = await update(client, {
+    idempotency_key: "u1",
+    target_request_id: queued.request_id,
+    changes: { date: earlier.date, time: earlier.time, time_zone: "UTC" },
+  });
+  assert.equal(move.status, "queued");
+  const { commands } = await fetched(client);
+  assert.equal(commands.length, 1);
+  const [command] = commands;
+  assert.equal(command.request_id, queued.request_id);
+  assert.equal(command.changes.scheduled_at, earlier.scheduled_at);
+  assert.equal(command.deadline, earlier.scheduled_at);
+  assert.equal(
+    (
+      await answer(client, command, {
+        status: "applied",
+        revision: 1,
+        applied_at: new Date(now()).toISOString(),
+      })
+    ).status,
+    200,
+  );
+  const confirmed = await lookup(client, queued.request_id);
+  assert.equal(confirmed.status, "confirmed");
+  assert.equal((await lookup(client, move.request_id)).status, "confirmed");
+
+  await skip(client.key, 9 * day);
+  assert.equal((await lookup(client, queued.request_id)).status, "unavailable");
+  assert.deepEqual(await set(client, original), confirmed);
+  assert.deepEqual((await fetched(client)).commands, []);
+});
+
+test("without FCM or client contact the Worker expires payloads and removes history seven days later", async () => {
+  const client = await connect("190011");
+  const when = ahead(5);
+  const queued = await set(client, creation("k1", when));
+  assert.equal(queued.status, "queued");
+  assert.match((await stored(client.key)).requests[0].payload, /Airport/);
+
+  // Only move the clock and inspect storage. Even refreshing OAuth would be
+  // client contact. Let workerd dispatch the due alarm asynchronously.
+  async function advanceTo(at, requests) {
+    await skipClock(client.key, at - now());
+    const expected = { requests, updates: [] };
+    for (let i = 0; i < 100; i++) {
+      if (isDeepStrictEqual(await stored(client.key), expected)) return;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    assert.deepEqual(await stored(client.key), expected);
+  }
+  const deadline = Date.parse(when.scheduled_at);
+  await advanceTo(deadline, [
+    {
+      request_id: queued.request_id,
+      payload: JSON.stringify({ scheduled_at: when.scheduled_at }),
+    },
+  ]);
+  await advanceTo(deadline + 7 * day, []);
 });
 
 test("an unanswered request is asked about for seven days after its deadline, and late proof restarts the seven days", async () => {
