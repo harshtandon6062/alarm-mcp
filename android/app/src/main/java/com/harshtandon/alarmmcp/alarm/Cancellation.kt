@@ -38,5 +38,10 @@ internal data class Cancellation(
     Absent,
     /** The alarm changed after the assistant read it, so it stays. */
     Conflict,
+    /**
+     * The phone never had the request before its deadline, so nothing was removed (#19). Unlike an
+     * applied cancellation it does not stop a later creation.
+     */
+    NotDelivered,
   }
 }

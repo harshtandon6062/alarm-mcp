@@ -123,6 +123,16 @@ Examples are independent. Either tool can return a temporary failure or invalid 
 {"request_id":"r9","status":"failed","code":"too_late","next_action":"none"}
 ```
 
+After the deadline the Worker asks the phone about every request it never answered, in the `reconcile` list of the fetch reply. The phone answers from what it kept, so a lost confirmation still arrives as proof of timely application, or says it never had the request. That second answer becomes a verified failure (#19). It replaces `expired` for a creation, an update or a cancellation, and the phone tells its owner about a creation that was never set.
+
+```json
+{"reconcile":[{"operation":"set_alarm","request_id":"r8","alarm_id":"a8","grant_id":"g1","sequence":1,"scheduled_at":"2027-01-15T01:30:00Z"}]}
+{"request_id":"r8","alarm_id":"a8","operation":"set_alarm","sequence":1,"status":"failed","code":"not_delivered"}
+{"request_id":"r8","status":"failed","code":"not_delivered","next_action":"none"}
+```
+
+Outcomes stay available for seven days after they end, and until the alarm's time if that is later. After that a lookup is `unavailable`.
+
 Retry a temporary failure with the same key and unchanged input. Use a fresh key after correcting invalid input or after the owner restores exact alarm access. A failed request with code `expired` was rejected because the time had passed. Status `expired` means an accepted request remains unconfirmed. Code `too_late` means the phone read the request after its time and set nothing; it replaces `expired` once the phone's reply arrives (#58). At or after the deadline neither side may start delivery or apply the change. Late proof of timely application corrects the result without replay.
 
 Reject missing or revoked credentials with HTTP 401. Return the same unavailable result for unknown and unauthorized request IDs. Never trust a caller-supplied installation or grant. Android rejects locally revoked grants even after fetch and sends pending revocations before fetching more work. Revocation leaves existing alarms intact.

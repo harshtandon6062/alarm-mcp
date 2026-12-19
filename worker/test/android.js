@@ -5,7 +5,7 @@ import { isDeepStrictEqual } from "node:util";
 
 // Lets a test move the Worker's clock.
 process.env.WORKER_ENTRY = "test/worker.js";
-const { browser, exchange, rpc, send, google, restart, dispose, skip } =
+const { browser, exchange, rpc, send, google, restart, dispose, skip, now } =
   await import("./client.js");
 let client, reading, result, wake, token, cancelling;
 let dropAllowRequest = false,
@@ -125,6 +125,32 @@ const server = createServer(async (req, res) => {
     }
     if (req.url === "/test/result")
       return res.end(JSON.stringify((await result).structuredContent));
+    // set_alarm arguments for a time a few minutes ahead of the Worker's clock (#19).
+    if (req.url === "/test/soon") {
+      const minutes = Number(body.toString() || 3);
+      const at = new Date(Math.ceil(now() / 60000) * 60000 + minutes * 60000);
+      return res.end(
+        JSON.stringify({
+          date: at.toISOString().slice(0, 10),
+          time: at.toISOString().slice(11, 16),
+          time_zone: "UTC",
+        }),
+      );
+    }
+    // Moves the Worker's clock on by the given milliseconds (#19).
+    if (req.url === "/test/skip") {
+      await skip([...allowed].at(-1).slice("Bearer ".length), Number(body));
+      return res.end("ok");
+    }
+    // The outcome of the last set_alarm request now, as Claude would look it up (#19).
+    if (req.url === "/test/lookup") {
+      const { request_id } = (await result).structuredContent;
+      const { structuredContent } = await rpc(token, "tools/call", {
+        name: "list_alarms",
+        arguments: { request_id },
+      });
+      return res.end(JSON.stringify(structuredContent.request));
+    }
     // Claude cancels the alarm its last request created. With "pending" the
     // phone may have fetched the creation but not applied it yet. Returns the
     // wake-up the cancellation sends.
@@ -168,6 +194,8 @@ const server = createServer(async (req, res) => {
       return res.end(JSON.stringify((await cancelling).structuredContent));
     if (req.url === "/test/list") {
       if (leaked) throw Error("Alarms left the phone before pairing");
+      // After pairing again, the new assistant reads with its own token (#21).
+      token ??= (await exchange(client)).access_token;
       const { structuredContent } = await rpc(token, "tools/call", {
         name: "list_alarms",
         arguments: {},

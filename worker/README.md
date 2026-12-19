@@ -117,9 +117,21 @@ The phone posts `{"grant_id":"…"}` to `/phone/revoke` with its installation ke
 - An Allow that is revoked before the browser finishes never becomes a grant: `/finish` returns 400. Pairing again makes a new grant with a new ID, so discarded work never resumes.
 - New grants record `grant_id` in their OAuth metadata so the stored grant can be found. Grants made before this change carry no such ID. Their stored records go when the assistant next tries to renew, or when they expire, and the checks above refuse them meanwhile.
 
-Deleting the saved alarm list after the last grant is #21.
+When the last grant goes, the Worker also forgets what it held for assistants. See [After the last assistant goes (#21)](#after-the-last-assistant-goes-21).
 
 `test/disconnect.test.js` covers each point above with two assistants on one phone.
+
+### After the last assistant goes (#21)
+
+While any assistant stays paired, disconnecting another leaves the saved list as it was. Once the last one is disconnected, nothing may read the phone's alarms, so the Worker keeps only what guards against replays and abuse:
+
+- The saved list, the record of what a read asked for and the changes waiting to appear in it are deleted. So are the phone's push token and its wake-up count. The phone registers its token again when it pairs again.
+- Each request, change and cancellation keeps its IDs, grant, sequence, deadline and outcome. Its details, idempotency key and input digest go: labels, times, references and metadata. A receipt the phone saved earlier is still received after it pairs again, and a later change to an alarm never reuses a sequence the phone has seen. The usual seven-day retention from #19 then removes the rest.
+- The list of disconnected grants stays, so a late approval never revives one. Google's request to wait and the reads' push allowance stay too.
+
+Pairing again starts from nothing: `list_alarms` returns null alarms until the phone sends a fresh list, which it does on its first contact after Allow. An alarm the Worker knows only from a disconnected assistant's confirmed creation is `unknown_alarm` to `update_alarm` and `cancel_alarm` until that list arrives. The new grant never sees the old grants' requests, as before.
+
+`test/clear.test.js` covers each point. Its storage check reads the Worker's state through the test entry point only. The [Android check](../android/README.md) `DeliveryTest#afterTheLastAssistantGoesLocalAlarmsStayAndPairingAgainSharesOnlyAFreshList` covers the phone side.
 
 ### Delivery retries (#18)
 
@@ -204,3 +216,19 @@ Call `update_alarm` with `idempotency_key`, `alarm_id`, the `expected_revision` 
 `test/update.test.js` covers the schema, refusal before delivery, the phone's conflicts, deadlines with snoozes, a confirmed move before the next sync, validation and key reuse, expiry and a ringing alarm.
 
 Updates and cancellations for one alarm share its sequence, and a key used by one of the two tools cannot be reused by the other. `test/update-cancel.test.js` covers both.
+
+### Late confirmations and retention (#19)
+
+A request whose deadline passes with no answer from the phone stays `expired`, with its warning, until the phone says what became of it. Missing evidence never counts as failure.
+
+- Every `/phone/fetch` reply carries `reconcile`, a list of such requests for grants still paired, when there are any: `operation`, `request_id`, `alarm_id`, `grant_id`, `sequence`, and for a creation only its `scheduled_at`, so the phone can tell its owner. Nothing in it can be applied.
+- The phone answers through `/phone/ack` as it would have answered the request. Proof that it applied the request before the deadline confirms it, as before. If the phone never had the request it answers `{"status":"failed","code":"not_delivered"}`, which the Worker accepts only after the deadline, for creations, updates and cancellations alike. The result is `failed` with code `not_delivered` and `next_action` none, a verified failure: nothing changed and the alarm will not ring. Changes folded into a creation share its outcome. Once an outcome is saved no other answer replaces it.
+- The phone keeps every answer it gave, so a late copy of a request it reported as never received is refused for good. A creation whose registration with Android was interrupted gets no answer, because Android may still ring it.
+
+Retention runs on every contact, from an assistant or the phone:
+
+- Once delivery can no longer happen, a creation keeps only its time, until the phone has answered, and an update only a confirmed new time. Labels, references and metadata go.
+- An outcome is kept seven days after the Worker first saw it, or seven days after the deadline of a request that never got one, and never before that deadline, so a key still returns its first outcome until a replay could no longer change anything. After that a lookup returns `unavailable` and the phone is no longer asked about it. A replay of a forgotten creation is refused as `expired`, because its time has passed.
+- Each alarm remembers the last sequence its changes used, so a later change never reuses the number of a forgotten one.
+
+`test/reconcile.test.js` covers late proof for creations, updates and cancellations, `not_delivered` before and after the deadline, a folded change and a targeted cancellation, the seven days from the deadline and from a late confirmation, replay protection until the alarm's time, trimmed details and sequences after older changes are forgotten. Its storage check reads the Worker's SQLite through the test entry point only. `test/android.js` gained `/test/soon`, `/test/skip` and `/test/lookup` for the Android end-to-end check.

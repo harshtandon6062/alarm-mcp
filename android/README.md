@@ -616,6 +616,25 @@ Each answer is saved without the change in `updates.json` and repeated for the s
 
 The new tests were written before the code they check, so the instrumentation APK first failed to compile against the old app. On 18 December 2026 the GitHub-hosted API 36 emulator ran `UpdateTest` on the merge of `f6640f4` into `dd59f35`: 8/8 passed on the first attempt ([run 50263753908](https://github.com/harshtandon6062/alarm-mcp/actions/runs/50263753908)).
 
+### Late confirmations (#19)
+
+After a request's deadline the Worker's fetch reply can carry a `reconcile` list of requests it never got an answer for. The phone answers each one, for paired assistants only, after it has handled the commands in the same reply.
+
+- If it kept an answer, it sends that answer again, so a lost confirmation of timely application still reaches the Worker.
+- If it never had the request, it saves a `not_delivered` answer and sends it. A later copy of that request then gets the same answer and is never applied. A `not_delivered` cancellation does not stop a creation, because nothing was cancelled.
+- If the creation's registration with Android was interrupted, it answers nothing, because Android may still ring the alarm.
+- The first time it records that it never had a creation, it posts one "Alarm not set" notification with the requested date and time, on its own "Alarms that were not set" channel. Nothing is posted for a request that is only unconfirmed, for an update or a cancellation, or for a request the phone read after its time (`too_late`).
+
+| Method | Checks |
+| --- | --- |
+| `ReconcileTest#aCreationThePhoneNeverHadIsReportedNotDeliveredAndCanNeverBeSetLater` | The answer is new only once, is resent until accepted and survives a restart, and a late copy of the creation sets nothing |
+| `ReconcileTest#aCreationThePhoneSetGetsItsSavedReceiptAgain` | A creation the phone applied gets its saved receipt, even after the alarm rang |
+| `ReconcileTest#aCreationWhoseRegistrationWasInterruptedStaysUncertain` | No answer while Android may still ring the alarm |
+| `ReconcileTest#aChangeThePhoneNeverHadIsReportedNotDeliveredAndARepeatGetsItsFirstAnswer` | Updates and cancellations the phone never had are answered `not_delivered` once and leave the alarm unchanged |
+| `ReconcileTest#aCancellationThePhoneNeverHadDoesNotStopACreation` | Only an applied cancellation stops a later creation |
+| `ReconcileTest#aChangeThePhoneAnsweredGetsThatAnswerAgain` | Saved answers to an update and a cancellation are sent again |
+| `DeliveryTest#anAlarmThatNeverReachedThePhoneIsReportedNotDeliveredAndNeverSet` | End to end with the local Worker: the phone is unreachable until after the alarm's time, Claude's lookup changes from `expired` to `not_delivered`, one notice is posted and no alarm is set |
+
 ## The ringing screen in tests (#61)
 
 The Compose test rule draws the frames of every window in the app, the ringing screen included, and only while the test is calling the rule. The ringing tests used to wait with UiAutomator alone, so the ringing screen kept its first frame. When Android delivered two alarms due together a moment apart, the screen opened with one and never showed the other, and `RingingTest#alarmsDueTogetherShareOneSoundAndScreenAndAreDismissedTogether` timed out waiting for "Take passport". Ringing-screen waits now go through `composeRule.waitForText(phone, …)` in `ScreenWaits.kt`, which waits with `composeRule.waitUntil` around the same UiAutomator check and timeouts. No assertion changed.
@@ -701,3 +720,11 @@ Without a Worker origin, as in a release build without `-PworkerOrigin`, Setting
 | Connected assistants opens the list, and Back returns to Settings | `SettingsTest#connectedAssistantsOpensTheirListAndBackReturnsToSettings` |
 
 `SettingsTest` reads the list's colour from its pixels. The ringing screen's darkness in light appearance is `RingingTest`'s existing check. Not tested: a physical phone, TalkBack, and real addresses for the four links.
+
+## After the last assistant goes (#21)
+
+The phone changes nothing here. Disconnecting the last assistant leaves its alarms, Recent and their schedule alone, and Recent never leaves the phone. Once no assistant is approved, the phone sends no list and fetches nothing. When the person pairs again, the first contact after Allow registers the push token, fetches and sends the whole current list, which is the fresh list the Worker now waits for, because it deleted its copy when the last assistant went (see the [Worker notes](../worker/README.md#after-the-last-assistant-goes-21)).
+
+| Check | Where |
+| --- | --- |
+| End to end with the local Worker: Claude sets an alarm and Recent holds a dismissed one; Claude asks for a second alarm and the person disconnects before it reaches the phone; the phone's alarms and Recent are unchanged; after pairing again Claude sees no list until the phone sends one, then sees only the phone's alarms; the second alarm is never set | `DeliveryTest#afterTheLastAssistantGoesLocalAlarmsStayAndPairingAgainSharesOnlyAFreshList` |
