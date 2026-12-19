@@ -84,6 +84,10 @@ export async function skipToWake(key) {
   if (wait > 0) await skip(key, wait);
   return true;
 }
+/** The details the Worker still keeps for an installation's requests (test entry only). */
+export async function stored(key) {
+  return (await send("/test/stored?installation=" + installation(key))).json();
+}
 export async function dispose() {
   await server.dispose();
   rmSync(storage, { recursive: true, force: true });
@@ -152,10 +156,12 @@ async function browser(
   // https://fetch.spec.whatwg.org/#append-a-request-origin-header
   const from =
     page.headers.get("referrer-policy") === "no-referrer" ? "null" : origin;
-  const flow = (await page.text()).match(/name="flow" value="([^"]+)"/)[1];
+  const html = await page.text();
+  const flow = html.match(/name="flow" value="([^"]+)"/)[1];
   return {
     client_id,
     code_verifier,
+    html,
     enter: (code) => form("/pair", { flow, code }, from),
     finish: () => form("/finish", { flow }, from),
   };

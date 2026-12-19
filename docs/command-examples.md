@@ -57,6 +57,12 @@ In the planned snapshot example, the user disables a1. Android advances its revi
 
 Author IDs are opaque, never credentials. Current alarms are shared across paired assistants on this installation. Request lookups and pending changes require authorization for that request. Never return Recent.
 
+Once an alarm a creating assistant made has ended, `list_alarms` also returns `outcomes` to that assistant alone (#29). Each record has only the alarm ID, its reference, the outcome (`deleted`, `dismissed`, `missed`, `skipped` or `cancelled`) and when it happened. It stays until seven days after the alarm was due and is missing when there are none. Other assistants never see it.
+
+```json
+{"synced_at":"2027-01-14T18:05:00Z","alarms":[],"outcomes":[{"alarm_id":"a1","external_source":"calendar:personal","external_id":"event7","outcome":"deleted","outcome_at":"2027-01-14T18:04:30Z"}]}
+```
+
 If the person instead snoozes a ringing a1 at 07:00:05 in Kolkata, `snoozed_until` gives its next ring. This field is optional and nullable. Treat null and a missing field alike as not snoozed. `scheduled_at` keeps the original time. A snooze changes neither the revision nor any author or modification field, so requests that expect the current revision stay valid.
 
 ```json
@@ -122,6 +128,16 @@ Examples are independent. Either tool can return a temporary failure or invalid 
 {"request_id":"r8","status":"expired","warning":"Application is unconfirmed. The alarm may still ring.","next_action":"none"}
 {"request_id":"r9","status":"failed","code":"too_late","next_action":"none"}
 ```
+
+After the deadline the Worker asks the phone about every request it never answered, in the `reconcile` list of the fetch reply. The phone answers from what it kept, so a lost confirmation still arrives as proof of timely application, or says it never had the request. That second answer becomes a verified failure (#19). It replaces `expired` for a creation, an update or a cancellation, and the phone tells its owner about a creation that was never set.
+
+```json
+{"reconcile":[{"operation":"set_alarm","request_id":"r8","alarm_id":"a8","grant_id":"g1","sequence":1,"scheduled_at":"2027-01-15T01:30:00Z"}]}
+{"request_id":"r8","alarm_id":"a8","operation":"set_alarm","sequence":1,"status":"failed","code":"not_delivered"}
+{"request_id":"r8","status":"failed","code":"not_delivered","next_action":"none"}
+```
+
+Outcomes stay available for seven days after they end, and until the alarm's time if that is later. After that a lookup is `unavailable`.
 
 Retry a temporary failure with the same key and unchanged input. Use a fresh key after correcting invalid input or after the owner restores exact alarm access. A failed request with code `expired` was rejected because the time had passed. Status `expired` means an accepted request remains unconfirmed. Code `too_late` means the phone read the request after its time and set nothing; it replaces `expired` once the phone's reply arrives (#58). At or after the deadline neither side may start delivery or apply the change. Late proof of timely application corrects the result without replay.
 

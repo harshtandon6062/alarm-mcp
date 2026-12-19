@@ -46,6 +46,12 @@ internal fun ApprovalPrompt(assistant: String, busy: Boolean, onDecision: (Boole
       "$assistant can view and manage all current alarms, including alarms you created " +
         "manually and metadata from other assistants."
     )
+    Text(
+      "$assistant can also see how alarms it creates ended (deleted, dismissed, missed, skipped " +
+        "or cancelled) and when, until seven days after they were due, or until you disconnect " +
+        "it. It never sees Recent, the labels or custom details of ended alarms, or how other " +
+        "assistants’ alarms ended."
+    )
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
       TextButton(enabled = !busy, onClick = { onDecision(false) }) { Text("Cancel") }
       Button(enabled = !busy, onClick = { onDecision(true) }) { Text("Allow") }

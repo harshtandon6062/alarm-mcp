@@ -17,6 +17,7 @@ function page(flow, waiting = false, status = 200) {
     <title>Connect Claude to Agent Alarm</title>
     <h1>Connect Claude to Agent Alarm</h1>
     <p>Claude can view and manage all current alarms, including manual alarms and metadata from other assistants.</p>
+    <p>Claude can also see how alarms it creates ended (deleted, dismissed, missed, skipped or cancelled) and when, until seven days after they were due, or until you disconnect it. It never sees Recent, the labels or custom details of ended alarms, or how other assistants' alarms ended.</p>
     <form method="post" action="/${waiting ? "finish" : "pair"}">
     <input type="hidden" name="flow" value="${flow}">
     ${waiting ? "<p>Approve Claude on your phone, then continue.</p>" : '<label>Six-digit code from Agent Alarm <input required name="code" inputmode="numeric" pattern="[0-9]{6}"></label>'}

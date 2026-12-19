@@ -161,7 +161,7 @@ The phone posts its whole current list to `/phone/sync` as `{"version":3,"as_of"
 - Its `as_of` is no earlier than the last time a read asked the phone for a list.
 - It includes every change the phone has confirmed, or was taken after the confirmation.
 
-A fresh list returns at once. Otherwise the Worker wakes the phone and waits up to ten seconds. If the phone answers, the call returns its list without a warning. If not, the call returns the last list with a warning. A `request_id` is looked up after the wait, so its outcome includes anything the phone confirmed meanwhile.
+A fresh list returns at once. Otherwise the Worker wakes the phone and waits up to ten seconds. If the phone answers, the call returns its list without a warning. If not, the call returns the last list with a warning. Only the requesting grant can look up its creation, update or cancellation by `request_id`. The lookup runs after the wait, so its outcome includes anything the phone confirmed meanwhile.
 
 #### Wake-ups for reads
 
@@ -204,3 +204,33 @@ Call `update_alarm` with `idempotency_key`, `alarm_id`, the `expected_revision` 
 `test/update.test.js` covers the schema, refusal before delivery, the phone's conflicts, deadlines with snoozes, a confirmed move before the next sync, validation and key reuse, expiry and a ringing alarm.
 
 Updates and cancellations for one alarm share its sequence, and a key used by one of the two tools cannot be reused by the other. `test/update-cancel.test.js` covers both.
+
+### Outcomes of an assistant's alarms (#29)
+
+The phone adds `outcomes` to each list it posts to `/phone/sync`: one record per ended alarm that an assistant created, as `{"alarm_id","created_by","scheduled_at","outcome","outcome_at"}` with optional `external_source` and `external_id`. `outcome` is `deleted`, `dismissed`, `missed`, `skipped` or `cancelled`. A malformed record refuses the whole copy with 400. Other fields, such as a label or metadata, are dropped.
+
+- The records follow the list's version rule: a late copy with a lower number never replaces them.
+- The Worker keeps only records whose `created_by` is a grant still paired with the phone. It drops a grant's records when the phone disconnects it, and drops them again from any copy that arrives later, so a copy taken before the disconnection cannot bring them back. Pairing again makes a new grant, which never sees the old records.
+- A record goes seven days after its alarm was due (`scheduled_at`), even if the phone sends nothing more. The Durable Object's alarm also fires then, so the record leaves storage on time.
+- `list_alarms` returns `outcomes` with only the caller's records and only `alarm_id`, the reference, `outcome` and `outcome_at`. The field is missing when there are none. It is separate from `request`: a confirmed request can have an alarm that was later cancelled.
+- An outcome never blocks a fresh `set_alarm` for the same commitment, and a replay of an old key still returns its first outcome without reaching the phone.
+- The authorization page and the tool description say what an assistant learns and for how long. The phone's approval prompt says the same.
+
+`test/outcomes.test.js` covers grant isolation and the shared fields, the five outcomes and malformed records, retention by due time with an early deletion and an offline expiry, disconnection with a late copy and fresh pairing, the separation from request status, fresh creation and replay, and the disclosures.
+
+
+### Late confirmations and retention (#19)
+
+A request whose deadline passes with no answer from the phone stays `expired`, with its warning, until the phone says what became of it. Missing evidence never counts as failure.
+
+- Every `/phone/fetch` reply carries `reconcile`, a list of such requests for grants still paired, when there are any: `operation`, `request_id`, `alarm_id`, `grant_id`, `sequence`, and for a creation only its `scheduled_at`, so the phone can tell its owner. Nothing in it can be applied.
+- The phone answers through `/phone/ack` as it would have answered the request. Proof that it applied the request before the deadline confirms it, as before. If the phone never had the request it answers `{"status":"failed","code":"not_delivered"}`, which the Worker accepts only after the deadline, for creations, updates and cancellations alike. The result is `failed` with code `not_delivered` and `next_action` none, a verified failure: nothing changed and the alarm will not ring. Changes folded into a creation share its outcome. Once an outcome is saved no other answer replaces it.
+- The phone keeps every answer it gave, so a late copy of a request it reported as never received is refused for good. A creation whose registration with Android was interrupted gets no answer, because Android may still ring it.
+
+Retention runs on every contact, from an assistant or the phone:
+
+- Once delivery can no longer happen, a creation keeps only its time, until the phone has answered, and an update only a confirmed new time. Labels, references and metadata go.
+- An outcome is kept seven days after the Worker first saw it, or seven days after the deadline of a request that never got one, and never before that deadline, so a key still returns its first outcome until a replay could no longer change anything. After that a lookup returns `unavailable` and the phone is no longer asked about it. A replay of a forgotten creation is refused as `expired`, because its time has passed.
+- Each alarm remembers the last sequence its changes used, so a later change never reuses the number of a forgotten one.
+
+`test/reconcile.test.js` covers late proof for creations, updates and cancellations, `not_delivered` before and after the deadline, a folded change and a targeted cancellation, the seven days from the deadline and from a late confirmation, replay protection until the alarm's time, trimmed details and sequences after older changes are forgotten. Its storage check reads the Worker's SQLite through the test entry point only. `test/android.js` gained `/test/soon`, `/test/skip` and `/test/lookup` for the Android end-to-end check.

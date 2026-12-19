@@ -30,5 +30,9 @@ class AgentAlarmApplication : Application() {
       // Sharing must never stop the app, which may be ringing.
       alarms.current.collect { runCatching { shareAlarms(this@AgentAlarmApplication) } }
     }
+    // An assistant's alarm can end, or its deletion stop being undoable, without changing the list.
+    CoroutineScope(Dispatchers.Default).launch {
+      alarms.outcomes.collect { runCatching { shareAlarms(this@AgentAlarmApplication) } }
+    }
   }
 }

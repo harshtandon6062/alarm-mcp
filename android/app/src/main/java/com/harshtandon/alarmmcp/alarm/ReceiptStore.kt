@@ -24,6 +24,7 @@ internal class ReceiptStore(directory: File) {
         existingAlarmId = item.optString("existingAlarmId").takeIf { item.has("existingAlarmId") },
         existingRevision = if (item.has("existingRevision")) item.getInt("existingRevision") else null,
         tooLate = item.optBoolean("tooLate"),
+        notDelivered = item.optBoolean("notDelivered"),
       )
     }
   }
@@ -40,6 +41,7 @@ internal class ReceiptStore(directory: File) {
           .putOpt("existingAlarmId", it.existingAlarmId)
           .putOpt("existingRevision", it.existingRevision)
           .putOpt("tooLate", it.tooLate.takeIf { late -> late })
+          .putOpt("notDelivered", it.notDelivered.takeIf { never -> never })
       )
     }
     file.writeText(json.toString())
