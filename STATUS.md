@@ -2,11 +2,11 @@
 
 **T3 is coordinating the recovered checkout** while Duet is paused. All tests run on GitHub Actions. Check issue comments and labels for live assignments, claims and pauses before assigning work. A clone, routine or status question does not resume work.
 
-Start from `integration/agent-alarm`. Read its actual HEAD with `git rev-parse HEAD` and confirm with `git ls-remote origin refs/heads/integration/agent-alarm`. Integration base for this candidate is a7ba7b5 (#23). Main remains at 88a91e9.
+Start from `integration/agent-alarm`. Read its actual HEAD with `git rev-parse HEAD` and confirm with `git ls-remote origin refs/heads/integration/agent-alarm`. Latest product integration is 3feb423 (#19, #21 and #29). Main remains at 88a91e9.
 
 ## Verified on integration
 
-20 of 28 sub-issues are integrated, plus bugs #38, #49, #56, #70, #69, #51, #66 and #61, issue #58 and the line-215 part of #71. Issues remain open until final review. Verify the history and test evidence when resuming.
+23 of 28 original plan sub-issues are integrated, plus bugs #38, #49, #56, #70, #69, #51, #66 and #61, issue #58 and the line-215 part of #71. Issues remain open until final review. Verify the history and test evidence when resuming.
 
 - #2 9ade624, #3 0b2cb52 plus d918401 and Android wiring in 9ade624
 - #4 149293e, #5 0c0a690, #6 ca086ef and #7 759028d (milestone 1 reviewed)
@@ -25,6 +25,8 @@ Start from `integration/agent-alarm`. Read its actual HEAD with `git rev-parse H
 - Bug #49 320039d, merging PR #50 at 436eec6 onto 752bc78 through candidate draft PR #62. The real-time Worker test "a read shares a request's wake-up and leaves its deadline and retries alone" read its push count while the request's own retry could fire; the test now starts that read at 15 seconds instead of 20, with a check that the request finished in time, and asserts the same behaviour. Only `worker/test/refresh.test.js` changed, so the Android tree is the one run 50261853359 tested and no emulator run was needed. On 320039d: `npm test` 93 pass, 3 skipped; real-time `npm run test:expiry` 96 of 96; `refresh.test.js` alone in real time 16 of 16 three times. #49 is a bug, not one of the 28 sub-issues.
 
 - #23 a7ba7b5 merged Settings and appearance. [Hosted checks](https://github.com/harshtandon6062/alarm-mcp/actions/runs/50364984484) passed 195 of 195 methods.
+
+- #19, #21 and #29 integrated at 3feb423 through PR #85. Tree e9e27e2 matched all five Android shards and both hosted jobs. [212/212 emulator cases](https://github.com/harshtandon6062/alarm-mcp/actions/runs/50493247300) passed after one rerun of shard 3 (System UI unresponsive on the first attempt). [Evidence](docs/evidence/19-21-29.tsv). [Hosted checks](https://github.com/harshtandon6062/alarm-mcp/actions/runs/50493247283) passed Android builds, unit tests, lint and Worker tests (140 plus 4 skips, 144/144 with real expiry).
 
 ## Cloud workflow measurements (#9)
 
@@ -59,7 +61,7 @@ Rerun before treating these as regressions. Never relax their assertions.
 - Cost rule (Harsh, 18 December, "Trim it and continue"): the full emulator suite runs once per ticket, on the exact merge with the integration tip. Ticket branches run only their targeted tests. A ticket branch's own full run counts as that check only when the branch already contains the current tip, so integration can fast-forward to the exact tree it tested. One infrastructure re-run per job at most. Harsh made the repository public on 18 December, so standard GitHub-hosted runners no longer use the paid Actions allowance and the earlier $18 limit and $17.50 stop no longer constrain emulator runs. About $16 was used before that.
 - Integration order (18 December, after the repository went public; merges are grouped): #15, #51 and group 2 landed in fbf03d2, and group 3 (#20 and #40) in 70c9818. Further tickets are grouped the same way: one candidate and one sharded full run per group, and integration fast-forwards only when that run is green. If a group fails, its PRs run separately to find the cause. #40's first exact merge 7b677d8 (run 50323145926) failed 163 of 165: its own new check found no missed-alarm notice within 60 s (fixed on PR #75 by refreshing the ringing service's restart request), and `CreateAndEditAlarmTest` line 215, which PR #78 fixed.
 - #40 and #14 both added an ADR numbered 0007; #16 holds 0008, so #40's head ee83e7c renumbers its ADR to 0009.
-- PR #85 combines #19 (late confirmations and cancellation lookup), #21 (last disconnection cleanup from PR #89 at 657cc43) and #29 (creator-only outcomes). Verify the combined tree before marking any of these integrated. #24 follows acceptance.
+- #24 is under review for 759028d..3feb423. The [standards review](docs/reviews/24-standards.md) found five issues. Keep the specification review separate. Do not advance to release readiness until the findings are resolved and verified.
 - Harsh decided the seven days run from the final snoozed ring time. The regression test failed before the fix at dd7a6e9 and all seven OutcomeTest cases passed at ea2ce51.
 - Defer real-phone release checks to the feature-complete candidate. No deployment, spending, main merge or publication without Harsh's approval.
 - Only the integration task edits this file, at acceptance or handoff. Use issue comments and labels for live assignments, checkpoints and pauses. Record active branch, base and tested SHA, next action, blockers and evidence. Use Git history and run results to resolve stale entries.
