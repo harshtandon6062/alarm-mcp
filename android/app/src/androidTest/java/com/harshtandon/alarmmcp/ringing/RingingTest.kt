@@ -72,6 +72,29 @@ class RingingTest {
     }
   }
 
+  @Test
+  fun fallbackSoundDiagnosticsKeepPrivateFilenamesOutOfTheLog() {
+    val saved = phone.shell("settings get system alarm_alert").trim()
+    try {
+      phone.shell("settings put system alarm_alert file:///data/local/tmp/PrivateChime26.ogg")
+      phone.lock()
+      ringTogether("PrivateLabel26")
+      phone.waitForText("PrivateLabel26")
+      phone.waitUntil("a fallback sound plays") { phone.alarmSoundsPlaying() > 0 }
+      phone.waitForText("Dismiss").click()
+      phone.waitUntil("the alarm sound stops") { phone.alarmSoundsPlaying() == 0 }
+
+      val pid = android.os.Process.myPid()
+      val warnings = phone.shell("logcat -d --pid=$pid -s RingingService:W")
+      assertTrue("Expected a failed default sound diagnostic", warnings.contains("Default sound"))
+      assertFalse("Sound filename leaked", warnings.contains("PrivateChime26"))
+      assertFalse("Alarm label leaked", warnings.contains("PrivateLabel26"))
+    } finally {
+      if (saved == "null" || saved.isEmpty()) phone.shell("settings delete system alarm_alert")
+      else phone.shell("settings put system alarm_alert $saved")
+    }
+  }
+
   /** A new phone chooses its default sounds only after it has scanned them, minutes after it starts. */
   @Test
   fun anAlarmRingsAloudBeforeThePhoneHasChosenItsDefaultSounds() {
