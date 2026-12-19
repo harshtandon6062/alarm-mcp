@@ -30,6 +30,17 @@ export class Commands extends Production {
     const at = await this.ctx.storage.getAlarm();
     return this.running ? "running" : at === null ? null : at - real();
   }
+  // What the Worker still keeps of each request's details, for checks on retention (#19).
+  stored() {
+    return Object.fromEntries(
+      ["requests", "updates"].map((table) => [
+        table,
+        this.sql
+          .exec(`SELECT request_id,payload FROM ${table} ORDER BY rowid`)
+          .toArray(),
+      ]),
+    );
+  }
   async skip(ms) {
     const at = await this.ctx.storage.getAlarm();
     skipped += ms;
@@ -41,6 +52,12 @@ export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
     if (url.pathname === "/test/logs") return Response.json(logs.splice(0));
+    if (url.pathname === "/test/stored")
+      return Response.json(
+        await env.COMMANDS.getByName(
+          url.searchParams.get("installation"),
+        ).stored(),
+      );
     if (url.pathname !== "/test/clock") return worker.fetch(request, env, ctx);
     const { installation, skip, total } = await request.json();
     if (total !== undefined) skipped = total;
