@@ -4,8 +4,10 @@ import com.harshtandon.alarmmcp.alarm.Alarm
 import java.time.Instant
 
 /**
- * The alarm a ring request rings, or null. The receiver has just confirmed a first request.
- * Android repeats a request after a restart, when the alarm may have ended or been snoozed.
+ * A first delivery can be an old broadcast after a time change. Check the current ring time
+ * even then. A redelivery after a restart also requires the alarm to still exist.
  */
-internal fun alarmToRing(saved: Alarm?, delivered: Alarm, redelivered: Boolean, now: Instant): Alarm? =
-  if (redelivered) saved?.takeIf { it.nextRing <= now } else saved ?: delivered
+internal fun alarmToRing(saved: Alarm?, delivered: Alarm, redelivered: Boolean, now: Instant): Alarm? {
+  val alarm = if (redelivered) saved else saved ?: delivered
+  return alarm?.takeIf { it.nextRing <= now }
+}
