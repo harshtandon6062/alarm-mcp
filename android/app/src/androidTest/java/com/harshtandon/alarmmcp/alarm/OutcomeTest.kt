@@ -159,6 +159,26 @@ class OutcomeTest {
   }
 
   @Test
+  fun aSnoozedOutcomeExpiresSevenDaysAfterTheFinalRing() {
+    val alarms = open()
+    alarms.create("flight")
+    val ids = setOf("flight")
+    now = inAnHour
+    assertEquals(ids, alarms.snooze(ids))
+    now = inAnHour.plusSeconds(600)
+    assertEquals(ids, alarms.snooze(ids))
+    val finalRing = inAnHour.plusSeconds(1200)
+    now = finalRing.plusSeconds(5)
+    alarms.dismiss(ids)
+
+    val expiry = finalRing.plus(Duration.ofDays(7))
+    now = expiry.minusSeconds(1)
+    assertEquals(mapOf("flight" to AlarmOutcome.Kind.Dismissed), open().shared())
+    now = expiry
+    assertTrue(open().shared().isEmpty())
+  }
+
+  @Test
   fun aRecordStaysUntilSevenDaysAfterItsAlarmWasDue() {
     val alarms = open()
     val due = now.plus(Duration.ofDays(30))
