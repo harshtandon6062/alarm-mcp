@@ -11,7 +11,7 @@ data class AlarmOutcome(
   val alarmId: String,
   /** The grant of the assistant that created the alarm. */
   val createdBy: String,
-  /** When the alarm was due to ring. The record goes seven days later. */
+  /** Final due time, including any snoozes. The record expires seven days later. */
   val scheduledAt: Instant,
   val kind: Kind,
   /** When the alarm ended. */

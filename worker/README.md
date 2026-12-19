@@ -211,7 +211,7 @@ The phone adds `outcomes` to each list it posts to `/phone/sync`: one record per
 
 - The records follow the list's version rule: a late copy with a lower number never replaces them.
 - The Worker keeps only records whose `created_by` is a grant still paired with the phone. It drops a grant's records when the phone disconnects it, and drops them again from any copy that arrives later, so a copy taken before the disconnection cannot bring them back. Pairing again makes a new grant, which never sees the old records.
-- A record goes seven days after its alarm was due (`scheduled_at`), even if the phone sends nothing more. The Durable Object's alarm also fires then, so the record leaves storage on time.
+- A record goes seven days after its alarm was due (the outcome’s `scheduled_at` includes the final snooze), even if the phone sends nothing more. The Durable Object's alarm also fires then, so the record leaves storage on time.
 - `list_alarms` returns `outcomes` with only the caller's records and only `alarm_id`, the reference, `outcome` and `outcome_at`. The field is missing when there are none. It is separate from `request`: a confirmed request can have an alarm that was later cancelled.
 - An outcome never blocks a fresh `set_alarm` for the same commitment, and a replay of an old key still returns its first outcome without reaching the phone.
 - The authorization page and the tool description say what an assistant learns and for how long. The phone's approval prompt says the same.

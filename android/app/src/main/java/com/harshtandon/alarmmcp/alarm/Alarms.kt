@@ -82,7 +82,7 @@ class Alarms internal constructor(
   private fun recordOutcome(alarm: Alarm, kind: AlarmOutcome.Kind, at: Instant, undoable: String? = null) {
     if (alarm.createdBy == USER) return
     endings[alarm.id] =
-      AlarmOutcome(alarm.id, alarm.createdBy, alarm.scheduledAt, kind, at, alarm.externalSource, alarm.externalId)
+      AlarmOutcome(alarm.id, alarm.createdBy, alarm.nextRing, kind, at, alarm.externalSource, alarm.externalId)
     keepOutcomes(undoable = undoable)
   }
 
