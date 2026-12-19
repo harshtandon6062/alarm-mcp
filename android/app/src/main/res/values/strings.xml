@@ -13,6 +13,9 @@
     <string name="alarm_ringing">Alarm ringing</string>
     <string name="missed_alarm">Missed alarm</string>
     <string name="missed_channel">Missed alarms</string>
+    <string name="undelivered_channel">Alarms that were not set</string>
+    <string name="alarm_not_set">Alarm not set</string>
+    <string name="alarm_not_delivered">An assistant asked for an alarm at %1$s, but the request didn\'t reach this phone in time.</string>
     <string name="ringing_channel">Ringing alarms</string>
     <plurals name="alarms_ringing">
         <item quantity="one">%d alarm ringing</item>

@@ -89,6 +89,30 @@ class DeliveryWorker(context: Context, parameters: WorkerParameters) : Worker(co
         val receipt = app.alarms.answer(alarm, deadline) ?: continue
         send(receipt)
       }
+      // After a request's deadline the Worker asks what became of it (#19). The phone answers from
+      // what it kept, or says it never had the request and tells the person once about an alarm
+      // that was never set.
+      val questions = reply.optJSONArray("reconcile")
+      for (question in (0 until (questions?.length() ?: 0)).map { questions!!.getJSONObject(it) }) {
+        if (!phone.approved(question.getString("grant_id"))) continue
+        val requestId = question.getString("request_id")
+        val alarmId = question.getString("alarm_id")
+        when (question.getString("operation")) {
+          "set_alarm" -> {
+            val reconciled = app.alarms.reconcileCreation(requestId, alarmId) ?: continue
+            if (reconciled.firstTime) {
+              runCatching { Instant.parse(question.getString("scheduled_at")) }.getOrNull()?.let {
+                notifyAlarmNotDelivered(app, requestId, it)
+              }
+            }
+            send(reconciled.answer)
+          }
+          "update_alarm" ->
+            sendUpdate(app.alarms.reconcileUpdate(requestId, alarmId, question.getInt("sequence")).answer)
+          "cancel_alarm" ->
+            send(app.alarms.reconcileCancellation(requestId, alarmId, question.getInt("sequence")).answer)
+        }
+      }
       // Confirmations go first because an assistant may be waiting for one. The list is sent even
       // if nothing changed, because an assistant may have asked for it.
       shareAlarmsNow(app, phone, reply.asOf)
@@ -114,6 +138,7 @@ private fun acknowledgement(cancellation: Cancellation): JSONObject {
     Cancellation.Status.Conflict ->
       json.put("status", "conflict").put("code", "stale_revision")
         .put("current_revision", cancellation.revision)
+    Cancellation.Status.NotDelivered -> json.put("status", "failed").put("code", "not_delivered")
   }
 }
 
@@ -122,7 +147,9 @@ internal fun acknowledgement(receipt: Receipt): JSONObject {
     .put("request_id", receipt.requestId)
     .put("alarm_id", receipt.alarmId)
     .put("sequence", 1)
-  return if (receipt.tooLate) {
+  return if (receipt.notDelivered) {
+    json.put("status", "failed").put("code", "not_delivered")
+  } else if (receipt.tooLate) {
     json.put("status", "failed").put("code", "too_late")
   } else if (receipt.appliedAt == null) {
     json.put("status", "failed").put("code", "exact_alarm_access_required")
@@ -240,5 +267,6 @@ internal fun updateAcknowledgement(answer: UpdateAnswer): JSONObject {
     UpdateAnswer.Status.NotFound -> json.put("status", "conflict").put("code", "alarm_not_found")
     UpdateAnswer.Status.AccessRequired ->
       json.put("status", "failed").put("code", "exact_alarm_access_required")
+    UpdateAnswer.Status.NotDelivered -> json.put("status", "failed").put("code", "not_delivered")
   }
 }

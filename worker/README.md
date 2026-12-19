@@ -204,3 +204,19 @@ Call `update_alarm` with `idempotency_key`, `alarm_id`, the `expected_revision` 
 `test/update.test.js` covers the schema, refusal before delivery, the phone's conflicts, deadlines with snoozes, a confirmed move before the next sync, validation and key reuse, expiry and a ringing alarm.
 
 Updates and cancellations for one alarm share its sequence, and a key used by one of the two tools cannot be reused by the other. `test/update-cancel.test.js` covers both.
+
+### Late confirmations and retention (#19)
+
+A request whose deadline passes with no answer from the phone stays `expired`, with its warning, until the phone says what became of it. Missing evidence never counts as failure.
+
+- Every `/phone/fetch` reply carries `reconcile`, a list of such requests for grants still paired, when there are any: `operation`, `request_id`, `alarm_id`, `grant_id`, `sequence`, and for a creation only its `scheduled_at`, so the phone can tell its owner. Nothing in it can be applied.
+- The phone answers through `/phone/ack` as it would have answered the request. Proof that it applied the request before the deadline confirms it, as before. If the phone never had the request it answers `{"status":"failed","code":"not_delivered"}`, which the Worker accepts only after the deadline, for creations, updates and cancellations alike. The result is `failed` with code `not_delivered` and `next_action` none, a verified failure: nothing changed and the alarm will not ring. Changes folded into a creation share its outcome. Once an outcome is saved no other answer replaces it.
+- The phone keeps every answer it gave, so a late copy of a request it reported as never received is refused for good. A creation whose registration with Android was interrupted gets no answer, because Android may still ring it.
+
+Retention runs on every contact, from an assistant or the phone:
+
+- Once delivery can no longer happen, a creation keeps only its time, until the phone has answered, and an update only a confirmed new time. Labels, references and metadata go.
+- An outcome is kept seven days after the Worker first saw it, or seven days after the deadline of a request that never got one, and never before that deadline, so a key still returns its first outcome until a replay could no longer change anything. After that a lookup returns `unavailable` and the phone is no longer asked about it. A replay of a forgotten creation is refused as `expired`, because its time has passed.
+- Each alarm remembers the last sequence its changes used, so a later change never reuses the number of a forgotten one.
+
+`test/reconcile.test.js` covers late proof for creations, updates and cancellations, `not_delivered` before and after the deadline, a folded change and a targeted cancellation, the seven days from the deadline and from a late confirmation, replay protection until the alarm's time, trimmed details and sequences after older changes are forgotten. Its storage check reads the Worker's SQLite through the test entry point only. `test/android.js` gained `/test/soon`, `/test/skip` and `/test/lookup` for the Android end-to-end check.
