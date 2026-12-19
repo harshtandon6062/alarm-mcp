@@ -3,8 +3,19 @@ import { test, after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 
 process.env.WORKER_ENTRY = "test/worker.js";
-const { connect, rpc, phone, share, dispose, google, now, skip, skipToWake } =
-  await import("./client.js");
+const {
+  connect,
+  rpc,
+  phone,
+  share,
+  dispose,
+  google,
+  now,
+  skip,
+  skipToWake,
+  initialize,
+  send,
+} = await import("./client.js");
 
 after(dispose);
 
@@ -381,3 +392,159 @@ test("a read returns at once when no push can reach the phone", async () => {
     assert.equal((await list(client)).warning, warning);
   assert.equal(sent.length, 1);
 });
+
+test("a disconnected reader cannot see a refresh for the remaining assistant", async () => {
+  const leaving = await stale("140018");
+  const staying = await connect("140019", leaving.key);
+  const { grant_id } = (await initialize(leaving.access_token))._meta;
+  const reading = list(leaving);
+  await waitForPush(1);
+  assert.equal((await phone(leaving.key, "revoke", { grant_id })).status, 200);
+  const fresh = { ...alarm, revision: 2, label: "New destination" };
+  assert.equal(
+    (await share(staying, { version: 2, alarms: [fresh] })).status,
+    200,
+  );
+  assert.deepEqual((await list(staying)).alarms, [fresh]);
+  assert.deepEqual(await reading, {
+    alarms: null,
+    synced_at: null,
+    warning: "Current alarms are unavailable.",
+  });
+});
+
+for (const [code, first, second] of [
+  ["140020", "update_alarm", "update_alarm"],
+  ["140021", "cancel_alarm", "cancel_alarm"],
+  ["140022", "update_alarm", "cancel_alarm"],
+]) {
+  test(`${first} and ${second} sharing a key during refresh record one outcome`, async () => {
+    const client = await stale(code);
+    const change = (name) =>
+      call(client, name, {
+        idempotency_key: "one-operation",
+        alarm_id: "a1",
+        expected_revision: 1,
+        ...(name === "update_alarm" && { changes: { label: "Station" } }),
+      });
+    const one = change(first);
+    await waitForPush(1);
+    // Advance the push coalescing window, leaving the real read timer pending.
+    // A second wake proves both calls reached refresh before the phone answers.
+    await skip(client.key, 15000);
+    const two = change(second);
+    await waitForPush(2);
+    await share(client, { version: 2, alarms: [{ ...alarm, revision: 2 }] });
+
+    const results = await Promise.all([one, two]);
+    const conflict = results.find((result) => result.status === "conflict");
+    assert.ok(conflict?.request_id);
+    assert.deepEqual(conflict, {
+      request_id: conflict.request_id,
+      alarm_id: "a1",
+      status: "conflict",
+      code: "stale_revision",
+      current_revision: 2,
+      next_action: "correct_input",
+    });
+    if (first === second) {
+      assert.deepEqual(results, [conflict, conflict]);
+    } else {
+      const loser = results.indexOf(conflict) === 0 ? 1 : 0;
+      assert.deepEqual(results[loser], {
+        status: "failed",
+        code: "idempotency_key_reused",
+        next_action: "correct_input",
+      });
+    }
+    assert.deepEqual((await fetched(client)).commands, []);
+  });
+}
+
+for (const [code, name] of [
+  ["140031", "update_alarm"],
+  ["140032", "cancel_alarm"],
+]) {
+  test(`${name} cannot reuse a key claimed by set_alarm during refresh`, async () => {
+    const client = await stale(code);
+    const waiting = call(client, name, {
+      idempotency_key: "k1",
+      alarm_id: "a1",
+      expected_revision: 1,
+      ...(name === "update_alarm" && { changes: { label: "Station" } }),
+    });
+    await waitForPush(1);
+    const creating = set(client, now() + 60 * minute);
+    let commands;
+    await until(async () => {
+      ({ commands } = await fetched(client));
+      return commands.length;
+    });
+    await acknowledge(client, commands[0]);
+    assert.equal((await creating).status, "confirmed");
+    const added = { ...alarm, alarm_id: commands[0].alarm_id };
+    await share(client, { version: 2, alarms: [alarm, added] });
+    assert.deepEqual(await waiting, {
+      status: "failed",
+      code: "idempotency_key_reused",
+      next_action: "correct_input",
+    });
+    assert.deepEqual((await fetched(client)).commands, []);
+  });
+}
+
+for (const [code, action, pairBeforeRelease] of [
+  [140023, "sync", false],
+  [140025, "register", false],
+  [140027, "sync", true],
+  [140029, "register", true],
+]) {
+  const when = pairBeforeRelease ? "after pairing again" : "while disconnected";
+  test(`an old phone ${action} finishing ${when} cannot restore cleared data`, async () => {
+    const client = await connect(String(code));
+    const { key } = client;
+    const { grant_id } = (await initialize(client.access_token))._meta;
+    const { as_of } = await fetched(client);
+    const data =
+      action === "sync"
+        ? { version: 9, as_of, alarms: [alarm] }
+        : { token: "old-device" };
+    const gate = Promise.withResolvers();
+    let reading = false;
+    const outbound = google.fetch;
+    google.fetch = async (request) => {
+      if (request.url !== "https://fixture.example/reading")
+        return outbound(request);
+      reading = true;
+      await gate.promise;
+      return new Response(null);
+    };
+    const pending = send("/phone/" + action, {
+      method: "POST",
+      headers: {
+        authorization: "Bearer " + key,
+        "content-type": "application/json",
+        "x-test-delay-json": "1",
+      },
+      body: JSON.stringify(data),
+    });
+    const pair = () => connect(String(code + 1), key);
+    let returning;
+    try {
+      await until(() => reading);
+      assert.equal((await phone(key, "revoke", { grant_id })).status, 200);
+      if (pairBeforeRelease) returning = await pair();
+    } finally {
+      gate.resolve();
+    }
+    const response = await pending;
+    returning ??= await pair();
+    // Reject pushes immediately so a leaked registration fails without waiting.
+    answer = () => new Response(null, { status: 503 });
+    const result = await list(returning);
+    await skip(key, 2 * minute);
+    assert.deepEqual(sent, []);
+    assert.equal(result.alarms, null);
+    assert.equal(response.status, 401);
+  });
+}

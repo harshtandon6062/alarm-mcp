@@ -1,4 +1,5 @@
 // The production Worker on a clock that tests can move forward.
+import { connection } from "../src/connection.js";
 import worker from "../src/index.js";
 import { Commands as Production } from "../src/commands.js";
 export { Pairing } from "../src/pairing.js";
@@ -73,6 +74,16 @@ export class Commands extends Production {
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
+    // Production buffers uploads before routing. Pause the phone handler's
+    // JSON read instead, so a disconnect can finish while it awaits the body.
+    if (request.headers.has("x-test-delay-json")) {
+      const read = request.json.bind(request);
+      request.json = async () => {
+        await fetch("https://fixture.example/reading");
+        return read();
+      };
+      return connection.fetch(request, env, ctx);
+    }
     if (url.pathname === "/test/logs") return Response.json(logs.splice(0));
     if (url.pathname === "/test/stored")
       return Response.json(
