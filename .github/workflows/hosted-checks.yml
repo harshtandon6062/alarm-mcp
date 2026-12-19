@@ -47,6 +47,8 @@ jobs:
           cache: gradle
       - run: git show -s --format='%H %T %P'
       - run: python3 -B ci/test_runner.py
-      - run: sdkmanager 'platforms;android-36' 'build-tools;36.0.0'
+      - name: Install Android 36 tools
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-36' 'build-tools;36.0.0'
       - working-directory: android
         run: ./gradlew --no-daemon --max-workers=2 :app:assembleDebug :app:assembleDebugAndroidTest :devicetest:assembleDebug :app:testDebugUnitTest :app:lintDebug
