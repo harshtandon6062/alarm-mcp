@@ -11,6 +11,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.UiDevice
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
+import com.harshtandon.alarmmcp.alarm.AndroidAlarmScheduler
 import com.harshtandon.alarmmcp.alarm.SaveResult
 import com.harshtandon.alarmmcp.delivery.DeliveryWorker
 import com.harshtandon.alarmmcp.delivery.FINISH
@@ -625,6 +626,50 @@ class DeliveryTest {
     assertTrue(phoneAlarms.current.value.isEmpty())
     assertNull(clock.nextAlarmClock)
     assertEquals(0, airportAlarms())
+  }
+
+  /**
+   * Disconnecting the last assistant (#21) leaves the phone's alarms and Recent as they were. The
+   * Worker forgets its copy of the list, so pairing again shows nothing until the phone sends a
+   * fresh one, and a request the old assistant made that never reached the phone is never set.
+   */
+  @Test
+  fun afterTheLastAssistantGoesLocalAlarmsStayAndPairingAgainSharesOnlyAFreshList() {
+    assumeTrue(local)
+    allowExactAlarms()
+    pair()
+    val signal = driver("set")
+    repeat(2) { wake(signal) }
+    assertEquals("confirmed", JSONObject(driver("result")).getString("status"))
+    val gym = (phoneAlarms.save(Instant.now().plusSeconds(3600), "Gym") as SaveResult.Saved).alarm
+    // A real dismissal follows a one-shot ring that Android has already consumed.
+    AndroidAlarmScheduler(context).cancel(gym.id)
+    phoneAlarms.dismiss(setOf(gym.id))
+    awaitList { alarms -> alarms.map { it.getString("label") } == listOf("Airport") }
+    assertEquals(Instant.parse("2099-01-15T01:30:00Z").toEpochMilli(), clock.nextAlarmClock?.triggerTime)
+    // Claude asks for another alarm, and the person disconnects before it reaches the phone.
+    driver("set", """{"idempotency_key":"second","time":"08:00","label":"Station"}""")
+    val phone = PairingClient(BuildConfig.WORKER_ORIGIN, context.noBackupFilesDir)
+    assertTrue(phone.disconnect(phone.assistants().single().grant))
+    assertFalse(phone.paired())
+    val current = phoneAlarms.current.value
+    val recent = phoneAlarms.recent.value
+    assertEquals(listOf("Airport"), current.map { it.label })
+    assertEquals(listOf("Gym"), recent.map { it.label })
+
+    pair()
+    // The Worker kept nothing of the old list, so a fresh assistant sees none before the phone
+    // shares one.
+    assertTrue(currentList().isNull("alarms"))
+    wake("""{"sync":"1"}""")
+    val shared = awaitList { it.isNotEmpty() }
+    assertEquals(current.map { it.id }, shared.map { it.getString("alarm_id") })
+    assertEquals(listOf("Airport"), shared.map { it.getString("label") })
+    compose.waitUntil(5000) { airportAlarms() == 1 }
+    assertEquals(0, alarms("Station"))
+    assertEquals(current, phoneAlarms.current.value)
+    assertEquals(recent, phoneAlarms.recent.value)
+    assertEquals(Instant.parse("2099-01-15T01:30:00Z").toEpochMilli(), clock.nextAlarmClock?.triggerTime)
   }
 
   private fun notSetNotices() =

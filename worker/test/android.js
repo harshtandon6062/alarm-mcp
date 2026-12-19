@@ -194,6 +194,8 @@ const server = createServer(async (req, res) => {
       return res.end(JSON.stringify((await cancelling).structuredContent));
     if (req.url === "/test/list") {
       if (leaked) throw Error("Alarms left the phone before pairing");
+      // After pairing again, the new assistant reads with its own token (#21).
+      token ??= (await exchange(client)).access_token;
       const { structuredContent } = await rpc(token, "tools/call", {
         name: "list_alarms",
         arguments: {},

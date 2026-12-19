@@ -117,9 +117,21 @@ The phone posts `{"grant_id":"…"}` to `/phone/revoke` with its installation ke
 - An Allow that is revoked before the browser finishes never becomes a grant: `/finish` returns 400. Pairing again makes a new grant with a new ID, so discarded work never resumes.
 - New grants record `grant_id` in their OAuth metadata so the stored grant can be found. Grants made before this change carry no such ID. Their stored records go when the assistant next tries to renew, or when they expire, and the checks above refuse them meanwhile.
 
-Deleting the saved alarm list after the last grant is #21.
+When the last grant goes, the Worker also forgets what it held for assistants. See [After the last assistant goes (#21)](#after-the-last-assistant-goes-21).
 
 `test/disconnect.test.js` covers each point above with two assistants on one phone.
+
+### After the last assistant goes (#21)
+
+While any assistant stays paired, disconnecting another leaves the saved list as it was. Once the last one is disconnected, nothing may read the phone's alarms, so the Worker keeps only what guards against replays and abuse:
+
+- The saved list, the record of what a read asked for and the changes waiting to appear in it are deleted. So are the phone's push token and its wake-up count. The phone registers its token again when it pairs again.
+- Each request, change and cancellation keeps its IDs, grant, sequence, deadline and outcome. Its details, idempotency key and input digest go: labels, times, references and metadata. A receipt the phone saved earlier is still received after it pairs again, and a later change to an alarm never reuses a sequence the phone has seen. The usual seven-day retention from #19 then removes the rest.
+- The list of disconnected grants stays, so a late approval never revives one. Google's request to wait and the reads' push allowance stay too.
+
+Pairing again starts from nothing: `list_alarms` returns null alarms until the phone sends a fresh list, which it does on its first contact after Allow. An alarm the Worker knows only from a disconnected assistant's confirmed creation is `unknown_alarm` to `update_alarm` and `cancel_alarm` until that list arrives. The new grant never sees the old grants' requests, as before.
+
+`test/clear.test.js` covers each point. Its storage check reads the Worker's state through the test entry point only. The [Android check](../android/README.md) `DeliveryTest#afterTheLastAssistantGoesLocalAlarmsStayAndPairingAgainSharesOnlyAFreshList` covers the phone side.
 
 ### Delivery retries (#18)
 
