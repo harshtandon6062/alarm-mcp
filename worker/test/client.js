@@ -73,7 +73,7 @@ export async function skip(key, ms) {
   skipped += ms;
   await clock({ installation: installation(key), skip: ms });
 }
-/** Moves to the phone's next saved wake-up. Returns false when none remains. */
+/** Moves to the next timer while a phone retry is pending. Ignores cleanup-only timers. */
 export async function skipToWake(key) {
   let wait;
   while (

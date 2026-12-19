@@ -26,10 +26,12 @@ export class Commands extends Production {
       this.running = false;
     }
   }
-  // Milliseconds until the saved wake-up, or null without one.
+  // Advance retry tests only to actual pushes, not storage-only maintenance.
   async remaining() {
     const at = await this.ctx.storage.getAlarm();
-    return this.running ? "running" : at === null ? null : at - real();
+    if (this.running) return "running";
+    if (this.wakeUpAt() === null) return null;
+    return at === null ? null : at - real();
   }
   // What the Worker still keeps of each request's details, for checks on retention (#19).
   stored() {

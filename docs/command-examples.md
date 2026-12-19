@@ -137,7 +137,7 @@ After the deadline the Worker asks the phone about every request it never answer
 {"request_id":"r8","status":"failed","code":"not_delivered","next_action":"none"}
 ```
 
-Outcomes stay available for seven days after they end, and until the alarm's time if that is later. After that a lookup is `unavailable`.
+Request lookup returns `unavailable` seven days after settlement or expiry. Repeating the original input and key still prevents a second alarm through the original replay window, even if an edit moved the alarm earlier.
 
 Retry a temporary failure with the same key and unchanged input. Use a fresh key after correcting invalid input or after the owner restores exact alarm access. A failed request with code `expired` was rejected because the time had passed. Status `expired` means an accepted request remains unconfirmed. Code `too_late` means the phone read the request after its time and set nothing; it replaces `expired` once the phone's reply arrives (#58). At or after the deadline neither side may start delivery or apply the change. Late proof of timely application corrects the result without replay.
 
