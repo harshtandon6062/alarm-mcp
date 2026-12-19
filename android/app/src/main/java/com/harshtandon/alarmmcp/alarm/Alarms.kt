@@ -118,7 +118,6 @@ class Alarms internal constructor(
     contents.saved.mapTo(restore) { it.id }
     contents.registering.associateByTo(registering) { it.id }
     rescheduling += contents.rescheduling
-    rescheduleInterrupted()
     // The app can stop after answering an update but before saving the changed alarm. Forget that
     // answer, so the Worker's next delivery of the request is decided again before its deadline.
     val lost = updates.values.filter { answer ->
@@ -129,6 +128,14 @@ class Alarms internal constructor(
       lost.forEach { updates.remove(it.requestId) }
       updateStore?.write(updates.values)
     }
+    // Delivery can send saved answers without fetching the command again. Finish committed
+    // removals before restoring rings, processing skips or letting a receiver see the list.
+    for (answer in cancellations.values) {
+      if (answer.status == Cancellation.Status.Removed) {
+        find(answer.alarmId)?.let { remove(it, answer.appliedAt) }
+      }
+    }
+    rescheduleInterrupted()
     skipPassed()
     dropExpiredRecent()
     // The app can stop after saving an alarm but before saving its receipt.
@@ -373,20 +380,19 @@ class Alarms internal constructor(
       )
     val newRing = edited.nextRing != existing.nextRing
     if (newRing && !edited.nextRing.isAfter(now())) return null
+    val applied = answer(UpdateAnswer.Status.Applied, edited.revision)
     if (newRing && edited.enabled) {
-      when (register(edited)) {
+      when (replaceRing(edited, minOf(request.deadline, existing.nextRing, edited.nextRing), applied)) {
         SaveResult.ExactAlarmAccessRequired ->
           return answer(UpdateAnswer.Status.AccessRequired, null).also(::keep)
         null -> Unit
         else -> return null
       }
+    } else {
+      keep(applied)
+      replace(edited)
+      if (newRing) expectSkip(edited)
     }
-    // The answer goes first. If the app stops before the alarm is saved, opening it again forgets
-    // the answer, because the alarm still has the revision that the request read.
-    val applied = answer(UpdateAnswer.Status.Applied, edited.revision)
-    keep(applied)
-    replace(edited)
-    if (newRing && !edited.enabled) expectSkip(edited)
     return applied
   }
 
@@ -432,9 +438,10 @@ class Alarms internal constructor(
         find(answered.alarmId)?.let { remove(it, answered.appliedAt) }
       return answered
     }
-    if (!now().isBefore(request.deadline)) return null
+    val appliedAt = now()
+    if (!appliedAt.isBefore(request.deadline)) return null
     val alarm = find(request.alarmId)
-    if (alarm != null && !alarm.nextRing.isAfter(now())) return null
+    if (alarm != null && !alarm.nextRing.isAfter(appliedAt)) return null
     val answer =
       Cancellation(
         requestId = request.requestId,
@@ -453,7 +460,7 @@ class Alarms internal constructor(
             alarm.revision != request.expectedRevision -> alarm.revision
             else -> alarm.revision + 1
           },
-        appliedAt = now(),
+        appliedAt = appliedAt,
       )
     // Record the answer first, so a creation that arrives later finds it even after a crash.
     keepCancellation(answer)
@@ -637,10 +644,12 @@ class Alarms internal constructor(
       if (ringsAt == existing.nextRing) existing
       else existing.copy(scheduledAt = ringsAt, snoozedUntil = null, lastTimeChangedBy = USER)
     val edited = moved.copy(label = label).changedByPerson()
-    // This replaces the alarm's earlier ring, which Android keeps if it refuses the new one.
-    if (edited.enabled) register(edited)?.let { return it }
-    replace(edited)
-    if (!edited.enabled) expectSkip(edited)
+    if (edited.enabled) {
+      replaceRing(edited, ringsAt)?.let { return it }
+    } else {
+      replace(edited)
+      expectSkip(edited)
+    }
     return SaveResult.Saved(edited)
   }
 
@@ -673,13 +682,50 @@ class Alarms internal constructor(
     }
   }
 
-  /** Gives Android the next ring of a listed alarm, or returns why that failed. */
-  private fun register(alarm: Alarm): SaveResult? {
+  /**
+   * Save the new revision with the same recovery marker as a snooze before Android can take
+   * the ring. Keep the old list in memory until Android accepts, so refusal can restore it
+   * without ever publishing a change. A saved answer alone fails the revision check on open.
+   */
+  private fun replaceRing(edited: Alarm, deadline: Instant, answer: UpdateAnswer? = null): SaveResult? {
+    checkAccess()?.let { return it }
+    if (answer != null) updateStore?.write(updates.values + answer)
+    if (!deadline.isAfter(now())) {
+      if (answer != null) updateStore?.write(updates.values)
+      return SaveResult.NotInFuture
+    }
+    val changed = state.value.map { if (it.id == edited.id) edited else it }
+    store.write(changed, registering.values, rescheduling + edited.id)
+    val failure = if (deadline.isAfter(now())) giveRingToAndroid(edited) else SaveResult.NotInFuture
+    if (failure != null) {
+      store.write(state.value, registering.values, rescheduling)
+      if (answer != null) updateStore?.write(updates.values)
+      return failure
+    }
+    update(changed)
+    if (answer != null) updates[answer.requestId] = answer
+    return null
+  }
+
+  private fun checkAccess(): SaveResult? {
     try {
-      if (!scheduler.canScheduleExactAlarms()) {
-        accessWithdrawn()
-        return SaveResult.ExactAlarmAccessRequired
-      }
+      if (scheduler.canScheduleExactAlarms()) return null
+    } catch (_: SecurityException) {
+      accessWithdrawn()
+      return SaveResult.ExactAlarmAccessRequired
+    } catch (failure: Exception) {
+      logRegistrationFailure(failure)
+      return SaveResult.SchedulingUnavailable
+    }
+    accessWithdrawn()
+    return SaveResult.ExactAlarmAccessRequired
+  }
+
+  /** Gives Android the next ring of a listed alarm, or returns why that failed. */
+  private fun register(alarm: Alarm): SaveResult? = checkAccess() ?: giveRingToAndroid(alarm)
+
+  private fun giveRingToAndroid(alarm: Alarm): SaveResult? {
+    try {
       scheduler.schedule(alarm)
     } catch (_: SecurityException) {
       accessWithdrawn()

@@ -581,7 +581,7 @@ The phone applies an assistant's `cancel_alarm` command before any creation in t
 - If the phone has no such alarm and never applied its creation, it answers `prevented` and from then on refuses a creation for that alarm ID. A creation the phone had fetched but not applied is therefore never set. The refusal comes before the commitment check (#14), so such a creation never reports an existing alarm either.
 - If the phone applied the alarm once and it is gone, for example because the person deleted it, it answers `absent`. That does not claim the creation was prevented, and a repeated creation still gets its first receipt without setting the alarm again.
 - At or after the deadline the phone applies nothing. The deadline is the alarm's next ring when the assistant asked, so a later snooze cannot extend it.
-- A repeated cancellation gets the first answer. If the app stopped after saving an answer but before removing the alarm, the repeat removes it.
+- A repeated cancellation gets the first answer. If the app stopped after committing a removal, startup finishes it before delivering answers or handling rings. The cancellation outcome keeps the original time, even when the deadline has since passed.
 
 | Method | Checks |
 | --- | --- |
@@ -600,7 +600,9 @@ The phone applies an assistant's `cancel_alarm` command before any creation in t
 
 An assistant may rename an alarm, change its time, reference time, offset or metadata, or remove any of these, by naming the revision it read. The phone checks that revision itself, because the person may have changed the alarm after the Worker last saw it. Any other revision changes nothing and gets `conflict` with the current revision. A missing alarm gets `conflict` with `alarm_not_found`. The phone never applies a change at or after the request's deadline, never while the alarm is ringing, and a later snooze does not extend the deadline. A new time ends a snooze and makes the assistant the author of the time, while a rename leaves the time's author and any snooze alone. The person's choice to turn the alarm off stays: a disabled alarm moves silently and stays off. If Android refuses a new time without exact alarm access, nothing changes and the answer says so. A rename needs no new ring, so it still applies.
 
-Each answer is saved without the change in `updates.json` and repeated for the same request, even after a restart. The answer is saved before the alarm, so if the app stops in between it forgets the answer and decides again when the request comes back before its deadline.
+The phone saves each answer in `updates.json` before writing the changed alarm. If the app stops between writes, startup discards the answer when the saved alarm still has the earlier revision. The phone can then decide again if the request returns before its deadline.
+
+For both manual and assistant edits, the phone saves the replacement ring with the same recovery marker as a snooze before handing it to Android. A refusal restores the previous alarm and discards any provisional success. On restart, the phone registers a future replacement again under the same ID. A replacement already due can ring directly from its broadcast. `alarm.InterruptedChangeTest` covers both directions of change and cancellation recovery before and after the deadline.
 
 | Method | Checks |
 | --- | --- |
