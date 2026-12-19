@@ -12,6 +12,14 @@ class RingRequestTest {
   private val due = Alarm("a", now.minusSeconds(30))
 
   @Test
+  fun anOldBroadcastCannotRingTheReplacementBeforeItsTime() {
+    val later = due.copy(scheduledAt = now.plusSeconds(3600))
+    // The receiver looks up the current alarm by ID, even for the old broadcast.
+    assertNull(alarmToRing(later, later, redelivered = false, now))
+    assertEquals(later, alarmToRing(later, later, redelivered = false, later.nextRing))
+  }
+
+  @Test
   fun aFirstRequestRingsTheSavedAlarm() {
     assertEquals(due, alarmToRing(due, due.copy(label = "old"), redelivered = false, now))
   }
