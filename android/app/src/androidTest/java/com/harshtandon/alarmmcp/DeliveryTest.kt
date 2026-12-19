@@ -11,6 +11,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.UiDevice
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
+import com.harshtandon.alarmmcp.alarm.AndroidAlarmScheduler
 import com.harshtandon.alarmmcp.alarm.SaveResult
 import com.harshtandon.alarmmcp.delivery.DeliveryWorker
 import com.harshtandon.alarmmcp.delivery.FINISH
@@ -596,8 +597,11 @@ class DeliveryTest {
     repeat(2) { wake(signal) }
     assertEquals("confirmed", JSONObject(driver("result")).getString("status"))
     val gym = (phoneAlarms.save(Instant.now().plusSeconds(3600), "Gym") as SaveResult.Saved).alarm
+    // A real dismissal follows a one-shot ring that Android has already consumed.
+    AndroidAlarmScheduler(context).cancel(gym.id)
     phoneAlarms.dismiss(setOf(gym.id))
     awaitList { alarms -> alarms.map { it.getString("label") } == listOf("Airport") }
+    assertEquals(Instant.parse("2099-01-15T01:30:00Z").toEpochMilli(), clock.nextAlarmClock?.triggerTime)
     // Claude asks for another alarm, and the person disconnects before it reaches the phone.
     driver("set", """{"idempotency_key":"second","time":"08:00","label":"Station"}""")
     val phone = PairingClient(BuildConfig.WORKER_ORIGIN, context.noBackupFilesDir)
