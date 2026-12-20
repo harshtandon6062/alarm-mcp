@@ -24,14 +24,18 @@ export class Commands extends Production {
       await super.alarm?.(info);
     } finally {
       this.running = false;
+      // Lets a test wait until the wake-up it moved the clock to has ended,
+      // push included, however slow the runner is (#108).
+      this.finished = (this.finished ?? 0) + 1;
     }
   }
   // Advance retry tests only to actual pushes, not storage-only maintenance.
   async remaining() {
     const at = await this.ctx.storage.getAlarm();
-    if (this.running) return "running";
-    if (this.wakeUpAt() === null) return null;
-    return at === null ? null : at - real();
+    const finished = this.finished ?? 0;
+    if (this.running) return { wait: "running", finished };
+    if (this.wakeUpAt() === null) return { wait: null, finished };
+    return { wait: at === null ? null : at - real(), finished };
   }
   // What the Worker still keeps of each request's details, for checks on retention (#19).
   stored() {

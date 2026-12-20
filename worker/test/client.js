@@ -77,15 +77,25 @@ export async function skip(key, ms) {
   skipped += ms;
   await clock({ installation: installation(key), skip: ms });
 }
-/** Moves to the next timer while a phone retry is pending. Ignores cleanup-only timers. */
+/**
+ * Moves to the next timer while a phone retry is pending, and returns once that
+ * timer's work, push included, has ended. Ignores cleanup-only timers.
+ */
 export async function skipToWake(key) {
-  let wait;
-  while (
-    (wait = await clock({ installation: installation(key) })) === "running"
-  )
-    await new Promise((resolve) => setTimeout(resolve, 5));
+  const state = () => clock({ installation: installation(key) });
+  const pause = () => new Promise((resolve) => setTimeout(resolve, 5));
+  let current;
+  while ((current = await state()).wait === "running") await pause();
+  const { wait, finished } = current;
   if (wait === null) return false;
   if (wait > 0) await skip(key, wait);
+  // workerd fires the timer in real time, and a busy runner can take a while
+  // to send its push. Moving on before then would let the push land after the
+  // clock moved again, or in the next test (#108).
+  for (let i = 0; (await state()).finished === finished; i++) {
+    assert.ok(i < 2000, "The wake-up never ran");
+    await pause();
+  }
   return true;
 }
 /** The details the Worker still keeps for an installation's requests (test entry only). */
