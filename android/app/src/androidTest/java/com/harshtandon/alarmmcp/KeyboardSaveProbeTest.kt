@@ -40,7 +40,7 @@ class KeyboardSaveProbeTest {
   fun saveAtOnceAfterTypingModeOpensTheKeyboard() {
     var lost = 0
     var moved = 0
-    repeat(12) {
+    repeat(30) {
       composeRule.onNodeWithContentDescription("Add alarm").performClick()
       composeRule
         .onNodeWithContentDescription("Switch to text input mode for the time input")
@@ -59,7 +59,7 @@ class KeyboardSaveProbeTest {
   fun saveAtOnceAfterTheScreenIsRecreatedWithTheKeyboardOpen() {
     var lost = 0
     var moved = 0
-    repeat(8) {
+    repeat(15) {
       composeRule.onNodeWithContentDescription("Add alarm").performClick()
       composeRule
         .onNodeWithContentDescription("Switch to text input mode for the time input")
@@ -81,20 +81,33 @@ class KeyboardSaveProbeTest {
     assertTrue(moved == 0) // line 81: Save moved but no click was lost
   }
 
-  /** Control: the same as the first probe, but Save only once it has stopped moving. */
+  /** Measures, without saving, whether Save is still going to move when the test would tap it. */
   @Test
-  fun saveOnceTheButtonHasStoppedMoving() {
-    var lost = 0
-    repeat(12) {
+  fun isSaveStillMovingWhenTheTestWouldTapIt() {
+    var moving = 0
+    val tries = 15
+    repeat(tries) { attempt ->
       composeRule.onNodeWithContentDescription("Add alarm").performClick()
       composeRule
         .onNodeWithContentDescription("Switch to text input mode for the time input")
         .performClick()
-      waitUntilSaveIsStill()
-      if (pressSaveAndCheckLost()) lost++
+      if (attempt % 2 == 1) {
+        composeRule.onNodeWithContentDescription("for hour").performTextReplacement("7")
+        composeRule
+          .onNode(hasSetTextAction() and hasText("Label (optional)"))
+          .performScrollTo()
+          .performTextReplacement("Leave for the airport")
+        composeRule.activityRule.scenario.recreate()
+      }
+      val atTap = savePosition()
+      SystemClock.sleep(1_500)
+      composeRule.waitForIdle()
+      if (savePosition() != atTap) moving++
       closeEditorAndGuides()
     }
-    assertTrue(lost == 0) // line 97: lost clicks even after waiting
+    assertTrue(moving == 0 || moving == tries) // line 108: Save moving on some taps only
+    assertTrue(moving != tries) // line 109: Save moving on every tap
+    assertTrue(moving != 0) // line 110: Save never moving at the tap
   }
 
   private var lastMoved = false
