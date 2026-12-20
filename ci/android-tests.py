@@ -452,7 +452,7 @@ def sounds_set():
 
 
 def load():
-    # The one-minute load average of the emulator's two cores.
+    # The one-minute load average of the emulator's cores.
     return float(adb('shell', 'cat', '/proc/loadavg').split()[0])
 
 
@@ -492,11 +492,11 @@ def main(cases):
         raise RuntimeError('Wrong emulator')
     adb('shell', 'input', 'keyevent', 'KEYCODE_WAKEUP')
     adb('shell', 'wm', 'dismiss-keyguard')
-    # On this slow two-core emulator Google's own apps sometimes stop responding, and the
+    # On this slow software-rendered emulator Google's own apps sometimes stop responding, and the
     # "isn't responding" dialog then covers whichever test is running. Without the dialog Android
     # closes the stuck app instead, and an ANR in Agent Alarm still fails its test.
     adb('shell', 'settings', 'put', 'global', 'hide_error_dialogs', '1')
-    # Software graphics on two cores leave Android little time for anything else, so turn off
+    # Software graphics leave Android little time for anything else, so turn off
     # window and transition animations as Android's testing guide advises.
     for scale in ('window_animation_scale', 'transition_animation_scale', 'animator_duration_scale'):
         adb('shell', 'settings', 'put', 'global', scale, '0')
