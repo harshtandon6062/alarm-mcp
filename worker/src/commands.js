@@ -11,6 +11,12 @@ const MAX_METADATA_BYTES = 4096;
 
 export const setAlarmTool = {
   name: "set_alarm",
+  title: "Set alarm",
+  annotations: {
+    readOnlyHint: false,
+    destructiveHint: false,
+    idempotentHint: true,
+  },
   description:
     "Create a one-time alarm on the paired phone with a unique idempotency key. Follow next_action: none means report without resubmitting. Status queued means awaiting confirmation. Status expired means confirmation is missing at the deadline and the alarm may still ring. Code expired means the requested time has passed. Code too_late means the phone read the request after its time, so the alarm was not set and will not ring. Code not_delivered means the phone confirmed after the deadline that it never received the request, so the alarm was not set and will not ring. An expired request can still become confirmed or not_delivered once the phone reconnects: check it later with list_alarms. For retry after a temporary failure or a lost reply, repeat identical input with the same key. Use a fresh key after correcting input (correct_input) or after the owner restores exact alarm access (user_intervention). " +
     "Optionally tie the alarm to an external commitment, such as a calendar event, with external_source and external_id together. Put any scope needed to tell identifiers apart in the source. reference_time records the commitment's time and offset_minutes the intended lead time. The phone schedules only date and time and never recalculates them from these fields. " +
@@ -69,6 +75,8 @@ export const setAlarmTool = {
 
 export const listAlarmsTool = {
   name: "list_alarms",
+  title: "List alarms",
+  annotations: { readOnlyHint: true },
   description:
     "Read the phone's current alarms, shared by all its paired assistants. " +
     "If the saved list may be outdated, the call asks the phone for a new one and waits up to ten seconds. synced_at is when the phone last sent the list. A warning means the phone did not answer and the list may be outdated or unavailable. Report that instead of guessing or calling again at once. " +
@@ -85,6 +93,12 @@ export const listAlarmsTool = {
 
 export const cancelAlarmTool = {
   name: "cancel_alarm",
+  title: "Cancel alarm",
+  annotations: {
+    readOnlyHint: false,
+    destructiveHint: true,
+    idempotentHint: true,
+  },
   description:
     "Cancel a current alarm or withdraw a pending set_alarm request, with a unique idempotency key. " +
     "For a current alarm give alarm_id and expected_revision from list_alarms. Confirmed means the phone removed it. " +
@@ -112,6 +126,12 @@ const nullable = (schema) => ({
 });
 export const updateAlarmTool = {
   name: "update_alarm",
+  title: "Update alarm",
+  annotations: {
+    readOnlyHint: false,
+    destructiveHint: true,
+    idempotentHint: true,
+  },
   description:
     "Change a current alarm's time, label or assistant data with a unique idempotency key. Give its alarm_id and expected_revision from list_alarms. Only the fields in changes change. " +
     "To change your own set_alarm request that is still queued, give its target_request_id instead. If the phone has not fetched it yet, the change goes into that request, so the phone sets the alarm once with the latest value of each field, and this request gets the same outcome with target_request_id; status existing means the phone kept its alarm for that external reference, so the change did not apply either. Otherwise the change follows the creation as its own request. Code request_not_pending means the creation already has an outcome: use alarm_id and expected_revision from list_alarms. " +
