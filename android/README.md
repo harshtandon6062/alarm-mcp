@@ -302,10 +302,15 @@ Harsh decided on 18 December 2026 (decision A, [ADR 0009](../docs/adr/0009-misse
 exact alarm access is off never rings late. It moves to Recent as Missed and the missed-alarm
 notification says Android was not allowing exact alarms, with an **Allow exact alarms** button.
 
-- Withdrawing access drops the exact ring and stops the app, so every alarm also has a silent
-  inexact check at its time (RTC, up to ten minutes late), which Android keeps without access.
-  Without access it reports the alarm missed; with access it does nothing, because the ring
-  itself is on its way.
+- Withdrawing access drops the exact ring and stops the app, so every alarm also has two silent
+  inexact checks at its time, which Android keeps without access. Both wake the phone. One has a
+  ten-minute window, the shortest Android honours without exact access; Doze holds it back, so
+  the other is allowed in Doze, where Android delivers it within an hour of its time (#100).
+  Without access a check reports the alarm missed; with access it does nothing, because the ring
+  itself is on its way. So without access the notice comes within about ten minutes of the
+  alarm's time, or within about an hour while the phone is in Doze, and at once if the person
+  opens the app first. Android sends no broadcast when access is withdrawn, so nothing sooner is
+  possible.
 - Opening the app, the grant broadcast and a restart report what came due meanwhile. With access,
   an alarm is reported only when it is over a minute overdue and not ringing, so a ring Android is
   delivering is left alone.
@@ -327,6 +332,7 @@ notification says Android was not allowing exact alarms, with an **Allow exact a
 | Keep ringing after a process restart while access remains | `alarm.MissedWithoutAccessTest#anAlarmStillRingingAfterTheAppRestartsKeepsRingingWhileAccessRemains` |
 | Skip silently an alarm that was off | `alarm.MissedWithoutAccessTest#anAlarmThatWasOffWhenItCameDueWithoutAccessIsSkippedSilently` |
 | Notice with the fix, app closed, Android's own schedule | `ExactAlarmAccessTest#anAlarmThatComesDueWithoutAccessIsReportedMissedWithTheFix` |
+| Notice with the fix while the screen is off and the phone is in Doze | `ExactAlarmAccessTest#anAlarmThatComesDueWithoutAccessIsReportedMissedEvenWhileThePhoneDozes` |
 | Access withdrawn while ringing: missed, no crash | `ExactAlarmAccessTest#withdrawingAccessWhileAnAlarmRingsReportsItMissedWithoutACrash` |
 | Access withdrawn 40 s into a ring: notice within a minute | `ExactAlarmAccessTest#withdrawingAccessLongAfterAnAlarmStartedRingingStillReportsItMissedPromptly` |
 

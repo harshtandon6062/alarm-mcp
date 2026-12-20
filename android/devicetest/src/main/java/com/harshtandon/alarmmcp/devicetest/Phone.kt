@@ -174,8 +174,7 @@ internal class Phone {
   fun nextAlarm(): Long? = alarmManager.nextAlarmClock?.triggerTime
 
   /** How many rings Android holds for Agent Alarm. */
-  fun scheduledRings(): Int =
-    shell("dumpsys alarm").lines().count { RING.containsMatchIn(it) }
+  fun scheduledRings(): Int = receiverAlarms("RTC_WAKEUP")
 
   /** Agent Alarm's alarms of one type, such as RTC_WAKEUP or RTC, that go to its alarm receiver. */
   fun receiverAlarms(type: String): Int = appAlarms(type).count { "AlarmReceiver" in it }
@@ -203,7 +202,6 @@ internal class Phone {
     const val APP = "com.harshtandon.alarmmcp"
     private const val SETTINGS = "com.android.settings"
     private const val TIMEOUT = 10_000L
-    private val RING = Regex("""RTC_WAKEUP #\d+: Alarm\{.* $APP\}""")
   }
 }
 
