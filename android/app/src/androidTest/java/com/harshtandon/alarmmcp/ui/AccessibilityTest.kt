@@ -247,8 +247,8 @@ class AccessibilityTest {
           }
         val bounds = unnamed.element?.boundsInScreen
         val density = context.resources.displayMetrics.density
-        val low = if ((bounds?.height() ?: 0) < 40 * density) 1 else 0
-        val narrow = if ((bounds?.width() ?: 0) < 40 * density) 1 else 0
+        val low = if ((bounds?.height ?: 0) < 40 * density) 1 else 0
+        val narrow = if ((bounds?.width ?: 0) < 40 * density) 1 else 0
         failAt(inEditor * 16 + type * 4 + low * 2 + narrow)
       }
     assertFalse("Too small to tap: $small", "TouchTargetSizeCheck" in problems)
