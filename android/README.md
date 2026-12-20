@@ -302,10 +302,15 @@ Harsh decided on 18 December 2026 (decision A, [ADR 0009](../docs/adr/0009-misse
 exact alarm access is off never rings late. It moves to Recent as Missed and the missed-alarm
 notification says Android was not allowing exact alarms, with an **Allow exact alarms** button.
 
-- Withdrawing access drops the exact ring and stops the app, so every alarm also has a silent
-  inexact check at its time (RTC, up to ten minutes late), which Android keeps without access.
-  Without access it reports the alarm missed; with access it does nothing, because the ring
-  itself is on its way.
+- Withdrawing access drops the exact ring and stops the app, so every alarm also has two silent
+  inexact checks at its time, which Android keeps without access. Both wake the phone. One has a
+  ten-minute window, the shortest Android honours without exact access; Doze holds it back, so
+  the other is allowed in Doze, where Android delivers it within an hour of its time (#100).
+  Without access a check reports the alarm missed; with access it does nothing, because the ring
+  itself is on its way. So without access the notice comes within about ten minutes of the
+  alarm's time, or within about an hour while the phone is in Doze, and at once if the person
+  opens the app first. Android sends no broadcast when access is withdrawn, so nothing sooner is
+  possible.
 - Opening the app, the grant broadcast and a restart report what came due meanwhile. With access,
   an alarm is reported only when it is over a minute overdue and not ringing, so a ring Android is
   delivering is left alone.
@@ -327,6 +332,7 @@ notification says Android was not allowing exact alarms, with an **Allow exact a
 | Keep ringing after a process restart while access remains | `alarm.MissedWithoutAccessTest#anAlarmStillRingingAfterTheAppRestartsKeepsRingingWhileAccessRemains` |
 | Skip silently an alarm that was off | `alarm.MissedWithoutAccessTest#anAlarmThatWasOffWhenItCameDueWithoutAccessIsSkippedSilently` |
 | Notice with the fix, app closed, Android's own schedule | `ExactAlarmAccessTest#anAlarmThatComesDueWithoutAccessIsReportedMissedWithTheFix` |
+| Notice with the fix while the screen is off and the phone is in Doze | `ExactAlarmAccessTest#anAlarmThatComesDueWithoutAccessIsReportedMissedEvenWhileThePhoneDozes` |
 | Access withdrawn while ringing: missed, no crash | `ExactAlarmAccessTest#withdrawingAccessWhileAnAlarmRingsReportsItMissedWithoutACrash` |
 | Access withdrawn 40 s into a ring: notice within a minute | `ExactAlarmAccessTest#withdrawingAccessLongAfterAnAlarmStartedRingingStillReportsItMissedPromptly` |
 
@@ -443,6 +449,10 @@ Requests 1 and 3 were delivered by push between phone readings that showed it lo
 - **Mobile data** remains unproven because the phone used Wi-Fi throughout. #6 does not require a mobile data run. We propose covering it in #26.
 - **Phone reboot** was not tested. Recovery after reboot belongs to #11.
 - **Pairing** was not recorded because the traffic recorder had stopped. The stored grant and token and the later calls establish that it succeeded. Use that evidence for #6.
+
+### Wake-up log (#102)
+
+When a wake-up arrives, `WakeService` logs one line under the `AgentAlarm` tag, such as `Wake-up received 2 s after sending, high priority`. It gives the seconds since the Worker sent the wake-up (FCM's `sentTime`, on the Worker's clock against the phone's) and the delivered priority. If FCM lowered it, the line adds the priority it was sent with, which [Firebase documents](https://firebase.google.com/docs/cloud-messaging/android-message-priority) as the way to spot a deprioritized message. The line names no alarm, request, label or person. In a phone check, a late wake-up shows as a large delay, and a wake-up that never reached the app shows no line at all; the app's own log cannot say why, so pair it with the system log (see #102).
 
 ### Unfinished contact (#18)
 
@@ -762,3 +772,25 @@ The phone changes nothing here. Disconnecting the last assistant leaves its alar
 | Check | Where |
 | --- | --- |
 | End to end with the local Worker: Claude sets an alarm and Recent holds a dismissed one; Claude asks for a second alarm and the person disconnects before it reaches the phone; the phone's alarms and Recent are unchanged; after pairing again Claude sees no list until the phone sends one, then sees only the phone's alarms; the second alarm is never set | `DeliveryTest#afterTheLastAssistantGoesLocalAlarmsStayAndPairingAgainSharesOnlyAFreshList` |
+
+## Muted alarm volume (#104)
+
+As Google Clock (AOSP DeskClock) does, the list shows "Alarm volume muted" with Unmute while
+something could ring and Android's alarm volume is zero or muted. Unmute sets the alarm volume to
+11/16 of its range and shows Android's volume slider, only when tapped. The banner re-checks when
+the app resumes and on Android's volume-change broadcast. Android 9 and later keep the emulator's
+alarm volume at 1 or above, so `access.AlarmVolumeWarningTest` swaps in a stand-in alarm stream;
+Android's real volume-change broadcast and its real lowest volume are still used.
+
+| Behaviour | Test method |
+| --- | --- |
+| Warn about a muted volume only once something could ring, and leave the volume alone | `AlarmVolumeWarningTest#aMutedAlarmVolumeIsShownOnceAnAlarmCouldRingAndOpeningTheAppLeavesItAlone` |
+| Unmute raises the volume to 5 of 7 only when tapped, and the banner clears | `AlarmVolumeWarningTest#unmuteRaisesTheVolumeOnlyWhenTappedAndTheBannerClears` |
+| Follow volume changes while open and on return | `AlarmVolumeWarningTest#theBannerFollowsVolumeChangesMadeWhileTheAppIsOpenAndWhenItReturns` |
+| Readable warning and a 48 dp Unmute at the largest text | `AlarmVolumeWarningTest#atTheLargestTextTheWarningAndUnmuteStayReadable` |
+| No warning at Android's lowest real alarm volume | `AlarmVolumeWarningTest#theLowestRealAlarmVolumeShowsNoWarningAndIsLeftAlone` |
+
+Not covered on the emulator: a real zero alarm volume, and Unmute falling back to Sound settings
+when Android refuses. Release-candidate phone check: with an alarm set, lower the alarm volume to
+zero, open the app and see "Alarm volume muted"; tap Unmute and see Android's volume slider at about
+two thirds with the banner gone; then let an alarm ring audibly.

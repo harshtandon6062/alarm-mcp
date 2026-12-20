@@ -177,6 +177,26 @@ class ExactAlarmAccessTest {
   }
 
   @Test
+  fun anAlarmThatComesDueWithoutAccessIsReportedMissedEvenWhileThePhoneDozes() {
+    val ringsAt = saveAlarm()
+    phone.denyExactAlarms()
+    phone.device.pressHome()
+
+    phone.asleepInDoze {
+      // Past the hour within which Android delivers a check that may run in Doze (#100).
+      phone.atTime(ringsAt + 61 * 60_000) {
+        val deadline = SystemClock.elapsedRealtime() + 60_000
+        while (!phone.hasNotification(MISSED) && SystemClock.elapsedRealtime() < deadline) {
+          SystemClock.sleep(1_000)
+        }
+        assertTrue("No missed alarm notice while the phone dozes", phone.hasNotification(MISSED))
+        assertTrue("The notice does not offer the fix", phone.notificationOffers(ALLOW))
+      }
+    }
+    assertFalse("Rang late", phone.rings(withinMillis = 3_000))
+  }
+
+  @Test
   fun withdrawingAccessWhileAnAlarmRingsReportsItMissedWithoutACrash() {
     val ringsAt = saveAlarm()
     phone.shell("logcat -b crash -c")

@@ -4,6 +4,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.util.Log
 import androidx.work.Constraints
 import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
@@ -19,7 +20,13 @@ import java.util.concurrent.TimeUnit
 
 class WakeService : FirebaseMessagingService() {
   override fun onMessageReceived(message: RemoteMessage) {
-    if (message.data["sync"] == "1") fetchCommands(this)
+    if (message.data["sync"] != "1") return
+    // Lets a real phone's log show whether a wake-up came late or never came (#102).
+    Log.i(
+      "AgentAlarm",
+      wakeUpReport(message.sentTime, System.currentTimeMillis(), message.priority, message.originalPriority),
+    )
+    fetchCommands(this)
   }
 
   override fun onNewToken(token: String) = fetchCommands(this, register = true)
@@ -66,4 +73,20 @@ internal fun finishContact(context: Context) {
     .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
     .build()
   WorkManager.getInstance(context).enqueueUniqueWork(FINISH, ExistingWorkPolicy.KEEP, request)
+}
+
+/**
+ * Describes a wake-up's arrival for the log (#102): how long after the Worker sent it the wake-up
+ * arrived, and whether FCM lowered its priority, which Firebase documents as the way to spot a
+ * deprioritized message. It names nothing about the alarm, the request or the person.
+ */
+internal fun wakeUpReport(sentAt: Long, receivedAt: Long, priority: Int, originalPriority: Int): String {
+  fun name(priority: Int) = when (priority) {
+    RemoteMessage.PRIORITY_HIGH -> "high"
+    RemoteMessage.PRIORITY_NORMAL -> "normal"
+    else -> "unknown"
+  }
+  val delay = if (sentAt > 0) " ${(receivedAt - sentAt) / 1000} s after sending" else ", sending time unknown"
+  val lowered = if (priority != originalPriority) " (sent as ${name(originalPriority)})" else ""
+  return "Wake-up received$delay, ${name(priority)} priority$lowered"
 }

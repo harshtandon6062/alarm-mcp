@@ -1,6 +1,7 @@
 package com.harshtandon.alarmmcp.devicetest
 
 import android.app.AlarmManager
+import android.app.KeyguardManager
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import androidx.test.platform.app.InstrumentationRegistry
@@ -13,6 +14,7 @@ import java.util.regex.Pattern
 internal class Phone {
   private val instrumentation = InstrumentationRegistry.getInstrumentation()
   private val alarmManager = instrumentation.context.getSystemService(AlarmManager::class.java)
+  private val keyguard = instrumentation.context.getSystemService(KeyguardManager::class.java)
   val device: UiDevice = UiDevice.getInstance(instrumentation)
 
   /** Returns the app to a first launch with nothing optional granted. */
@@ -141,6 +143,74 @@ internal class Phone {
     }
   }
 
+  /** Sets a PIN, turns the screen off and waits until the phone is locked. */
+  fun lock() {
+    shell("locksettings set-pin $PIN")
+    device.sleep()
+    waitUntil("the phone locks") { keyguard.isDeviceLocked && !device.isScreenOn }
+  }
+
+  val isLocked: Boolean
+    get() = keyguard.isDeviceLocked
+
+  /** Enters the PIN and removes it. Does nothing on a phone without one. */
+  fun unlock() {
+    if (!keyguard.isDeviceSecure) return
+    // Enter the PIN before removing it. Removing it while locked can leave the lock screen stuck.
+    device.wakeUp()
+    val shown =
+      (1..4).any {
+        shell("wm dismiss-keyguard")
+        device.wait(Until.hasObject(PIN_ENTRY), 3_000)
+      }
+    check(shown) { "No PIN entry" }
+    shell("input text $PIN")
+    device.pressEnter()
+    waitUntil("the phone unlocks") { !keyguard.isKeyguardLocked }
+    shell("locksettings clear --old $PIN")
+  }
+
+  /** Whether the lock screen is asking for the PIN. */
+  fun asksForPin(): Boolean = device.hasObject(PIN_ENTRY)
+
+  /** Started alarm sounds that belong to Agent Alarm, as Android reports them. */
+  fun alarmSoundsPlaying(): Int {
+    val packages = shell("cmd package list packages -U $APP")
+    // The filter also lists this test app, whose name starts the same way.
+    val line = Regex("""^package:${Regex.escape(APP)} uid:(\d+)""", RegexOption.MULTILINE)
+    val uid = checkNotNull(line.find(packages)) { "Agent Alarm is not installed" }
+      .groupValues[1]
+    return shell("dumpsys audio").lines().count {
+      "u/pid:$uid/" in it && "state:started" in it && "usage=USAGE_ALARM" in it
+    }
+  }
+
+  /**
+   * Leaves the phone screen off, on battery and in Doze's deep idle for the duration of [block], as
+   * a phone left still on a table. Android holds ordinary alarms until Doze ends.
+   */
+  fun asleepInDoze(block: () -> Unit) {
+    shell("input keyevent KEYCODE_SLEEP")
+    shell("dumpsys battery unplug")
+    try {
+      shell("dumpsys deviceidle enable deep")
+      val forced = shell("dumpsys deviceidle force-idle deep")
+      check("deep idle" in forced) { "Doze did not start: $forced" }
+      block()
+    } finally {
+      shell("dumpsys deviceidle unforce")
+      shell("dumpsys battery reset")
+      shell("input keyevent KEYCODE_WAKEUP")
+      shell("wm dismiss-keyguard")
+    }
+  }
+
+  /** Whether Agent Alarm has posted a notification whose text includes [text], read from Android. */
+  fun hasNotification(text: String): Boolean =
+    shell("dumpsys notification --noredact")
+      .split("NotificationRecord(")
+      .any { record -> "pkg=$APP" in record && text in record }
+
   fun rings(withinMillis: Long): Boolean =
     device.wait(Until.hasObject(By.text("Alarm ringing")), withinMillis) ?: false
 
@@ -148,8 +218,7 @@ internal class Phone {
   fun nextAlarm(): Long? = alarmManager.nextAlarmClock?.triggerTime
 
   /** How many rings Android holds for Agent Alarm. */
-  fun scheduledRings(): Int =
-    shell("dumpsys alarm").lines().count { RING.containsMatchIn(it) }
+  fun scheduledRings(): Int = receiverAlarms("RTC_WAKEUP")
 
   /** Agent Alarm's alarms of one type, such as RTC_WAKEUP or RTC, that go to its alarm receiver. */
   fun receiverAlarms(type: String): Int = appAlarms(type).count { "AlarmReceiver" in it }
@@ -177,12 +246,13 @@ internal class Phone {
     const val APP = "com.harshtandon.alarmmcp"
     private const val SETTINGS = "com.android.settings"
     private const val TIMEOUT = 10_000L
-    private val RING = Regex("""RTC_WAKEUP #\d+: Alarm\{.* $APP\}""")
+    private const val PIN = "1234"
+    private val PIN_ENTRY = By.res("com.android.systemui", "pinEntry")
   }
 }
 
-internal fun waitUntil(what: String, condition: () -> Boolean) {
-  val deadline = SystemClock.elapsedRealtime() + 10_000
+internal fun waitUntil(what: String, timeoutMillis: Long = 10_000, condition: () -> Boolean) {
+  val deadline = SystemClock.elapsedRealtime() + timeoutMillis
   while (!condition()) {
     check(SystemClock.elapsedRealtime() < deadline) { "Timed out waiting until $what" }
     SystemClock.sleep(200)

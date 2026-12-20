@@ -4,6 +4,8 @@ import android.app.Application
 import com.google.android.gms.tasks.Tasks
 import com.google.firebase.FirebaseApp
 import com.google.firebase.messaging.FirebaseMessaging
+import com.harshtandon.alarmmcp.access.AlarmVolume
+import com.harshtandon.alarmmcp.access.AndroidAlarmStream
 import com.harshtandon.alarmmcp.alarm.Alarms
 import com.harshtandon.alarmmcp.delivery.shareAlarms
 import java.util.concurrent.TimeUnit
@@ -22,6 +24,8 @@ class AgentAlarmApplication : Application() {
   }
 
   val alarms: Alarms by lazy { Alarms(this) }
+
+  val alarmVolume: AlarmVolume by lazy { AlarmVolume(AndroidAlarmStream(this)) }
 
   override fun onCreate() {
     super.onCreate()
