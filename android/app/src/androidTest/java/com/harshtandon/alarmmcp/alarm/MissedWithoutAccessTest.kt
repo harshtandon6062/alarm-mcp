@@ -157,7 +157,7 @@ class MissedWithoutAccessTest {
       val alarms = open()
       assertTrue("$seconds s: still in flight", alarms.refreshExactAlarmAccess().isEmpty())
       val check = checkNotNull(phone.followUps[coffee]) { "$seconds s: no follow-up check" }
-      assertTrue("$seconds s: check inside the minute", check.isAfter(coffeeAt.plus(Alarms.IN_FLIGHT)))
+      assertTrue("$seconds s: check after the minute", check.isAfter(coffeeAt.plusSeconds(60)))
       assertFalse("$seconds s: the future alarm needs none", passport in phone.followUps)
 
       // The check runs in a new process, as the app may have stopped meanwhile.
