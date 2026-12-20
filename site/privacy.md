@@ -1,12 +1,15 @@
 ---
-title: Agent Alarm privacy policy
+layout: default
+title: Privacy policy
+permalink: /privacy/
 ---
 
-# Agent Alarm privacy policy
+# Privacy policy
 
-Effective: `<DATE OF PUBLICATION>`
 
-Agent Alarm is an Android alarm clock that AI assistants you connect can set alarms on. It is made by Harsh Tandon, an individual developer ("we"). Contact: `<CONTACT EMAIL>`.
+Effective: {% if site.effective_date != "" %}{{ site.effective_date }}{% else %}<span class="pending">set on publication</span>{% endif %}
+
+Agent Alarm is an Android alarm clock that AI assistants you connect can set alarms on. It is made by Harsh Tandon, an individual developer ("we"). Contact: {% include contact.html %}.
 
 ## In short
 
@@ -50,14 +53,14 @@ They process data on our behalf. We do not share data with anyone else, except w
 - How an alarm ended is kept for seven days after its final ring time, or until you disconnect the assistant that created it.
 - Small records that stop an old request being replayed, and a list of disconnected assistants, are kept as long as they are needed for that purpose.
 - Pairing codes expire after five minutes. An assistant's access lapses 90 days after it last renewed it.
-- `<RETENTION LIMIT FOR A LOST PHONE, ONCE DECIDED>`
+- <span class="pending">The limit for a phone that is lost without disconnecting its assistants will be stated here before publication.</span>
 
 ## Your choices
 
 - Disconnect an assistant in Settings > Connected assistants. That assistant loses access at once; your alarms stay on the phone.
 - Disconnecting the last assistant deletes your alarm list from our server.
 - Uninstalling the app deletes everything stored on your phone.
-- To ask about or request deletion of other data, email `<CONTACT EMAIL>`. Because we identify phones only by a random identifier, we may need your help to find your data.
+- To ask about or request deletion of other data, email {% include contact.html %}. Privacy and security reports go to the same address; see [Report a privacy or security problem]({{ "/security/" | relative_url }}). Because we identify phones only by a random identifier, we may need your help to find your data.
 
 ## Security
 

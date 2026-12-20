@@ -1,0 +1,45 @@
+# Publishes site/ to GitHub Pages (#27). Manual only: it never runs on a push,
+# and GitHub offers it only from the default branch. Publishing needs Harsh's
+# approval, Pages enabled with "GitHub Actions" as the source, and a confirmed
+# contact address in site/_config.yml.
+name: Publish site
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Refuse to publish without a confirmed contact address
+        run: |
+          if grep -Eq '^contact_email: *"?"?$' site/_config.yml; then
+            echo "Set contact_email in site/_config.yml before publishing." >&2
+            exit 1
+          fi
+      - uses: actions/configure-pages@v5
+      - uses: actions/jekyll-build-pages@v1
+        with:
+          source: ./site
+          destination: ./_site
+      - uses: actions/upload-pages-artifact@v3
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

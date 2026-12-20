@@ -1,8 +1,11 @@
 ---
-title: Agent Alarm help
+layout: default
+title: Help
+permalink: /help/
 ---
 
 # Agent Alarm help
+
 
 ## Set an alarm
 
@@ -35,4 +38,4 @@ Settings > Connected assistants > Disconnect. Alarms already set stay on your ph
 
 ## Report a problem
 
-`<PROBLEM REPORT LINK OR EMAIL>`. Say what you did, what you expected and what happened, and your phone model and Android version. Leave out alarm labels or anything private.
+Open an issue on <a href="{{ site.issues_url }}">GitHub Issues</a> (a free GitHub account is needed). Say what you did, what you expected and what happened, and your phone model and Android version. Leave out alarm labels or anything private, because issues are public. For a privacy or security problem, [report it privately]({{ '/security/' | relative_url }}) instead.

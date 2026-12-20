@@ -36,6 +36,8 @@ cd android
   -PreportUrl=https://<problem report page>
 ```
 
+The page addresses Harsh chose are listed under [Decisions](README.md#decisions); the Worker origin is the production Worker's ([workers](workers.md)).
+
 The bundle is `android/app/build/outputs/bundle/release/app-release.aab`, unsigned. Without `-PworkerOrigin` the app hides Connect assistant, which is fine for a local-only test but not for review.
 
 4. Sign the built bundle with the upload key, using the JDK's `jarsigner`:

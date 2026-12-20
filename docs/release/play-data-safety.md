@@ -63,4 +63,4 @@ Google requires an in-app and web deletion path for apps that let people create 
 - **Content rating:** a utility. No violence, sexual content, gambling or user-to-user communication. Assistants are the user's own.
 - **Target audience:** not designed for children. Choosing only ages 13 and over keeps the app outside the Families policy. Harsh's choice.
 - **Government, financial, health, news features:** none.
-- **Privacy policy URL:** the published [privacy policy](../../pages/privacy.md), once Harsh publishes it.
+- **Privacy policy URL:** `https://harshtandon6062.github.io/alarm-mcp/privacy/`, from [site/privacy.md](../../site/privacy.md), once Harsh publishes it.
