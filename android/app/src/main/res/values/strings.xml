@@ -8,7 +8,7 @@
     <string name="cancel">Cancel</string>
     <string name="exact_alarm_access_required">This alarm was not saved. Android must allow Agent Alarm to set exact alarms so it can ring on time.</string>
     <string name="allow_exact_alarms">Allow exact alarms</string>
-    <string name="scheduling_unavailable">Android could not schedule this alarm. Try saving it again later.</string>
+    <string name="scheduling_unavailable">Couldn\'t schedule this alarm. Check alarm permissions or remove unused alarms and try again.</string>
     <string name="too_many_alarms">This alarm was not saved. Your phone already has as many alarms as Android allows Agent Alarm. Delete alarms you no longer need, then save again.</string>
     <string name="time_not_in_future">Choose a time in the future.</string>
     <string name="alarm_ringing">Alarm ringing</string>
