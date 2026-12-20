@@ -22,9 +22,13 @@ internal data class Assistant(
   val disconnectPending: Boolean,
   /** When a request from this assistant last reached this phone, or null if none has yet. */
   val lastActivity: Instant? = null,
+  /** Allowed on this phone, but the person has not finished connecting it in the browser yet. */
+  val finishing: Boolean = false,
 )
 
 private val grantId = Regex("[a-f0-9-]{36}")
+
+private val sixDigits = Regex("[0-9]{6}")
 
 /** Recent request IDs kept per assistant, so a request fetched again is still recognised. */
 private const val SEEN_REQUESTS = 200
@@ -44,17 +48,14 @@ internal class PairingClient(
     require(url.userInfo == null && url.file.isEmpty() && url.ref == null)
   }
 
+  /**
+   * Asks the Worker for a new code and returns it. The Worker picks the digits, so a phone can
+   * never learn which codes other phones hold (#109). This replaces the phone's previous code.
+   */
   fun start(): String {
-    repeat(4) {
-      val code = random.nextInt(1_000_000).toString().padStart(6, '0')
-      try {
-        post("start", JSONObject().put("code", code))
-        return code
-      } catch (_: CodeInUse) {
-        // A second installation may already have reserved these digits.
-      }
-    }
-    throw IOException("No code available")
+    val code = post("start").optString("code")
+    if (!code.matches(sixDigits)) throw IOException("Pairing unavailable")
+    return code
   }
 
   fun pending(): Approval? {
@@ -72,6 +73,7 @@ internal class PairingClient(
       post("cancel", body)
       // An earlier Allow may have been saved locally but never reached the server.
       if (!decision.delete() && decision.exists()) throw IOException("Could not clear approval")
+      File(unfinished, request.requestId).delete()
       return
     }
     // Persist the owner's choice before the browser can obtain a grant. A lost
@@ -79,14 +81,50 @@ internal class PairingClient(
     approvals.mkdirs()
     val newDecision = decision.createNewFile()
     // Kept for the list of connected assistants.
-    if (newDecision) decision.writeText(request.assistant)
+    if (newDecision) {
+      decision.writeText(request.assistant)
+      // Connected only once the browser step finishes (#110).
+      unfinished.mkdirs()
+      File(unfinished, request.requestId).createNewFile()
+    }
     try {
       post("allow", body)
     } catch (rejected: InvalidRequest) {
       // A cancelled, expired or superseded request cannot become a new grant.
       // A rejected late retry must not remove an earlier approval.
-      if (newDecision) decision.delete()
+      if (newDecision) {
+        decision.delete()
+        File(unfinished, request.requestId).delete()
+      }
       throw rejected
+    }
+  }
+
+  /**
+   * Asks the Worker about each saved approval (#110). One whose browser step finished is
+   * connected. One whose browser step can never finish now, or that was disconnected elsewhere,
+   * is removed, so the phone never lists an assistant that cannot work. Throws if the Worker
+   * cannot be reached, and then changes nothing.
+   */
+  fun checkApprovals() {
+    val grants = approvals.list().orEmpty().filter { it.matches(grantId) && !revoking(it) }
+    if (grants.isEmpty()) return
+    val states = post("approvals", JSONObject().put("grant_ids", JSONArray(grants)))
+      .getJSONObject("approvals")
+    for (grant in grants) {
+      val marker = File(unfinished, grant)
+      when (states.optString(grant)) {
+        "connected" -> marker.delete()
+        "ended" -> {
+          File(approvals, grant).delete()
+          File(activity, grant).delete()
+          marker.delete()
+        }
+        "pending" -> {
+          unfinished.mkdirs()
+          marker.createNewFile()
+        }
+      }
     }
   }
 
@@ -104,6 +142,10 @@ internal class PairingClient(
    * reached this phone, then the requests it has sent since, so a retry does not count again.
    */
   private val activity = File(directory, "activity-" + Base64.getUrlEncoder().withoutPadding()
+    .encodeToString(origin.toByteArray()))
+
+  /** Approvals whose browser step had not finished when last checked. Named after their grant. */
+  private val unfinished = File(directory, "unfinished-" + Base64.getUrlEncoder().withoutPadding()
     .encodeToString(origin.toByteArray()))
 
   private fun revoking(grant: String) = File(revocations, grant).exists()
@@ -145,6 +187,7 @@ internal class PairingClient(
       connectedAt = Instant.ofEpochMilli(file.lastModified()),
       disconnectPending = pending,
       lastActivity = lastActivity(file.name),
+      finishing = !pending && File(unfinished, file.name).exists(),
     )
     val pending = revocations.listFiles().orEmpty().filter { it.name.matches(grantId) }
     val connected = approvals.listFiles().orEmpty()
@@ -192,6 +235,7 @@ internal class PairingClient(
         File(approvals, marker.name).delete()
         // Nothing about a disconnected assistant is kept.
         File(activity, marker.name).delete()
+        File(unfinished, marker.name).delete()
       }
       marker.delete()
     }
@@ -215,6 +259,16 @@ internal class PairingClient(
     return reply
   }
 
+  /**
+   * The Worker's time as `as_of`, for a list sent after a local change. Unlike [fetch] it takes
+   * none of the assistants' waiting requests, so they stay withdrawable (#111). Disconnections
+   * still go first.
+   */
+  fun time(): JSONObject {
+    sendRevocations()
+    return post("time")
+  }
+
   fun acknowledge(result: JSONObject) {
     post("ack", result)
   }
@@ -225,8 +279,6 @@ internal class PairingClient(
 
   /** The Worker answered and said no. Sending the same thing again would not help. */
   class Refused : IOException("Pairing unavailable")
-
-  private class CodeInUse : IOException()
 
   private fun post(action: String, body: JSONObject = JSONObject()): JSONObject {
     val connection = connect(URL("$origin/phone/$action"))
@@ -241,7 +293,6 @@ internal class PairingClient(
       connection.outputStream.use { it.write(body.toString().toByteArray()) }
       val status = connection.responseCode
       if (status == 400 && action == "allow") throw InvalidRequest()
-      if (status == 409 && action == "start") throw CodeInUse()
       // Allow can be saved before the grant is installed. Browser completion
       // repairs the grant, so let the bounded follow-up register again.
       if (status == 401 && action == "register") throw IOException("Registration pending")

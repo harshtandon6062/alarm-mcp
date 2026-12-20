@@ -6,6 +6,11 @@ import {
 } from "./commands.js";
 import { insufficientScope } from "@cloudflare/workers-oauth-provider";
 
+// Protocol versions this server speaks, newest first. All use the same
+// handshake and Streamable HTTP transport.
+// https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle#version-negotiation
+const PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26"];
+
 function invalid(code, message, id = null) {
   return Response.json(
     { jsonrpc: "2.0", id, error: { code, message } },
@@ -62,16 +67,18 @@ export const mcp = {
         jsonrpc: "2.0",
         id,
         result: {
-          _meta: {
-            installation_id: ctx.props.installation_id,
-            grant_id: ctx.props.grant_id,
-          },
-          protocolVersion: params.protocolVersion,
+          // Agree to the client's version if it is supported, otherwise offer the latest.
+          protocolVersion: PROTOCOL_VERSIONS.includes(params.protocolVersion)
+            ? params.protocolVersion
+            : PROTOCOL_VERSIONS[0],
           capabilities: { tools: {} },
           serverInfo: { name: "Agent Alarm", version: "1" },
         },
       });
     if (notification) return new Response(null, { status: 202 });
+    // A keep-alive: either side may send it, and the answer is empty.
+    if (method === "ping")
+      return Response.json({ jsonrpc: "2.0", id, result: {} });
     if (method === "tools/list")
       return Response.json({
         jsonrpc: "2.0",

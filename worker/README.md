@@ -8,7 +8,7 @@ npm test
 npm run test:expiry
 ```
 
-The last command includes a five-minute wall-clock check for unused, pending and approved codes. The tests use local workerd, SQLite and KV. They do not contact Claude. The MCP endpoint supports initialization, set_alarm, list_alarms for current alarms and request lookup, update_alarm and cancel_alarm. The delivery tests use an ephemeral signing key and intercept both Google OAuth and FCM locally.
+The last command includes a five-minute wall-clock check for unused, pending and approved codes. The tests use local workerd, SQLite and KV. They do not contact Claude. The MCP endpoint supports initialization (protocol versions 2025-03-26, 2025-06-18 and 2025-11-25; an unsupported request gets 2025-11-25), ping, set_alarm, list_alarms for current alarms and request lookup, update_alarm and cancel_alarm. The delivery tests use an ephemeral signing key and intercept both Google OAuth and FCM locally.
 
 ## Phone smoke test
 
@@ -20,7 +20,7 @@ kotlinc ../android/app/src/main/java/com/harshtandon/alarmmcp/pairing/PairingCli
 kotlin -classpath "/tmp/alarm-pairing-test.jar:$JSON_JAR" com.harshtandon.alarmmcp.pairing.PhoneKt
 ```
 
-The smoke test creates a temporary installation, submits a generated code, reopens the phone client, approves Claude and reads the local redirect without following it. It exchanges the authorization code locally and checks that MCP initialization returns the same installation and grant after token renewal. It never prints credentials.
+The smoke test creates a temporary installation, submits a generated code, reopens the phone client, approves Claude and reads the local redirect without following it. It exchanges the authorization code locally, checks that MCP initialization works before and after token renewal without naming the installation or grant, and checks that disconnecting the grant on the phone stops the renewed token. It never prints credentials.
 
 ## Integration with #2
 
@@ -39,10 +39,10 @@ Use the same origin for the Worker’s `ORIGIN` binding. The committed Wrangler 
 ## Connection boundaries
 
 - Each installation generates a random 256-bit bearer key per origin. The Worker derives the installation ID by hashing the key. Future phone endpoints must use the same derivation. The key survives app restarts and stays out of backups.
-- The phone generates six random decimal digits. A SQLite Durable Object reserves them for five minutes and claims them atomically. Regeneration invalidates the earlier request. Five incorrect suffix guesses for the same three-digit prefix lock matching waiting codes until regeneration or expiry. This can also affect another waiting phone with the same prefix. Code generation, authorization and entry each have a limit of 25 attempts per source per minute.
+- The Worker picks six random decimal digits when the phone asks for a code, so `/phone/start` reveals nothing about codes other phones hold and the only way to guess one is through entry, which counts failures (#109). A SQLite Durable Object reserves the code for five minutes and claims it atomically. Regeneration frees the earlier code and invalidates any request made with it. Five incorrect suffix guesses for the same three-digit prefix lock matching waiting codes until regeneration or expiry. This can also affect another waiting phone with the same prefix. Code generation, authorization and entry each have a limit of 25 attempts per source per minute.
 - The browser uses dynamic client registration, S256 PKCE and the [Claude connector callback](https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp). The phone checks for a pending request on demand. Allow authorizes one browser completion. Cancel denies it. The browser must return to Claude to complete OAuth.
 - The initial refresh lifetime is 90 days. Each successful refresh starts a new 90-day window. Ordinary tool calls with an existing access token leave it unchanged. This is a configurable default for the owner to revisit. Set `refreshTokenTTL` and `refreshTokenIdleTTL` together in `src/index.js`. Client registrations last twice that long (180 days) because the provider renews them on token exchange only in their second half. That leaves a full idle window before renewal becomes necessary.
-- OAuth records live in Workers KV. MCP handlers receive verified `ctx.props.installation_id` and `ctx.props.grant_id`. Use these for authorization on every tool call. Identifiers in initialization metadata are opaque and carry no authority. The pairing code never authenticates a phone or MCP request.
+- OAuth records live in Workers KV. MCP handlers receive verified `ctx.props.installation_id` and `ctx.props.grant_id`. Use these for authorization on every tool call. Initialization does not return them, because assistants do not need them (#112). The pairing code never authenticates a phone or MCP request.
 
 ## Remote scheduling
 
@@ -52,7 +52,7 @@ The Worker stores one request per grant and key in the installation's SQLite Dur
 
 ### Live configuration
 
-Use the same Firebase project for the Android registration and the sender. Enable the [FCM HTTP v1 API](https://firebase.google.com/docs/cloud-messaging/send/v1-api) and authorize a service account to send messages. Supply the service account JSON as a Worker secret named `FCM_SERVICE_ACCOUNT` outside the repository. The sender reads `project_id`, `client_email` and the PKCS#8 `private_key`. It never sends these credentials to the app. Without this secret or a registered device token, requests remain available for authenticated fetch.
+Use the same Firebase project for the Android registration and the sender. Enable the [FCM HTTP v1 API](https://firebase.google.com/docs/cloud-messaging/send/v1-api) and authorize a service account to send messages. Supply the service account JSON as a Worker secret named `FCM_SERVICE_ACCOUNT` outside the repository. The sender reads `project_id`, `client_email` and the PKCS#8 `private_key`. It never sends these credentials to the app. Each Worker isolate keeps Google's access token in memory and reuses it until five minutes before it expires, so wake-ups do not sign in again each time (#113). The token is never stored or logged. Signing in and sending each have their own time limit, 5 and 8 seconds. Without this secret or a registered device token, requests remain available for authenticated fetch.
 
 Configure both SQLite bindings, OAuth KV and an HTTPS origin before using a hosted connector. The local Android driver runs separately from Wrangler and must only bind to loopback.
 
@@ -103,9 +103,9 @@ The phone answers with one of these:
 
 "Withdrawn" always means the creation was prevented, never that an alarm was removed. An alarm that was set is only reported cancelled when the phone confirms its removal, and until then the call keeps its warning that the alarm may still ring (Harsh's decision B2, recorded in `docs/adr/0008-assistant-cancellation.md`).
 
-Idempotency keys are shared with `set_alarm`, so a key used by one tool is `idempotency_key_reused` in the other. A creation that already ended cannot be withdrawn and returns `request_not_pending` with its status. An alarm the Worker does not know returns `unknown_alarm`. These failures are not saved, so the key can be used again.
+Idempotency keys are shared with `set_alarm`, so a key used by one tool is `idempotency_key_reused` in the other. A creation that already ended cannot be withdrawn and returns `request_not_pending` with its status. An alarm the phone had but its latest list leaves out returns `conflict` with `alarm_not_found` and `next_action: "none"` at once, without reaching the phone (ADR 0008, B1; #115). The Worker knows the phone had it when an earlier list showed it, or when a paired assistant's request found it there as `existing` before that list was taken. It remembers only the IDs, for seven days after the list first left an alarm out, and forgets them when the last assistant goes. Like `stale_revision`, the answer comes from the newest list the Worker has after asking the phone for a fresh one. An ID it never knew returns `unknown_alarm`. These `unknown_alarm` and `request_not_pending` failures are not saved, so the key can be used again.
 
-`test/cancel.test.js` covers each row above, immediate withdrawal, the queued warning, expiry at the alarm's time and input checks.
+`test/cancel.test.js` covers each row above, immediate withdrawal, the queued warning, expiry at the alarm's time, input checks and an alarm the latest list left out (#115). `test/reconcile.test.js` covers the seven days, and `test/clear.test.js` that a new pairing knows none of the old IDs.
 
 ### Disconnecting one assistant (#20)
 
@@ -113,13 +113,22 @@ The phone posts `{"grant_id":"…"}` to `/phone/revoke` with its installation ke
 
 - From then on that grant's MCP calls get 401 with `Bearer error="invalid_token"`, and a refresh or a late code exchange gets `invalid_grant`. The Durable Object checks this on every call, so it holds before the stored OAuth grant and its tokens are removed in the background.
 - Its requests and cancellations still waiting for the phone are never fetched or woken for again. Their rows stay, so a receipt the phone saved before it disconnected is still received. A change the phone already applied stays in place.
+- What that assistant wrote goes at once, even while other assistants stay paired (#117): its requests lose their details (label, references, offset and metadata), idempotency keys and input digests. An update keeps only its new time, if it had one, in case the phone already applied it.
 - Other grants, their work and the phone's alarms are untouched. When the last grant goes, the phone's `/phone/fetch` gets 401 as it did before pairing.
 - An Allow that is revoked before the browser finishes never becomes a grant: `/finish` returns 400. Pairing again makes a new grant with a new ID, so discarded work never resumes.
 - New grants record `grant_id` in their OAuth metadata so the stored grant can be found. Grants made before this change carry no such ID. Their stored records go when the assistant next tries to renew, or when they expire, and the checks above refuse them meanwhile.
 
 When the last grant goes, the Worker also forgets what it held for assistants. See [After the last assistant goes (#21)](#after-the-last-assistant-goes-21).
 
-`test/disconnect.test.js` covers each point above with two assistants on one phone.
+`test/disconnect.test.js` covers each point above with two assistants on one phone. `test/grant-cleanup.test.js` checks the stored details after one of two assistants is disconnected.
+
+### Allow before the browser finishes (#110)
+
+Allow on the phone does not connect the assistant by itself. Until the browser's Continue finishes the OAuth step, the grant only waits: it has no credentials, but the phone may register its push token, fetch and share its list as before. The browser must finish before the pairing code expires, five minutes after the phone generated it. If it doesn't, because the tab was closed or the person generated a new code first, the waiting grant goes at that expiry, from the Worker's own timer. When no other assistant is connected, the saved list, push token and pairing epoch go with it, as after the last disconnection. An installation has one code at a time, so a new Allow also drops any earlier grant still waiting.
+
+The phone posts `{"grant_ids":["…"]}` (up to 50 IDs) to `/phone/approvals` with its installation key and gets `{"approvals":{"<id>":"connected"|"pending"|"ended"}}`. `pending` means the browser can still finish. `ended` means it never can, or the grant was disconnected, so the phone removes that approval. The app asks when Settings > Connected assistants opens and on each contact that registers its token, and lists a waiting approval as "Finish connecting in Claude" instead of connected.
+
+Grants that the staging Worker installed before this change, on Allow, stay as they are. `test/grant-cleanup.test.js` covers expiry, an abandoned Allow followed by a second pairing, and each state.
 
 ### After the last assistant goes (#21)
 
@@ -128,6 +137,8 @@ While any assistant stays paired, disconnecting another leaves the saved list as
 - The saved list, the record of what a read asked for and the changes waiting to appear in it are deleted. So are the phone's push token and its wake-up count. The phone registers its token again when it pairs again.
 - Each request, change and cancellation keeps its IDs, grant, sequence, deadline and outcome. Its details, idempotency key and input digest go: labels, times, references and metadata. A receipt the phone saved earlier is still received after it pairs again, and a later change to an alarm never reuses a sequence the phone has seen. The usual seven-day retention from #19 then removes the rest.
 - The list of disconnected grants stays, so a late approval never revives one. Google's request to wait and the reads' push allowance stay too.
+
+An Allow whose browser step never finished counts as gone too once its code expires (#110).
 
 Pairing again starts from nothing: `list_alarms` returns null alarms until the phone sends a fresh list, which it does on its first contact after Allow. An alarm the Worker knows only from a disconnected assistant's confirmed creation is `unknown_alarm` to `update_alarm` and `cancel_alarm` until that list arrives. The new grant never sees the old grants' requests, as before.
 
@@ -153,7 +164,7 @@ The [late push in the unattended run](../android/README.md#unattended-claude-run
 
 Once a wake-up reaches the phone, it fetches all still-valid commands. A late wake-up carries no alarm details and cannot revive an expired request. Concurrent fetches can return the same IDs. The phone reuses the original receipt and the Worker accepts repeated confirmations. If the connection stays down until the deadline and the phone makes no other contact, delivery can expire.
 
-`test/retry.test.js` runs the production Worker on a clock that tests move forward (`test/worker.js`). workerd's own saved alarm still decides when each wake-up fires. One check restarts workerd and waits in real time without contacting the Worker. FCM and Google sign-in are intercepted locally.
+`test/retry.test.js` runs the production Worker on a clock that tests move forward (`test/worker.js`). workerd's own saved alarm still decides when each wake-up fires. The tests' `skipToWake` returns only once the wake-up it moved the clock to has ended, push included, so a slow runner cannot record a push late or let it land in the next test (#108). One check restarts workerd and waits in real time without contacting the Worker. FCM and Google sign-in are intercepted locally.
 
 The tests let `set_alarm` return queued before simulating delivery. They cover sign-in failure before a send, a rejected send, an accepted push that never arrives, and registration after a request was queued without a token. A ten-minute delay followed by three simultaneous fetches exercises one expired request and one still valid.
 
@@ -165,7 +176,7 @@ After the milestone 1 fixes on 17 December, `npm test` passed 49 checks and skip
 
 The phone posts its whole current list to `/phone/sync` as `{"version":3,"as_of":1797501360000,"alarms":[…]}`, using the alarm fields in the [command examples](../docs/command-examples.md). It numbers every copy. The Worker keeps only the latest list for an installation and drops fields it does not recognize.
 
-`as_of` is the Worker's own clock. `/phone/fetch` returns it, and the phone sends it back with a copy taken afterwards. It shows how current a copy is, however long it took to arrive and whatever the phone's clock says. A copy without it, or with a time still to come, is saved but never counts as current. A late copy with a lower number does not replace the list. Its `as_of` still counts, because the saved copy was taken later.
+`as_of` is the Worker's own clock. `/phone/fetch` returns it, and so does `/phone/time`, which returns only `{"as_of":…}` and hands over nothing waiting, so a list sent after a change on the phone leaves unfetched work withdrawable (#111). The phone sends it back with a copy taken afterwards. It shows how current a copy is, however long it took to arrive and whatever the phone's clock says. A copy without it, or with a time still to come, is saved but never counts as current. A late copy with a lower number does not replace the list. Its `as_of` still counts, because the saved copy was taken later.
 
 `list_alarms` returns the list to every assistant paired with the phone, with `synced_at` set to the time the Worker received it. `alarms` and `synced_at` are null until the first sync. The saved list is fresh when all of these hold:
 
@@ -197,7 +208,7 @@ On 17 December 2026 `npm run test:expiry` passed all 76 tests, and `npm audit` f
 
 `set_alarm` accepts `external_source` and `external_id` together, each 1 to 256 characters, an optional `reference_time` with an offset, an optional whole `offset_minutes` from 0 to 525600 and optional `metadata`. Metadata holds at most 20 pairs, at most 4 KB as JSON, with string, finite number or boolean values. A key may not repeat the name of an alarm, request or tool field, in any case. Anything else is `invalid_input` and nothing reaches the phone. `reference_time` is stored and returned in UTC. These fields are part of the idempotency key's input, so changing any of them under the same key gives `idempotency_key_reused`. A request without them keeps the digest it had before.
 
-The Worker passes them to the phone in the command's `changes` and never interprets them. The phone decides whether a current alarm already has the reference, because the Worker's copy of the list may be out of date. It answers `existing` with that alarm's ID and revision. The result then carries that alarm's ID instead of the one the request offered. The Worker accepts `existing` only for a request with a reference and before its deadline. If the phone reads such a request after its time, it schedules nothing and answers `too_late`. Since Harsh's decision of 18 December 2026 (#58) the phone answers `too_late` for any request it reads after its time, with or without a reference, and the Worker accepts it for any request and returns it as `failed` with code `too_late` and `next_action` none. This replaces the uncertain `expired` result, because the phone knows nothing was set. When no reply arrives at all, the result stays `expired` with its warning that the alarm may still ring. A replay of any key returns its first outcome, so it never recreates a deleted alarm.
+The Worker passes them to the phone in the command's `changes` and never interprets them. The phone decides whether a current alarm already has the reference, because the Worker's copy of the list may be out of date. It answers `existing` with that alarm's ID and revision. The result then carries that alarm's ID instead of the one the request offered. The Worker accepts `existing` only for a request with a reference, applied before its deadline. Once the deadline passes the Worker drops the reference with the other details but keeps the fact that there was one, so a lost `existing` answer that the phone sends again later still settles the request (#116). If the phone reads such a request after its time, it schedules nothing and answers `too_late`. Since Harsh's decision of 18 December 2026 (#58) the phone answers `too_late` for any request it reads after its time, with or without a reference, and the Worker accepts it for any request and returns it as `failed` with code `too_late` and `next_action` none. This replaces the uncertain `expired` result, because the phone knows nothing was set. When no reply arrives at all, the result stays `expired` with its warning that the alarm may still ring. A replay of any key returns its first outcome, so it never recreates a deleted alarm.
 
 `list_alarms` returns the reference, `reference_time`, `offset_minutes` and `metadata` with each alarm that has them. Its description, like that of `set_alarm`, tells assistants to treat them as data.
 
@@ -207,7 +218,7 @@ The Worker passes them to the phone in the command's `changes` and never interpr
 
 Call `update_alarm` with `idempotency_key`, `alarm_id`, the `expected_revision` from `list_alarms` and `changes`. A change can hold a new `date`, `time` and `time_zone` together, `label`, `reference_time`, `offset_minutes` and `metadata`. Null removes a field, and new metadata replaces all the old pairs. The external reference and `enabled` cannot be changed, because only the person turns an alarm on or off.
 
-- The Worker refuses a revision it already knows is stale with `conflict`, `stale_revision` and `current_revision`, and sends nothing. The phone checks the revision again before it applies anything, and answers the same conflict if the person changed the alarm meanwhile. An alarm the phone no longer has gets `conflict` with `alarm_not_found`. Both end the request with `next_action` `correct_input`.
+- The Worker refuses a revision it already knows is stale with `conflict`, `stale_revision` and `current_revision`, and sends nothing. The phone checks the revision again before it applies anything, and answers the same conflict if the person changed the alarm meanwhile. An alarm the phone no longer has gets `conflict` with `alarm_not_found`. When the phone's latest list already leaves out an alarm it had, the Worker gives that answer at once, as for `cancel_alarm` (#138). Both end the request with `next_action` `correct_input`.
 - The deadline is the alarm's next ring when the assistant asked, which is its snooze if it is snoozed, or the new time if that is earlier. A later snooze does not extend it. So a move from 07:00 to 08:00 expires at 07:00 and can never add an 08:00 ring after the 07:00 one. A request whose deadline has passed, or whose alarm is ringing, is `expired`.
 - A confirmed change carries the new revision. A new time ends a snooze and makes the assistant `last_time_changed_by`. A rename leaves the time's author alone.
 - The phone answers a request once and repeats that answer, so a replay of the key returns its first outcome.
@@ -241,7 +252,7 @@ A request whose deadline passes with no answer from the phone stays `expired`, w
 
 Retention runs on contact and on the Worker’s scheduled alarm, even without an FCM token. Cleanup shares the timer with delivery retries and does not itself send a push.
 
-- Once delivery can no longer happen, a creation keeps only its time, until the phone has answered, and an update only a confirmed new time. Labels, references and metadata go.
+- Once delivery can no longer happen, a creation keeps only its time, and whether it had an external reference, until the phone has answered, and an update only a confirmed new time. Labels, references and metadata go.
 - Request lookup returns `unavailable` seven days after settlement, or seven days after the deadline if the phone never answers. A retry with the same key and input can still receive its original result while the input remains valid.
 - Moving a queued creation earlier shortens its delivery deadline. A separate replay record preserves the original deadline, key, digest, grant, request ID and result until the original time. It contains no alarm label or custom metadata and is cleared when the grant is revoked.
 - Each alarm remembers the last sequence its changes used, so a later change never reuses the number of a forgotten one.

@@ -5,7 +5,7 @@ import { connect, dispose, origin, send } from "./client.js";
 after(dispose);
 
 test("the Worker limits bytes in chunked MCP, browser and phone requests before parsing", async () => {
-  const client = await connect("130001");
+  const client = await connect();
   for (const path of [
     "/mcp",
     "/pair",
@@ -43,7 +43,7 @@ test("the Worker limits bytes in chunked MCP, browser and phone requests before 
 });
 
 test("malformed MCP envelopes return JSON-RPC errors without running a tool", async () => {
-  const client = await connect("130002");
+  const client = await connect();
   for (const [body, code, id] of [
     ["null", -32600, null],
     ["{", -32700, null],
@@ -71,7 +71,7 @@ test("malformed MCP envelopes return JSON-RPC errors without running a tool", as
 });
 
 test("MCP accepts notifications without a request ID or response body", async () => {
-  const client = await connect("130003");
+  const client = await connect();
   for (const method of [
     "notifications/cancelled",
     "notifications/initialized",

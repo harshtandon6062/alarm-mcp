@@ -24,7 +24,7 @@ The app ID is fixed as `com.harshtandon.alarmmcp`. Before each upload:
 
 1. Raise `versionCode` in `android/app/build.gradle.kts` (Play refuses a repeated code) and set `versionName`. That is a normal reviewed change on the integration branch.
 2. Put the Firebase Android values for the live sender's project in the ignored `android/app/src/release/res/values/firebase.xml`, as [Remote alarms](../../android/README.md#remote-alarms) describes. Without it the app never registers for push, and assistant alarms arrive only when the app is opened.
-3. Build from a clean checkout of the approved release commit with JDK 17 and the Android 36 SDK. Pass the hosted Worker origin and the published page addresses. Each must be `https://`; the build fails otherwise, and leaves out any link that is not set.
+3. Build from a clean checkout of the approved release commit with JDK 17 and the Android 36 SDK. Pass the hosted Worker origin and the published page addresses. Each must be `https://`.
 
 ```sh
 cd android
@@ -38,7 +38,11 @@ cd android
 
 The page addresses Harsh chose are listed under [Decisions](README.md#decisions); the Worker origin is the production Worker's ([workers](workers.md)).
 
-The bundle is `android/app/build/outputs/bundle/release/app-release.aab`, unsigned. Without `-PworkerOrigin` the app hides Connect assistant, which is fine for a local-only test but not for review.
+The bundle is `android/app/build/outputs/bundle/release/app-release.aab`, unsigned.
+
+Before compiling, the release build checks its live values (#118). It stops, and lists each problem, when any of the five addresses above is missing or not `https://`, when `firebase.xml` is missing, or when `firebase.xml` has no value for `google_app_id`, `google_api_key`, `gcm_defaultSenderId` or `project_id`. Without them the release would hide Connect assistant, never register for push, or leave out the Settings links. For a local test build only, `-PallowMissingReleaseValues=true` turns the stop into a warning that lists the same problems; never upload such a build. Debug builds need none of these values.
+
+The hosted `release` check on pull requests (#114) builds and lints the release variant with clearly fake `.invalid` addresses and placeholder Firebase values, unsigned. It catches release-only compile and lint errors; it says nothing about the live values Harsh passes at upload time, which the check above covers.
 
 4. Sign the built bundle with the upload key, using the JDK's `jarsigner`:
 
@@ -51,7 +55,7 @@ jarsigner -keystore ~/keys/agent-alarm-upload.jks \
 
 5. Check it: `jarsigner -verify app/build/outputs/bundle/release/app-release.aab`.
 
-The app targets API 36, which is what Google Play requires of new apps and updates from 31 August 2026 ([target API requirement](https://developer.android.com/google/play/requirements/target-sdk)). Code shrinking is off, so no mapping file needs uploading.
+The app targets API 36, which is what Google Play requires of new apps and updates from 31 August 2026 ([target API requirement](https://developer.android.com/google/play/requirements/target-sdk)). Code shrinking (R8) is off on purpose, so no mapping file needs uploading and the bundle is larger than it could be. Turning it on would first need an emulator run on a release build showing that alarms, WorkManager workers and Firebase pushes still work (#114).
 
 ## Upload to a closed test
 

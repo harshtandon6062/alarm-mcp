@@ -2,7 +2,7 @@
 import { connection } from "../src/connection.js";
 import worker from "../src/index.js";
 import { Commands as Production } from "../src/commands.js";
-export { Pairing } from "../src/pairing.js";
+import { Pairing as Codes } from "../src/pairing.js";
 
 const real = Date.now.bind(Date);
 let skipped = 0;
@@ -24,14 +24,18 @@ export class Commands extends Production {
       await super.alarm?.(info);
     } finally {
       this.running = false;
+      // Lets a test wait until the wake-up it moved the clock to has ended,
+      // push included, however slow the runner is (#108).
+      this.finished = (this.finished ?? 0) + 1;
     }
   }
   // Advance retry tests only to actual pushes, not storage-only maintenance.
   async remaining() {
     const at = await this.ctx.storage.getAlarm();
-    if (this.running) return "running";
-    if (this.wakeUpAt() === null) return null;
-    return at === null ? null : at - real();
+    const finished = this.finished ?? 0;
+    if (this.running) return { wait: "running", finished };
+    if (this.wakeUpAt() === null) return { wait: null, finished };
+    return { wait: at === null ? null : at - real(), finished };
   }
   // What the Worker still keeps of each request's details, for checks on retention (#19).
   stored() {
@@ -73,6 +77,17 @@ export class Commands extends Production {
   }
 }
 
+export class Pairing extends Codes {
+  // Which pairing codes the Worker still holds, for checks that a replaced
+  // code goes back into use (#109).
+  held() {
+    return this.sql
+      .exec("SELECT code FROM phones ORDER BY code")
+      .toArray()
+      .map(({ code }) => code);
+  }
+}
+
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
@@ -99,6 +114,8 @@ export default {
           url.searchParams.get("installation"),
         ).kept(),
       );
+    if (url.pathname === "/test/codes")
+      return Response.json(await env.PAIRING.getByName("codes").held());
     if (url.pathname !== "/test/clock") return worker.fetch(request, env, ctx);
     const { installation, skip, total } = await request.json();
     if (total !== undefined) skipped = total;

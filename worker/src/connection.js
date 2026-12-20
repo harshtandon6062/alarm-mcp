@@ -91,6 +91,7 @@ export const connection = {
       if (
         [
           "/phone/fetch",
+          "/phone/time",
           "/phone/ack",
           "/phone/register",
           "/phone/sync",
@@ -111,17 +112,19 @@ export const connection = {
         }
         if (path === "/phone/fetch")
           return Response.json(await commands.pending());
+        // The time alone, for a list the phone shares after a local change. It
+        // hands over nothing, so waiting work stays withdrawable (#111).
+        if (path === "/phone/time") return Response.json(await commands.time());
         return (await commands.ack(await request.json().catch(() => null)))
           ? Response.json({ status: "received" })
           : error(400);
       }
+      // The Worker picks the code and ignores any the caller sends (#109).
       if (path === "/phone/start") {
-        const code = (await request.json().catch(() => null))?.code;
-        if (!validCode(code)) return error(400);
-        const expires_at = await db.start(installation, code);
-        return expires_at
-          ? Response.json({ status: "waiting", expires_at })
-          : error(409);
+        const started = await db.start(installation);
+        return started
+          ? Response.json({ status: "waiting", ...started })
+          : error(503);
       }
       if (path === "/phone/allow" || path === "/phone/cancel") {
         const id = (await request.json().catch(() => null))?.request_id;
@@ -130,8 +133,9 @@ export const connection = {
           return (await db.cancel(installation, id))
             ? Response.json({ status: "cancelled" })
             : error(400);
-        if (!(await db.allow(installation, id))) return error(400);
-        if (!(await commands.approve(id))) return error(400);
+        const expires = await db.allow(installation, id);
+        if (!expires) return error(400);
+        if (!(await commands.approve(id, expires))) return error(400);
         return Response.json({ status: "approved" });
       }
       // Disconnects one assistant. It works with or without other grants, and
@@ -146,6 +150,28 @@ export const connection = {
         // tokens, so a failure here only leaves them unusable, not working.
         ctx.waitUntil(forget(env, installation, id));
         return Response.json({ status: "revoked" });
+      }
+      // Which of the phone's saved approvals are connected, still waiting for
+      // the browser, or ended, so it never lists one that can't work (#110).
+      if (path === "/phone/approvals") {
+        const ids = (await request.json().catch(() => null))?.grant_ids;
+        if (
+          !Array.isArray(ids) ||
+          ids.length > 50 ||
+          !ids.every(
+            (id) => typeof id === "string" && /^[a-f0-9-]{36}$/.test(id),
+          )
+        )
+          return error(400);
+        const approvals = {};
+        for (const id of ids) {
+          // Asked first: once the code has gone, the browser can never finish,
+          // so what the phone's grants say next is final.
+          const open = await db.open(installation, id);
+          approvals[id] =
+            (await commands.approvalState(id)) ?? (open ? "pending" : "ended");
+        }
+        return Response.json({ approvals });
       }
       if (path === "/phone/status") {
         const state = await db.status(installation);
@@ -173,8 +199,9 @@ export const connection = {
         // Allow may have persisted the decision but failed to install the grant.
         // Never issue credentials until this installation can fetch its commands.
         if (
-          !(await env.COMMANDS.getByName(row.installation).approve(
+          !(await env.COMMANDS.getByName(row.installation).complete(
             row.request_id,
+            row.expires,
           ))
         )
           return error(400);
