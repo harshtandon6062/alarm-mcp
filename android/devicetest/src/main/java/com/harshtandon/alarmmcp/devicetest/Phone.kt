@@ -141,6 +141,32 @@ internal class Phone {
     }
   }
 
+  /**
+   * Leaves the phone screen off, on battery and in Doze's deep idle for the duration of [block], as
+   * a phone left still on a table. Android holds ordinary alarms until Doze ends.
+   */
+  fun asleepInDoze(block: () -> Unit) {
+    shell("input keyevent KEYCODE_SLEEP")
+    shell("dumpsys battery unplug")
+    try {
+      shell("dumpsys deviceidle enable deep")
+      val forced = shell("dumpsys deviceidle force-idle deep")
+      check("deep idle" in forced) { "Doze did not start: $forced" }
+      block()
+    } finally {
+      shell("dumpsys deviceidle unforce")
+      shell("dumpsys battery reset")
+      shell("input keyevent KEYCODE_WAKEUP")
+      shell("wm dismiss-keyguard")
+    }
+  }
+
+  /** Whether Agent Alarm has posted a notification whose text includes [text], read from Android. */
+  fun hasNotification(text: String): Boolean =
+    shell("dumpsys notification --noredact")
+      .split("NotificationRecord(")
+      .any { record -> "pkg=$APP" in record && text in record }
+
   fun rings(withinMillis: Long): Boolean =
     device.wait(Until.hasObject(By.text("Alarm ringing")), withinMillis) ?: false
 
