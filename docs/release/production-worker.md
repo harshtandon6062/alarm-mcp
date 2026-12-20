@@ -12,15 +12,21 @@ Harsh's preference (20 December): reuse the hosted Worker from the 16 December l
 
 Read through Harsh's Cloudflare connector with read requests only, by the coordinating session:
 
-- One Worker, `agent-alarm`, the only script in the account. Origin `https://agent-alarm.agentalarm-app.workers.dev` (the `agentalarm-app` workers.dev subdomain).
+- One Worker, `agent-alarm`, the only script in the account, on the account's workers.dev subdomain. Its exact origin, KV namespace ID and account details are live configuration, so they stay out of Git.
 - Five versions, all uploaded with Wrangler on 16 December between 14:39 and 15:59 UTC. The last is live at 100%. Nothing deployed since.
 - Compatibility date `2026-06-01`, no compatibility flags, standard usage model. Logpush off, no tail consumers, no observability settings, so Workers Logs appear off.
-- Bindings: `COMMANDS` (Durable Object class `Commands`, SQLite), `PAIRING` (Durable Object class `Pairing`, SQLite), `OAUTH_KV` (KV namespace `agent-alarm-oauth`), `ORIGIN` (text) and the secret `FCM_SERVICE_ACCOUNT`. No other variable or secret: `DROP_ACK_UNTIL` is gone.
+- Bindings: `COMMANDS` (Durable Object class `Commands`, SQLite), `PAIRING` (Durable Object class `Pairing`, SQLite), `OAUTH_KV` (the hosted KV namespace), `ORIGIN` (text) and the secret `FCM_SERVICE_ACCOUNT`. No other variable or secret: `DROP_ACK_UNTIL` is gone.
 - The live bundle is one `index.js` of about 520 KB containing no `drop-ack` or `DROP_ACK` text, so the lost-confirmation wrapper is not running.
 
 These match `worker/wrangler.jsonc` on `integration/agent-alarm` binding for binding: same two SQLite Durable Object classes, same KV binding name, same compatibility date. Both classes already exist as SQLite classes, so the deployed migrations are `v1` and `v2`, and **a production deploy of current code needs no new migration**. The live config must keep those two tags unchanged.
 
-Not yet checked: the Firebase project and the service account's roles, routes or custom domains, and what the KV namespace and Durable Objects hold. This sandbox's network does not allow the Worker's host, so the read-only HTTP checks (OAuth metadata, `/mcp` refusing an unauthenticated call, other paths answering 404) are still to do.
+### Live config and Firebase (Harsh, 20 December, read-only)
+
+- The live config is the `worker/wrangler.live.jsonc` kept in the 16 December local worktree, not in Git. It has `main: "src/index.js"`, `workers_dev: true`, `preview_urls: false`, compatibility date `2026-06-01`, the same two bindings and the `v1`/`v2` migration tags, the public `ORIGIN` and the hosted `OAUTH_KV` ID, and no `account_id` line. It matches what Cloudflare shows. Nobody compared the bundle Cloudflare holds with a build of that worktree, so "the live version is exactly 16 December's `src/index.js`" rests on the matching settings and the missing drop-ack text, not on a byte comparison. The deploy replaces it anyway.
+- One Firebase project for both sides: its ID matches the release `firebase.xml` and the sender's service account, so push and sender match. The ID stays out of Git with the rest of the live configuration.
+- The sender's service account belongs to that project and holds one project role, `roles/firebasecloudmessaging.admin`. It has one user-managed key, created 16 December 13:09 UTC, which matches the key in the stored sender configuration, plus the Google-managed key every service account has.
+
+Still not checked: routes or custom domains, and what the KV namespace and Durable Objects hold. This sandbox's network does not allow the Worker's host, so the read-only HTTP checks (OAuth metadata, `/mcp` refusing an unauthenticated call, other paths answering 404) happen after the deploy instead.
 
 ## Review
 
@@ -34,24 +40,20 @@ Not yet checked: the Firebase project and the service account's roles, routes or
 | Origin and hostnames | The Worker answers 404 to any host other than `ORIGIN`, so preview and alternate hostnames cannot serve it | Set `ORIGIN` to the exact public `https://` origin, keep `preview_urls: false` |
 | Transport | The Worker accepts only Claude's OAuth callback with S256 PKCE. Pairing codes travel in POST bodies, never URLs. Requests over 64 KB are refused. Code generation, authorization and entry are limited to 25 a minute per hashed IP | None |
 | Logging | The Worker logs only an FCM HTTP status, and on an internal error the tool name, error kind and code locations. Workers Logs and Logpush are off on the live Worker | Keep them off, or on with short retention; the privacy policy assumes no request logs beyond Cloudflare's own operation |
-| FCM credentials | The sender reads `project_id`, `client_email` and `private_key` from the secret and never sends them to the phone | The service account should hold only the Firebase Cloud Messaging sending role. It must be in the same Firebase project as the release build's `firebase.xml` |
+| FCM credentials | The sender reads `project_id`, `client_email` and `private_key` from the secret and never sends them to the phone. The account holds `roles/firebasecloudmessaging.admin`, which Firebase recommends for a dedicated sending service account: it can send messages and manage topic subscriptions, and cannot manage campaigns, credentials or installations ([FCM access control](https://firebase.google.com/docs/cloud-messaging/control-access)). No narrower predefined role can send | Keep the role. A custom role with only the send permission would be narrower, but the topic access it removes is unused, so it is optional. Keep the one user-managed key; it is not rotated unless Harsh asks. Delete the local copy of the key file if it still sits in the old worktree, once it is safely in a password manager |
 | Release build | The app reads the origin from `-PworkerOrigin`. #27 now makes a release build fail unless that value is an `https://` origin with no path or trailing slash | Build with `-PworkerOrigin=https://<production origin>` (see [signing and upload](signing-and-upload.md)). The origin is not a secret, but it stays out of Git so staging and production builds differ only by a build value |
 | Address | A `workers.dev` address shows the Cloudflare account's subdomain in the connector URL. The Claude directory expects the server's domain to match the service | Optional: a custom domain later. That costs money, so it is Harsh's call |
 
 ## Before deploying: what Harsh provides or approves
 
-Cloudflare's side is answered above. Still needed, with no keys or passwords:
-
-1. **The Firebase project ID** used by the 16 December release build, and the service account's role names (not its key).
-2. **`worker/wrangler.live.jsonc`** with the `account_id` line removed, to confirm the local file matches what Cloudflare shows, especially `main: "src/index.js"` and the two migration tags, before it is used to deploy.
-3. **Allowing this host for read-only checks**, if you want them: `agent-alarm.agentalarm-app.workers.dev`. Otherwise the checks after the deploy below cover the same ground.
+Everything asked for has been answered: Cloudflare's settings, the live config and the Firebase details. Nothing else is needed before the deploy apart from the approvals below and the release candidate itself.
 
 Then approve, each separately:
 
 - **A staging check first.** Harsh approved a staging Worker on 20 December: the release candidate on a separate Worker with its own KV namespace, paired with a spare phone or emulator. Without it, the first run of current code against the 16 December data would be in production.
 - **The production deploy** from the approved release commit, with `npx wrangler deploy --config wrangler.live.jsonc`.
 - **Cleaning the old test data**: update the 16 December test app in place and disconnect it, or delete that installation's storage.
-- **Keeping the existing FCM service account key.** It is not rotated unless you ask; if it was ever saved outside a password manager, rotating it before release is the safer choice.
+- **Keeping the existing FCM service account key.** It is not rotated unless you ask. If it was ever saved outside a password manager, such as in the old worktree or a chat, rotating it before release is the safer choice.
 
 ## After the deploy, before the closed test
 
