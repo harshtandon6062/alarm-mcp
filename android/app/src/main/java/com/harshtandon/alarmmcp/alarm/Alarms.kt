@@ -209,6 +209,17 @@ class Alarms internal constructor(
         logRegistrationFailure(failure)
       }
     }
+    // An alarm Android may have lost, but too recent to tell from a ring in flight, gets one more
+    // silent check just after that, so it is reported even if the app is not opened (#130).
+    for (alarm in state.value) {
+      if (!alarm.enabled || alarm.id !in restore || alarm.id in ringing) continue
+      if (alarm.nextRing.isAfter(now()) || !alarm.nextRing.isAfter(now().minus(IN_FLIGHT))) continue
+      try {
+        scheduler.scheduleFollowUpCheck(alarm, alarm.nextRing.plus(IN_FLIGHT).plus(FOLLOW_UP_MARGIN))
+      } catch (failure: Exception) {
+        logRegistrationFailure(failure)
+      }
+    }
     return missed
   }
 
@@ -936,6 +947,9 @@ class Alarms internal constructor(
 
     /** How long Android may take to deliver a ring that is due. Overdue beyond this, it was lost. */
     val IN_FLIGHT: Duration = Duration.ofMinutes(1)
+
+    /** How long after [IN_FLIGHT] a follow-up check comes, so it is clearly past it. */
+    private val FOLLOW_UP_MARGIN: Duration = Duration.ofSeconds(5)
   }
 }
 
