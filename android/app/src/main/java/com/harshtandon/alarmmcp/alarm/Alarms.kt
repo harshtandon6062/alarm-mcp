@@ -158,13 +158,15 @@ class Alarms internal constructor(
   /** Replacing the same Android alarm is safe whether or not Android took it before the stop. */
   private fun rescheduleInterrupted() {
     if (rescheduling.isEmpty()) return
+    val failed = mutableSetOf<String>()
     for (alarm in state.value) {
       if (alarm.id in rescheduling && alarm.enabled && alarm.nextRing.isAfter(now())) {
-        // A failure leaves the alarm for the next exact alarm access refresh.
-        reschedule(alarm)
+        // A failure keeps the mark, so the next start tries again, and leaves the alarm for the next
+        // exact alarm access refresh too (#131).
+        if (!reschedule(alarm)) failed += alarm.id
       }
     }
-    rescheduling.clear()
+    rescheduling.retainAll(failed)
     update(state.value)
   }
 
