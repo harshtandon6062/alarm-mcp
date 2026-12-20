@@ -18,6 +18,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.google.android.apps.common.testing.accessibility.framework.AccessibilityCheckResult.AccessibilityCheckResultType
 import com.google.android.apps.common.testing.accessibility.framework.integrations.espresso.AccessibilityValidator
+import com.google.android.apps.common.testing.accessibility.framework.replacements.Rect as AtfRect
 import com.harshtandon.alarmmcp.AgentAlarmApplication
 import com.harshtandon.alarmmcp.MainActivity
 import com.harshtandon.alarmmcp.alarm.Alarm
@@ -31,7 +32,6 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
-import org.junit.Assert.fail
 import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Rule
@@ -221,41 +221,20 @@ class AccessibilityTest {
           .flatMap { validator.checkAndReturnResults(it) }
           .filter { it.type == AccessibilityCheckResultType.ERROR }
       }
-    val problems = errors.map { it.sourceCheckClass.simpleName }.toSet()
-    // What each control too small to tap says, to tell them apart by line.
+    // Android's check measures the box a control is drawn in. Compose takes taps across at least
+    // 48 dp around a control drawn smaller, as Material asks, such as the time picker's AM and PM
+    // toggles, drawn 52 by 40 dp (runs 50593621637 and 50594532166). So a control flagged as too
+    // small passes only if the area that takes its taps is at least 48 by 48 dp.
     val small =
       errors
         .filter { it.sourceCheckClass.simpleName == "TouchTargetSizeCheck" }
-        .map { (it.element?.text ?: it.element?.contentDescription)?.toString().orEmpty() }
-    assertFalse("AM is too small to tap", small.any { it.contains("AM") })
-    assertFalse("PM is too small to tap", small.any { it.contains("PM") })
-    assertFalse("A clock number is too small to tap", small.any { it.matches(Regex("\\d{1,2}")) })
-    errors
-      .filter { it.sourceCheckClass.simpleName == "TouchTargetSizeCheck" }
-      .filter { (it.element?.text ?: it.element?.contentDescription).isNullOrEmpty() }
-      .forEach { unnamed ->
-        // Temporary probe (#25): CI shows only line numbers, so the line says what the control is.
-        val b = checkNotNull(unnamed.element?.boundsInScreen) { "No bounds" }
-        // Is it Material's AM or PM toggle in the time picker?
-        val x = (b.left + b.right) / 2f
-        val y = (b.top + b.bottom) / 2f
-        for (period in listOf("AM", "PM")) {
-          val toggle =
-            compose.onAllNodes(hasText(period) and hasClickAction()).fetchSemanticsNodes().firstOrNull()
-              ?: continue
-          val left = toggle.positionOnScreen.x
-          val top = toggle.positionOnScreen.y
-          val inside =
-            x >= left && x <= left + toggle.size.width && y >= top && y <= top + toggle.size.height
-          if (inside) {
-            val tall = toggle.touchBoundsInRoot.height / context.resources.displayMetrics.density
-            if (tall < 47f) fail("The $period toggle, under 48 dp tall")
-            fail("The $period toggle, 48 dp tall or more")
-          }
-        }
-        fail("Not the AM or PM toggle")
-      }
-    assertFalse("Too small to tap: $small", "TouchTargetSizeCheck" in problems)
+        .filterNot { takesATapAcrossAtLeast48Dp(it.element?.boundsInScreen) }
+    val problems =
+      errors
+        .filter { it.sourceCheckClass.simpleName != "TouchTargetSizeCheck" }
+        .map { it.sourceCheckClass.simpleName }
+        .toSet()
+    assertTrue("${small.size} controls are too small to tap", small.isEmpty())
     assertFalse("Text too faint: $problems", "TextContrastCheck" in problems)
     assertFalse("Picture too faint: $problems", "ImageContrastCheck" in problems)
     assertFalse("Nothing to say: $problems", "SpeakableTextPresentCheck" in problems)
@@ -268,6 +247,25 @@ class AccessibilityTest {
     assertFalse("Redundant description: $problems", "RedundantDescriptionCheck" in problems)
     assertFalse("Clickable span: $problems", "ClickableSpanCheck" in problems)
     assertTrue("Another problem: $problems", problems.isEmpty())
+  }
+
+  /** Whether the Compose control drawn at [box] takes taps across at least 48 by 48 dp. */
+  private fun takesATapAcrossAtLeast48Dp(box: AtfRect?): Boolean {
+    if (box == null) return false
+    val x = (box.left + box.right) / 2f
+    val y = (box.top + box.bottom) / 2f
+    val control =
+      compose
+        .onAllNodes(hasClickAction())
+        .fetchSemanticsNodes()
+        .filter {
+          val at = it.positionOnScreen
+          x >= at.x && x <= at.x + it.size.width && y >= at.y && y <= at.y + it.size.height
+        }
+        .minByOrNull { it.size.width * it.size.height } ?: return false
+    val least = 48 * context.resources.displayMetrics.density - 1
+    val touch = control.touchBoundsInRoot
+    return touch.width >= least && touch.height >= least
   }
 
   private fun checkEveryScreen() {
