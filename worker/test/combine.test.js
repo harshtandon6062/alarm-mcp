@@ -388,8 +388,7 @@ test("sharing the phone's list after a local change leaves a waiting creation wi
   assert.ok(Number.isSafeInteger(as_of));
   assert.deepEqual(rest, {});
   assert.equal(
-    (await phone(client.key, "sync", { version: 1, alarms: [], as_of }))
-      .status,
+    (await phone(client.key, "sync", { version: 1, alarms: [], as_of })).status,
     200,
   );
   // The time still makes the list current.

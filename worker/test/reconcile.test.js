@@ -582,11 +582,15 @@ test("details nobody needs are dropped once delivery can no longer happen", asyn
   await skip(client.key, 6 * minute);
   await fetched(client);
   assert.deepEqual(await stored(client.key), {
-    // Only the time stays, for the phone's notice if it never had the request.
+    // Only the time stays, for the phone's notice if it never had the request,
+    // and the fact that it had a reference, for the phone's late `existing` (#116).
     requests: [
       {
         request_id: queued.request_id,
-        payload: JSON.stringify({ scheduled_at: when.scheduled_at }),
+        payload: JSON.stringify({
+          scheduled_at: when.scheduled_at,
+          has_reference: true,
+        }),
       },
     ],
     // A rename leaves nothing the Worker needs.
@@ -642,10 +646,7 @@ test("a lost 'existing' answer sent after the deadline still settles the creatio
     });
   // Only a request that carried a reference can be answered this way, and only
   // with proof from before the deadline.
-  assert.equal(
-    (await existing(reply.reconcile[1], appliedAt)).status,
-    400,
-  );
+  assert.equal((await existing(reply.reconcile[1], appliedAt)).status, 400);
   assert.equal(
     (await existing(command, new Date(now()).toISOString())).status,
     400,

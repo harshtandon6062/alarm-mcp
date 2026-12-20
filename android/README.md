@@ -494,7 +494,7 @@ This run covered the first retry. Later backoff intervals, fetching after a phon
 
 Once an assistant is paired, the phone sends its whole current list to the Worker after every change, when the app starts and at the end of each contact for requests. A change made offline waits for a connection. If the Worker cannot be reached, the phone tries up to five more times with growing gaps, then sends the list at the next change or contact. Recent alarms are not part of the list.
 
-When an assistant reads an old list, the [Worker wakes the phone](../worker/README.md#wake-ups-for-reads) with the same push as for a request. The phone sends saved receipts, collects waiting requests and then sends its list, even if nothing changed. Before taking any copy it gets the Worker's time from `/phone/fetch` and returns it with the copy as `as_of`. This proves that a late copy is late.
+When an assistant reads an old list, the [Worker wakes the phone](../worker/README.md#wake-ups-for-reads) with the same push as for a request. The phone sends saved receipts, collects waiting requests and then sends its list, even if nothing changed. Before taking any copy it gets the Worker's time and returns it with the copy as `as_of`. This proves that a late copy is late. At the end of a contact the time comes from that contact's `/phone/fetch`. After a change on the phone or when the app starts, it comes from `/phone/time`, which hands over no waiting requests, so an assistant can still withdraw a creation the phone has not fetched (#111).
 
 Each alarm now records its revision, who last changed it and when, and who last chose its time. Alarms saved by earlier builds load with revision 1 and their creator as the author.
 

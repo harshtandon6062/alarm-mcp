@@ -91,6 +91,7 @@ export const connection = {
       if (
         [
           "/phone/fetch",
+          "/phone/time",
           "/phone/ack",
           "/phone/register",
           "/phone/sync",
@@ -111,6 +112,9 @@ export const connection = {
         }
         if (path === "/phone/fetch")
           return Response.json(await commands.pending());
+        // The time alone, for a list the phone shares after a local change. It
+        // hands over nothing, so waiting work stays withdrawable (#111).
+        if (path === "/phone/time") return Response.json(await commands.time());
         return (await commands.ack(await request.json().catch(() => null)))
           ? Response.json({ status: "received" })
           : error(400);

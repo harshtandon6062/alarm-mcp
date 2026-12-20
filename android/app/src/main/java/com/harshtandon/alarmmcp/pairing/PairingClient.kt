@@ -215,6 +215,16 @@ internal class PairingClient(
     return reply
   }
 
+  /**
+   * The Worker's time as `as_of`, for a list sent after a local change. Unlike [fetch] it takes
+   * none of the assistants' waiting requests, so they stay withdrawable (#111). Disconnections
+   * still go first.
+   */
+  fun time(): JSONObject {
+    sendRevocations()
+    return post("time")
+  }
+
   fun acknowledge(result: JSONObject) {
     post("ack", result)
   }

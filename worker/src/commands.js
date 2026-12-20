@@ -380,6 +380,12 @@ export class Commands extends DurableObject {
     );
     // A folded move can shorten delivery, but the original create input stays
     // valid longer. This guard is only for retries, never for request lookup.
+    // Alarm IDs the phone's lists have shown, and when the latest list first
+    // left each out. A cancellation of one that is gone learns so for seven
+    // days, not that its input was wrong (#115). Only IDs, nothing else.
+    this.sql.exec(
+      "CREATE TABLE IF NOT EXISTS listed (alarm_id TEXT PRIMARY KEY, gone_at INTEGER)",
+    );
     this.sql.exec(`CREATE TABLE IF NOT EXISTS creation_replays (
  request_id TEXT PRIMARY KEY, grant_id TEXT, key TEXT, digest BLOB,
  until_ms INTEGER, outcome TEXT, UNIQUE(grant_id,key))`);
@@ -388,6 +394,7 @@ export class Commands extends DurableObject {
   housekeep() {
     const now = Date.now();
     this.sql.exec("DELETE FROM creation_replays WHERE until_ms<=?", now);
+    this.sql.exec("DELETE FROM listed WHERE gone_at<=?", now - KEEP_MS);
     const tables = ["requests", "updates", "cancels"];
     for (const table of tables)
       this.sql.exec(
@@ -396,8 +403,13 @@ export class Commands extends DurableObject {
       );
     // Nothing can be delivered after the deadline, so only a creation's time
     // stays for the phone's notice, and only a confirmed new time for an update.
+    // A creation that had an external reference keeps only that fact, so the
+    // phone's late proof that it found a matching alarm in time still counts (#116).
     this.sql.exec(
-      "UPDATE requests SET payload=json_object('scheduled_at',json_extract(payload,'$.scheduled_at')) WHERE outcome IS NULL AND deadline<=? AND payload IS NOT NULL",
+      `UPDATE requests SET payload=CASE WHEN json_extract(payload,'$.external_id') IS NULL AND json_extract(payload,'$.has_reference') IS NULL
+ THEN json_object('scheduled_at',json_extract(payload,'$.scheduled_at'))
+ ELSE json_object('scheduled_at',json_extract(payload,'$.scheduled_at'),'has_reference',json('true')) END
+ WHERE outcome IS NULL AND deadline<=? AND payload IS NOT NULL`,
       now,
     );
     this.sql.exec(
@@ -517,6 +529,7 @@ export class Commands extends DurableObject {
     for (const table of ["requests", "updates"])
       this.sql.exec(`UPDATE ${table} SET payload=NULL,key=NULL,digest=NULL`);
     this.sql.exec("UPDATE cancels SET key=NULL,digest=NULL");
+    this.sql.exec("DELETE FROM listed");
   }
   authorized() {
     return this.sql.exec("SELECT 1 FROM grants LIMIT 1").toArray().length > 0;
@@ -709,10 +722,13 @@ SELECT MIN(due) AS next FROM (
       // The phone already had a current alarm with this request's external
       // reference and left it unchanged. Once the last assistant was
       // disconnected the request's details are gone, so only the phone knows (#21).
+      // After the deadline only the fact that it had a reference stays (#116).
+      const payload = row.payload === null ? null : JSON.parse(row.payload);
       if (
         (!row.outcome &&
-          row.payload !== null &&
-          !JSON.parse(row.payload).external_id) ||
+          payload !== null &&
+          !payload.external_id &&
+          payload.has_reference !== true) ||
         !isText(data.existing_alarm_id) ||
         !Number.isSafeInteger(data.revision) ||
         data.revision < 1 ||
@@ -837,6 +853,18 @@ SELECT MIN(due) AS next FROM (
     // The saved copy was taken after every lower number, so it is at least as
     // current as any of them, even one that arrives later.
     kv.put("snapshot", { ...saved, as_of: Math.max(current, as_of) });
+    if (newer) {
+      const ids = JSON.stringify(saved.alarms.map(({ alarm_id }) => alarm_id));
+      this.sql.exec(
+        "INSERT INTO listed SELECT value,NULL FROM json_each(?) WHERE true ON CONFLICT(alarm_id) DO UPDATE SET gone_at=NULL",
+        ids,
+      );
+      this.sql.exec(
+        "UPDATE listed SET gone_at=? WHERE gone_at IS NULL AND alarm_id NOT IN (SELECT value FROM json_each(?))",
+        now,
+        ids,
+      );
+    }
     // A copy taken before a disconnection still carries that grant's records,
     // so they are dropped again here.
     if (newer)
@@ -1174,6 +1202,29 @@ SELECT MIN(due) AS next FROM (
       };
     }
     return alarm;
+  }
+  // Whether the phone's latest list shows that an alarm it once had is gone:
+  // an earlier list had it, or a paired assistant's request found it on the
+  // phone before that list was taken (#115). A paired assistant's confirmed
+  // creation is known() already. An ID the phone never had stays unknown.
+  gone(alarm_id) {
+    const saved = this.ctx.storage.kv.get("snapshot");
+    if (!saved || saved.alarms.some((alarm) => alarm.alarm_id === alarm_id))
+      return false;
+    const [listed] = this.sql.exec(
+      "SELECT 1 FROM listed WHERE alarm_id=? AND gone_at IS NOT NULL",
+      alarm_id,
+    );
+    if (listed) return true;
+    const [found] = this.sql.exec(
+      `SELECT 1 FROM requests JOIN ended USING (request_id)
+ WHERE grant_id IN (SELECT id FROM grants) AND at<=?
+ AND json_extract(outcome,'$.status')='existing'
+ AND json_extract(outcome,'$.alarm_id')=?`,
+      saved.as_of ?? 0,
+      alarm_id,
+    );
+    return !!found;
   }
   async update(grant_id, input) {
     this.housekeep();
@@ -1538,6 +1589,11 @@ SELECT MIN(due) AS next FROM (
     this.waiters.get(request_id)?.(result);
     return true;
   }
+  // The Worker's time for a list the phone sends next, as in pending(), without
+  // handing over anything waiting (#111).
+  time() {
+    return { as_of: Date.now() };
+  }
   // as_of lets the phone show that the list it sends next was taken after this.
   pending() {
     this.housekeep();
@@ -1761,6 +1817,18 @@ SELECT MIN(due) AS next FROM (
         if (replay) return replay;
       }
       const alarm = this.known(alarm_id);
+      if (!alarm && this.gone(alarm_id))
+        return save({
+          alarm_id,
+          expected_revision,
+          outcome: {
+            request_id,
+            alarm_id,
+            status: "conflict",
+            code: "alarm_not_found",
+            next_action: "none",
+          },
+        });
       if (!alarm) return unknown;
       if (alarm.deadline <= Date.now()) return invalid("expired");
       if (alarm.revision > expected_revision)
