@@ -136,13 +136,25 @@ While any assistant stays paired, disconnecting another leaves the saved list as
 
 - The saved list, the record of what a read asked for and the changes waiting to appear in it are deleted. So are the phone's push token and its wake-up count. The phone registers its token again when it pairs again.
 - Each request, change and cancellation keeps its IDs, grant, sequence, deadline and outcome. Its details, idempotency key and input digest go: labels, times, references and metadata. A receipt the phone saved earlier is still received after it pairs again, and a later change to an alarm never reuses a sequence the phone has seen. The usual seven-day retention from #19 then removes the rest.
-- The list of disconnected grants stays, so a late approval never revives one. Google's request to wait and the reads' push allowance stay too.
+- The list of disconnected grants stays, so a late approval never revives one. Google's request to wait and the reads' push allowance stay too. So does the time of the phone's last contact, so all of this goes 90 days later if the phone never returns (#95).
 
 An Allow whose browser step never finished counts as gone too once its code expires (#110).
 
 Pairing again starts from nothing: `list_alarms` returns null alarms until the phone sends a fresh list, which it does on its first contact after Allow. An alarm the Worker knows only from a disconnected assistant's confirmed creation is `unknown_alarm` to `update_alarm` and `cancel_alarm` until that list arrives. The new grant never sees the old grants' requests, as before.
 
 `test/clear.test.js` covers each point. Its storage check reads the Worker's state through the test entry point only. The [Android check](../android/README.md) `DeliveryTest#afterTheLastAssistantGoesLocalAlarmsStayAndPairingAgainSharesOnlyAFreshList` covers the phone side.
+
+### Abandoned installations (#95)
+
+A lost, reset or uninstalled phone never disconnects its assistants, and revoking the connector in Claude does not reach the Worker. So the Worker forgets an installation 90 days after the phone's last authenticated contact (Harsh's decision, ADR 0011; in the current release candidate).
+
+- **Contact** is any of the phone's own routes called with its installation key: fetch, time, ack, register, sync, allow, revoke and approvals. MCP calls and token renewals never count, so an assistant that keeps calling cannot keep a lost phone's data alive. The Worker saves the time at most once a day, so deletion comes within a day after the 90 days end, never before.
+- **Deletion** runs on the Durable Object's own timer, with no contact and no push, or on the first call after that time, whichever comes first. `deleteAll()` removes the whole database: saved list, push token, pairing epoch, requests and outcomes, idempotency keys, replay guards, sequences and the timer. No waiting command can be fetched again.
+- **What stays** is only the IDs of the installation's grants, for 90 more days, the refresh token lifetime. Until then their MCP calls get 401 and their renewals `invalid_grant`, which also removes the stored OAuth grant. When the last ID goes, nothing remains.
+- **A phone that comes back** gets 401 on its paired routes and `ended` for its saved approvals, as after the last disconnection, and pairs again with a new code. The new grant sees no old request, list or alarm ID. The Worker never touches alarms on the phone.
+- **Installations from before this change** start their 90 days at the first call that reaches them after it, from the phone, an assistant or the timer. Only the staging Worker has any.
+
+`test/abandoned.test.js` covers each point with the test clock.
 
 ### Delivery retries (#18)
 

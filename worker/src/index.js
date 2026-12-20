@@ -1,4 +1,5 @@
 export { Commands } from "./commands.js";
+import { REFRESH_LIFETIME_MS } from "./commands.js";
 import { mcp } from "./mcp.js";
 import OAuthProvider, { OAuthError } from "@cloudflare/workers-oauth-provider";
 import { connection } from "./connection.js";
@@ -19,7 +20,8 @@ async function boundedRequest(request) {
   return new Request(request, { body: bytes.subarray(0, length) });
 }
 
-const refreshLifetime = 90 * 24 * 60 * 60;
+// Seconds. Forgotten installations refuse their grants this long (#95).
+const refreshLifetime = REFRESH_LIFETIME_MS / 1000;
 // A grant the phone disconnected gets no new tokens. Answering invalid_grant
 // also removes the stored grant.
 async function tokenExchangeCallback({ props, env }) {

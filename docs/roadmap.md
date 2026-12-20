@@ -10,6 +10,7 @@ No new scope. Finish the approved work, then build the candidate:
 
 - Group F: third-review fixes #133, #135, #136 and #141, docs #148 and Worker housekeeping #150 are integrated; #134 (#129) waits for a test fix.
 - The capacity policy #146 (#128, ADR 0010), not on integration yet; it waits for a test fix.
+- **Abandoned installation data (#95).** Harsh moved it into this candidate on 20 December: the Worker deletes an installation's data 90 days after the phone's last authenticated contact; assistant activity alone does not extend it; safe reconnection; no expired command revived; alarms already on the phone untouched (ADR 0011). Built on `cloud/95-abandoned-installations`, waiting for integration.
 - One full run on the result, then the release candidate.
 - Redeploying staging for the candidate's phone test (the app needs the Worker's `/phone/time`), only with Harsh's yes.
 - The physical phone checklist on the candidate, which Harsh receives when the candidate is ready. It is mandatory before release.
@@ -19,7 +20,6 @@ No new scope. Finish the approved work, then build the candidate:
 
 These are required or decided for release but are not part of the current candidate. Harsh decides when each one starts.
 
-- **Abandoned installation data (#95).** Approved: automatic deletion 90 days after the phone's last authenticated contact; assistant activity alone does not extend it; safe reconnection; no expired command revived; alarms already on the phone untouched (ADR 0011). The release docs list it before release because the privacy policy and Play Data safety answers must state the limit.
 - **Separate Cloudflare accounts** for staging and production, and the production Worker, production push key, support address and site launch. Each needs Harsh's approval; nothing is created or deployed without it.
 - **Direct Boot.** Not now. Harsh decides after the candidate is ready whether to build it. If approved, his preferred approach is minimal device-protected state, enough to schedule and ring alarms before the first unlock, with labels, metadata and other sensitive details kept in credential-protected storage until unlock. Today an alarm due after a restart but before the first unlock does not ring and is marked Missed after unlock.
 - **Background stops on some phones (#106).** Decide after the candidate's phone test, which compares battery settings (#102).

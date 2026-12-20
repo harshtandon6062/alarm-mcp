@@ -97,7 +97,8 @@ export const connection = {
           "/phone/sync",
         ].includes(path)
       ) {
-        const epoch = await commands.pairingEpoch();
+        // Records the phone's contact, which keeps its data (#95).
+        const epoch = await commands.phoneEpoch();
         if (!epoch) return error(401);
         if (path === "/phone/sync" || path === "/phone/register") {
           const data = await request.json().catch(() => null);

@@ -107,9 +107,13 @@ test("after the last assistant goes, the Worker keeps no alarm details, only wha
   assert.equal(await disconnect(only), 200);
   const { saved, requests, updates, cancels } = await kept(key);
   // Google's request to wait and the reads' allowance protect the phone's pushes.
+  // The time of the phone's last contact is when the rest goes for good (#95).
   assert.deepEqual(
     saved.filter(
-      (name) => !["throttled_until", "read_pushes_used_until"].includes(name),
+      (name) =>
+        !["throttled_until", "read_pushes_used_until", "contact"].includes(
+          name,
+        ),
     ),
     [],
   );

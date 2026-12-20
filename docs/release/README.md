@@ -30,7 +30,7 @@ Decided by Harsh on 20 December:
 Still open:
 
 - **Production Worker address and FCM key.** See [Testing and production Workers](workers.md#decisions-for-harsh-before-release).
-- **Lost-phone retention limit** (#95): decided by Harsh on 20 December as 90 days after the phone's last authenticated contact (ADR 0011), not built yet. The privacy policy states it once built.
+- **Lost-phone retention limit** (#95): 90 days after the phone's last authenticated contact (Harsh, 20 December, ADR 0011), built for the current candidate and waiting for integration. The privacy policy draft states it.
 - **Hosting providers named in the privacy policy** (Cloudflare and Google Firebase). Check them against the production setup before publishing.
 
 ## External blockers
@@ -41,7 +41,7 @@ Still open:
 | No production Worker yet | Harsh: the [decisions](workers.md#decisions-for-harsh-before-release) on its address and FCM key, then approval to create it | A release build cannot pair without `-PworkerOrigin` pointing at it |
 | Site not published; support email not created | Harsh | Play and the Claude directory both need a privacy policy address; the in-app links stay hidden until set at build time |
 | A Verified review, if Anthropic asks for one, needs an Android device | Harsh | Community listing first. If hands-on access is requested, use the [isolated test device plan](reviewer-access.md#isolated-test-device-for-a-verified-review); no reviewer mode |
-| Server data has no deletion path after the phone is lost | #95: limit decided (90 days, ADR 0011), not built yet | See [Data safety](play-data-safety.md#deleting-data) |
+| Server data has no deletion path after the phone is lost | #95: built for the current candidate (90 days, ADR 0011), waiting for integration | See [Data safety](play-data-safety.md#deleting-data) |
 | Physical-phone verification | Harsh | Mandatory before release, deferred to the feature-complete candidate |
 
 ## Checked against #1

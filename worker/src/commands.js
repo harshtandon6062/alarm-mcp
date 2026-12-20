@@ -327,6 +327,15 @@ const READ_PUSH_GAP_MS = 6 * 60_000;
 // How long a request's minimal outcome is kept after it ends (#19).
 const KEEP_MS = 7 * 24 * 60 * 60_000;
 
+// An installation's data goes 90 days after the phone's last authenticated
+// contact (#95, ADR 0011). Assistant activity alone never counts as contact.
+export const ABANDON_MS = 90 * 24 * 60 * 60_000;
+// Contact is saved at most once a day, which keeps writes down, so the data
+// goes within a day after the 90 days end, never before.
+const CONTACT_STEP_MS = 24 * 60 * 60_000;
+// A refresh token lapses this long after its last renewal (src/index.js).
+export const REFRESH_LIFETIME_MS = 90 * 24 * 60 * 60_000;
+
 const unsent = () => ({ attempts: 0, last: Date.now() });
 // Work the phone still has to answer. Takes the current time.
 const waiting =
@@ -346,6 +355,10 @@ export class Commands extends DurableObject {
     this.readers = new Set();
     this.preparing = null;
     this.woken = 0;
+    this.schema();
+  }
+  // Also run again after an abandoned installation's data is deleted (#95).
+  schema() {
     this.sql.exec("CREATE TABLE IF NOT EXISTS grants (id TEXT PRIMARY KEY)");
     this.sql.exec("CREATE TABLE IF NOT EXISTS revoked (id TEXT PRIMARY KEY)");
     // Approvals made on the phone whose browser step has not finished (#110).
@@ -395,6 +408,11 @@ export class Commands extends DurableObject {
     this.sql.exec(`CREATE TABLE IF NOT EXISTS creation_replays (
  request_id TEXT PRIMARY KEY, grant_id TEXT, key TEXT, digest BLOB,
  until_ms INTEGER, outcome TEXT, UNIQUE(grant_id,key))`);
+    // Grants of an installation forgotten after 90 days without the phone (#95),
+    // refused until [until], when no token of theirs can renew any more.
+    this.sql.exec(
+      "CREATE TABLE IF NOT EXISTS retired (id TEXT PRIMARY KEY, until INTEGER)",
+    );
   }
   // Run on contact and on the shared maintenance alarm, including without FCM.
   housekeep() {
@@ -408,6 +426,7 @@ export class Commands extends DurableObject {
     )
       this.forget();
     this.sql.exec("DELETE FROM creation_replays WHERE until_ms<=?", now);
+    this.sql.exec("DELETE FROM retired WHERE until<=?", now);
     this.sql.exec("DELETE FROM listed WHERE gone_at<=?", now - KEEP_MS);
     const tables = ["requests", "updates", "cancels"];
     for (const table of tables)
@@ -512,8 +531,9 @@ export class Commands extends DurableObject {
   // [expires], the grant only waits (#110). A disconnected grant never comes
   // back, so a late approval cannot revive it. An installation has one pairing
   // code at a time, so an earlier approval still waiting can never finish.
-  approve(id, expires) {
-    if (this.revoked(id)) return false;
+  async approve(id, expires) {
+    await this.phoneContact();
+    if (this.#revoked(id)) return false;
     if (this.#grant(id)) return true;
     this.sql.exec("DELETE FROM pending_grants WHERE id<>?", id);
     if (!this.paired())
@@ -529,8 +549,9 @@ export class Commands extends DurableObject {
   // The browser finished an approval before its code expired, so the assistant
   // gets its credentials now. It also repairs an approval whose grant was never
   // saved, as long as the person allowed it.
-  complete(id, expires) {
-    if (this.revoked(id) || !(expires > Date.now())) return false;
+  async complete(id, expires) {
+    await this.lapse();
+    if (this.#revoked(id) || !(expires > Date.now())) return false;
     if (!this.paired())
       this.ctx.storage.kv.put("pairing_epoch", crypto.randomUUID());
     this.sql.exec("INSERT OR IGNORE INTO grants VALUES (?)", id);
@@ -540,15 +561,116 @@ export class Commands extends DurableObject {
   }
   // What the phone should show for an approval it saved: connected, still
   // waiting for the browser, or ended.
-  approvalState(id) {
+  async approvalState(id) {
+    await this.phoneContact();
     if (this.#grant(id)) return "connected";
-    if (this.revoked(id)) return "ended";
+    if (this.#revoked(id)) return "ended";
     return null;
   }
-  revoked(id) {
+  // Every MCP call and token renewal asks this first, so an installation that
+  // is due to be forgotten is forgotten before any assistant reads it (#95).
+  async revoked(id) {
+    await this.lapse();
+    return this.#revoked(id);
+  }
+  #revoked(id) {
     return (
-      this.sql.exec("SELECT 1 FROM revoked WHERE id=?", id).toArray().length > 0
+      this.sql
+        .exec(
+          "SELECT 1 FROM revoked WHERE id=?1 UNION ALL SELECT 1 FROM retired WHERE id=?1",
+          id,
+        )
+        .toArray().length > 0
     );
+  }
+  // The phone made authenticated contact: one of its own routes, with its
+  // installation key. Only this keeps the installation from being forgotten,
+  // never an assistant's call or token renewal (#95).
+  async phoneContact() {
+    await this.lapse();
+    const { kv } = this.ctx.storage;
+    const now = Date.now();
+    const last = kv.get("contact");
+    if (last !== undefined && now - last < CONTACT_STEP_MS) return;
+    kv.put("contact", now);
+    this.planWakeUp();
+  }
+  // The phone's routes that need a paired installation check its pairing epoch.
+  async phoneEpoch() {
+    await this.phoneContact();
+    return this.pairingEpoch();
+  }
+  // When the installation is forgotten unless the phone makes contact first.
+  abandonAt() {
+    const contact = this.ctx.storage.kv.get("contact");
+    return contact === undefined
+      ? null
+      : contact + ABANDON_MS + CONTACT_STEP_MS;
+  }
+  // Forgets the installation once 90 days have passed without the phone, and
+  // deletes what is left after that once it can no longer matter (#95).
+  async lapse() {
+    const now = Date.now();
+    const at = this.abandonAt();
+    if (at !== null) {
+      if (at <= now) await this.abandon(now);
+      return;
+    }
+    const retired = () =>
+      this.sql.exec("SELECT 1 FROM retired LIMIT 1").toArray().length > 0;
+    if (retired()) {
+      // Nothing but the refusals of a forgotten installation's grants is left,
+      // and once the last can no longer matter, nothing at all.
+      this.sql.exec("DELETE FROM retired WHERE until<=?", now);
+      if (!retired()) {
+        await this.ctx.storage.deleteAlarm();
+        await this.ctx.storage.deleteAll();
+        this.schema();
+      }
+      return;
+    }
+    // An installation paired before contact was recorded gets 90 days from now.
+    if (this.holdsData()) {
+      this.ctx.storage.kv.put("contact", now);
+      this.planWakeUp();
+    }
+  }
+  holdsData() {
+    if ([...this.ctx.storage.kv.list({ limit: 1 })].length) return true;
+    return this.sql
+      .exec(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%'",
+      )
+      .toArray()
+      .some(
+        ({ name }) =>
+          this.sql.exec(`SELECT 1 FROM "${name}" LIMIT 1`).toArray().length > 0,
+      );
+  }
+  // A lost, reset or uninstalled phone never disconnects its assistants, so
+  // after 90 days without it everything goes: the saved list, push token,
+  // requests, outcomes, replay guards and sequences. Nothing waiting can ever be
+  // delivered, and alarms already on the phone are untouched. Only the IDs of
+  // its grants stay, so their tokens are refused until they can no longer
+  // renew. A phone that comes back pairs again, with new grants (#95).
+  async abandon(now) {
+    const keep = this.sql
+      .exec(
+        `SELECT id,MAX(until) AS until FROM (
+ SELECT id,?1 AS until FROM grants UNION ALL SELECT id,?1 FROM revoked
+ UNION ALL SELECT id,?1 FROM pending_grants UNION ALL SELECT id,until FROM retired
+) GROUP BY id`,
+        now + REFRESH_LIFETIME_MS,
+      )
+      .toArray();
+    await this.ctx.storage.deleteAlarm();
+    await this.ctx.storage.deleteAll();
+    this.schema();
+    for (const { id, until } of keep)
+      this.sql.exec("INSERT INTO retired VALUES (?,?)", id, until);
+    // Calls still waiting for the phone end as they would after a timeout.
+    this.readers.forEach((done) => done());
+    this.planWakeUp();
   }
   // The phone disconnects one assistant. Its work still waiting for the phone is
   // left out of every fetch and wake-up from now on, and pairing again makes a
@@ -557,7 +679,8 @@ export class Commands extends DurableObject {
   // what the assistant wrote at once, even while other grants stay (#117). An
   // update keeps only its new time, in case the phone already had it, so the
   // Worker still knows when the alarm rings. Other grants and alarms stay.
-  revoke(id) {
+  async revoke(id) {
+    await this.phoneContact();
     this.sql.exec("INSERT OR IGNORE INTO revoked VALUES (?)", id);
     this.sql.exec("DELETE FROM grants WHERE id=?", id);
     this.sql.exec("DELETE FROM pending_grants WHERE id=?", id);
@@ -666,6 +789,7 @@ SELECT MIN(due) AS next FROM (
  FROM work LEFT JOIN ended USING (request_id)
  UNION ALL SELECT until_ms FROM creation_replays
  UNION ALL SELECT expires FROM pending_grants
+ UNION ALL SELECT until FROM retired
 )`,
       Date.now(),
     );
@@ -675,6 +799,7 @@ SELECT MIN(due) AS next FROM (
     const at = [
       this.wakeUpAt(),
       this.cleanupAt(),
+      this.abandonAt(),
       ...(this.ctx.storage.kv.get("outcomes") ?? []).map(outcomeEnds),
     ].filter((time) => time !== null);
     if (!at.length) this.ctx.storage.deleteAlarm();
@@ -687,6 +812,7 @@ SELECT MIN(due) AS next FROM (
     this.planWakeUp();
   }
   async alarm() {
+    await this.lapse();
     this.housekeep();
     if (
       (this.ctx.storage.kv.get("outcomes") ?? []).some(

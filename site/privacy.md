@@ -54,7 +54,7 @@ They process data on our behalf. We do not share data with anyone else, except w
 - How an alarm ended is kept for seven days after its final ring time, or until you disconnect the assistant that created it.
 - Small records that stop an old request being replayed, and a list of disconnected assistants, are kept as long as they are needed for that purpose.
 - Pairing codes expire after five minutes. An assistant's access lapses 90 days after it last renewed it.
-- <span class="pending">The limit for a phone that is lost without disconnecting its assistants will be stated here before publication.</span>
+- If the phone stops contacting the server for 90 days, for example because it was lost or reset or the app was removed, the server deletes what it holds for that phone within a day after the 90 days end. An assistant's activity alone does not count as contact. Only a record of which assistants were connected stays, for up to 90 more days, so they cannot use their old access; then it goes too. Alarms on the phone are not affected.
 
 ## Your choices
 

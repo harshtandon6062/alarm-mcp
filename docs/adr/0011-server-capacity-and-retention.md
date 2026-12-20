@@ -32,14 +32,22 @@ One record is still cleaned only when that pass happens to run for another reaso
 
 ### Abandoned installations (#95)
 
-Approved: the Worker deletes an installation's data automatically 90 days after the phone last made authenticated contact. Assistant activity alone, including token renewals, does not extend the 90 days. The design must:
+Approved and built for the current release candidate: the Worker deletes an installation's data automatically 90 days after the phone last made authenticated contact. Assistant activity alone, including token renewals, does not extend the 90 days. The design must:
 
 - let a phone that comes back after deletion reconnect safely, by pairing again, without any old grant or request coming back to life;
 - never revive an expired command;
 - leave alarms already scheduled on the phone untouched;
 - keep whatever minimal revocation and duplicate-protection records are still needed until they too can no longer matter.
 
-The privacy policy and the Play Data safety answers state the limit once it is built. Not built yet; see the [roadmap](../roadmap.md).
+Harsh put it in the current release candidate on 20 December. As built (`Commands.lapse()` and `abandon()` in `worker/src/commands.js`):
+
+- **Contact.** Only the phone's own routes, called with its installation key, count: fetch, time, ack, register, sync, allow, revoke and approvals. MCP calls and token renewals never do. The Worker saves the time at most once a day to keep writes down, so deletion comes within a day after the 90 days end, never before.
+- **Deletion.** The Durable Object's own timer runs at that time, with no contact and no push, and so does any call that reaches the installation after it. It deletes the whole SQLite database with `deleteAll()`: saved list, push token, pairing epoch, requests, outcomes, idempotency keys, replay guards, sequences and the alarm. Nothing waiting can be fetched again, so no expired command can come back.
+- **What stays.** Only the IDs of the installation's grants (connected, waiting or disconnected), each until 90 days after the deletion, the refresh token lifetime. A token renewed just before the deletion could otherwise renew until then. Every MCP call and renewal checks this list, so those grants get 401 and `invalid_grant`, and a refused renewal also removes the stored OAuth grant. When the last ID goes, the timer deletes the database again and nothing remains. Duplicate protection needs nothing more, because no grant of the forgotten installation can call again.
+- **Coming back.** A phone that returns gets 401 on its paired routes and `ended` for its saved approvals, as after the last disconnection (#21), and pairs again with a new code and a new grant. The new grant sees nothing old. The phone's own alarms and Recent are never touched by the Worker.
+- **Installations from before this change** have no saved contact. The first call that reaches one after the change, from the phone, an assistant or the timer, starts its 90 days. This matters only for the staging Worker; production starts fresh.
+
+`worker/test/abandoned.test.js` covers each point. The privacy policy draft states the limit; the Play Data safety answers record it.
 
 ### Android answer records (#132)
 
