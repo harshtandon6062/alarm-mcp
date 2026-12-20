@@ -529,5 +529,104 @@ class RunnerTest(unittest.TestCase):
         self.assertIn("github.event_name == 'pull_request'", job['plan'])
 
 
+    def fake_phone(self, focus=(), anrs=(), results=('OK',), xml=''):
+        """A phone whose window in front, ANR log and instrumentation results follow the lists given."""
+        calls = []
+        focus, anrs, results = list(focus), list(anrs), list(results)
+        def adb(*args, timeout=30):
+            calls.append(args)
+            if args == ('shell', 'dumpsys', 'window', 'displays'):
+                title = focus.pop(0) if focus else None
+                return f'  mCurrentFocus=Window{{4f2a u0 {title}}}\n' if title else ''
+            if args[:4] == ('logcat', '-d', '-b', 'events'):
+                return anrs.pop(0) if anrs else ''
+            if args[:3] == ('shell', 'uiautomator', 'dump'):
+                return 'UI hierchary dumped to: /sdcard/anr-dialog.xml'
+            if args[:2] == ('shell', 'cat') and args[2].endswith('.xml'):
+                return xml
+            if args[:3] == ('shell', 'pm', 'clear'):
+                return 'Success'
+            if 'instrument' in args:
+                if results.pop(0) == 'OK':
+                    return 'OK (1 test)\nINSTRUMENTATION_STATUS_CODE: 0\nINSTRUMENTATION_CODE: -1'
+                return 'FAILURES!!!\nINSTRUMENTATION_CODE: -1'
+            return ''
+        return adb, calls
+
+    ANR = ('12-20 10:24:51.000   633  2072 I am_anr  : [0,1308,{},-1597325755,Input dispatching '
+           'timed out (secret window)]')
+    WAIT = ('<node index="1" text="Wait" resource-id="android:id/aerr_wait" class="android.widget.Button" '
+            'package="android" bounds="[100,900][980,1040]" /><node index="0" text="Close app" '
+            'resource-id="android:id/aerr_close" class="android.widget.Button" package="android" '
+            'bounds="[100,760][980,900]" />')
+
+    def test_the_emulator_gets_all_four_of_the_runners_cores(self):
+        # Two cores and 3 GB left Google's apps, System UI and system unresponsive under screen tests.
+        workflow = Path(__file__).parent.parent.joinpath('.github/workflows/android-emulator.yml').read_text()
+        self.assertIn('-cores 4 -memory 4096', workflow)
+
+    def test_another_apps_isnt_responding_dialog_is_answered_wait_before_a_case(self):
+        adb, calls = self.fake_phone(
+            focus=['Application Not Responding: com.android.systemui', 'Agent Alarm'], xml=self.WAIT)
+        output = io.StringIO()
+        with patch.object(runner, 'adb', side_effect=adb), patch.object(runner.time, 'sleep'), \
+                contextlib.redirect_stdout(output):
+            runner.run_case('settings.SettingsTest', 'aCase', 'Etc/UTC')
+        tap = calls.index(('shell', 'input', 'tap', '540', '970'))
+        start = next(i for i, call in enumerate(calls) if 'instrument' in call)
+        self.assertLess(tap, start)
+        self.assertIn('com.android.systemui is not responding; answering Wait', output.getvalue())
+        # Close app on the system process would restart the whole phone.
+        self.assertNotIn(('shell', 'input', 'tap', '540', '830'), calls)
+
+    def test_this_apps_own_isnt_responding_dialog_is_left_for_its_test_to_fail_on(self):
+        adb, calls = self.fake_phone(
+            focus=['Application Not Responding: com.harshtandon.alarmmcp'], xml=self.WAIT)
+        with patch.object(runner, 'adb', side_effect=adb), patch.object(runner.time, 'sleep'):
+            runner.run_case('settings.SettingsTest', 'aCase', 'Etc/UTC')
+        self.assertFalse([call for call in calls if call[:3] == ('shell', 'input', 'tap')])
+
+    def test_a_case_that_fails_while_another_app_stops_responding_runs_once_more_and_says_why(self):
+        adb, calls = self.fake_phone(
+            anrs=['', self.ANR.format('com.android.systemui')], results=['FAIL', 'OK'])
+        output = io.StringIO()
+        with patch.object(runner, 'adb', side_effect=adb), patch.object(runner.time, 'sleep'), \
+                contextlib.redirect_stdout(output):
+            runner.run_case('settings.SettingsTest', 'aCase', 'Etc/UTC')
+        self.assertEqual(len([call for call in calls if 'instrument' in call]), 2)
+        self.assertIn('settings.SettingsTest#aCase failed while com.android.systemui stopped responding; '
+                      'running it once more', output.getvalue())
+        self.assertNotIn('secret', output.getvalue())
+
+    def test_a_case_runs_only_once_when_nothing_else_or_only_this_app_stopped_responding(self):
+        for anrs in (['', ''], ['', self.ANR.format('com.harshtandon.alarmmcp')],
+                     [self.ANR.format('com.android.systemui')] * 2):
+            adb, calls = self.fake_phone(anrs=anrs, results=['FAIL', 'OK'])
+            with patch.object(runner, 'adb', side_effect=adb), patch.object(runner.time, 'sleep'), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                with self.assertRaisesRegex(RuntimeError, 'Failed or skipped'):
+                    runner.run_case('settings.SettingsTest', 'aCase', 'Etc/UTC')
+            self.assertEqual(len([call for call in calls if 'instrument' in call]), 1, anrs)
+
+    def test_a_case_run_once_more_still_fails_if_it_fails_again(self):
+        adb, calls = self.fake_phone(
+            anrs=['', self.ANR.format('com.android.systemui')], results=['FAIL', 'FAIL'])
+        with patch.object(runner, 'adb', side_effect=adb), patch.object(runner.time, 'sleep'), \
+                contextlib.redirect_stdout(io.StringIO()):
+            with self.assertRaisesRegex(RuntimeError, 'Failed or skipped'):
+                runner.run_case('settings.SettingsTest', 'aCase', 'Etc/UTC')
+        self.assertEqual(len([call for call in calls if 'instrument' in call]), 2)
+
+    def test_cases_that_build_on_the_case_before_are_never_run_again(self):
+        for name, method in ((runner.DELIVERY, 'aCase'), (runner.ASSISTANT, 'aCase'),
+                             (runner.BEFORE_REBOOT, runner.REBOOTED[1])):
+            adb, calls = self.fake_phone(
+                anrs=['', self.ANR.format('com.android.systemui')], results=['FAIL', 'OK'])
+            with patch.object(runner, 'adb', side_effect=adb), patch.object(runner.time, 'sleep'), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                with self.assertRaisesRegex(RuntimeError, 'Failed or skipped'):
+                    runner.run_case(name, method, 'Etc/UTC')
+            self.assertEqual(len([call for call in calls if 'instrument' in call]), 1, name)
+
 if __name__ == '__main__':
     unittest.main()

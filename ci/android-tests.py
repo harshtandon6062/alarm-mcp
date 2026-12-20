@@ -181,7 +181,85 @@ def adb(*args, timeout=30):
                            timeout=timeout, errors='replace').strip()
 
 
+# This app and its two test packages. Any other process that stops responding is the phone's.
+OURS = (PKG, PKG + '.test', PKG + '.devicetest')
+ANR_DIALOG = 'Application Not Responding: '
+# These cases build on the case before them, so running one again would test something else.
+NEVER_AGAIN = (DELIVERY, ASSISTANT, BEFORE_REBOOT, REBOOT)
+
+
+def anr_events():
+    """Android's event-log lines for processes that stopped responding, since the phone started."""
+    try:
+        log = adb('logcat', '-d', '-b', 'events', '-s', 'am_anr', timeout=15)
+    except sp.SubprocessError:
+        return set()
+    return {line for line in log.splitlines() if 'am_anr' in line}
+
+
+def anr_process(event):
+    # Only the process name, never the reason, which can name a window.
+    found = re.search(r'am_anr\s*:\s*\[\d+,\d+,([\w.:]{1,100}),', event)
+    return found and found[1]
+
+
+def foreign(process):
+    return bool(process) and process.split(':')[0] not in OURS
+
+
+def answer_anr_dialogs(key):
+    """Answers Wait when another app's "isn't responding" dialog is in front.
+
+    On the hosted emulator Google Play services, the launcher, System UI and even system have
+    stopped responding under load. hide_error_dialogs did not keep those dialogs away, and one left
+    in front failed every later case that pressed Back or opened another app. Wait leaves the
+    process running; Close app on system would restart the phone. This app's own dialog is left
+    in front so that its test fails.
+    """
+    for _ in range(3):
+        try:
+            title = focus(adb('shell', 'dumpsys', 'window', 'displays', timeout=10))
+        except sp.SubprocessError:
+            return
+        if not title.startswith(ANR_DIALOG) or not foreign(title[len(ANR_DIALOG):]):
+            return
+        print(f'Before {key}: {title[len(ANR_DIALOG):]} is not responding; answering Wait')
+        try:
+            adb('shell', 'uiautomator', 'dump', '/sdcard/anr-dialog.xml', timeout=30)
+            dump = adb('shell', 'cat', '/sdcard/anr-dialog.xml')
+        except sp.SubprocessError:
+            dump = ''
+        wait = re.search(r'resource-id="android:id/aerr_wait"[^>]*?'
+                         r'bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', dump)
+        if wait:
+            left, top, right, bottom = map(int, wait.groups())
+            adb('shell', 'input', 'tap', str((left + right) // 2), str((top + bottom) // 2))
+        time.sleep(2)
+
+
 def run_case(name, method, zone):
+    """Runs one case, and once more if it failed while another process stopped responding.
+
+    Only a case that starts from a cleared app runs again, and the reason is logged. A case that
+    fails twice, or fails with nothing else stuck, fails.
+    """
+    before = anr_events()
+    try:
+        return attempt_case(name, method, zone)
+    except (RuntimeError, sp.SubprocessError):
+        stuck = sorted({p for p in map(anr_process, anr_events() - before) if foreign(p)})
+        if not stuck or name in NEVER_AGAIN:
+            raise
+    reason = (f'{name}#{method} failed while {", ".join(stuck)} stopped responding; '
+              'running it once more')
+    print(reason)
+    if os.getenv('GITHUB_STEP_SUMMARY'):
+        with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as out:
+            print(f'- {reason}', file=out)
+    return attempt_case(name, method, zone)
+
+
+def attempt_case(name, method, zone):
     device = name.startswith('devicetest.')
     runner = PKG + ('.devicetest' if device else '.test')
     if name == DELIVERY and method in RESTARTS:
@@ -205,6 +283,7 @@ def run_case(name, method, zone):
     adb('shell', 'am', 'wait-for-broadcast-barrier', timeout=180)
     if name == REBOOT:
         print('App alarms after restart: ' + app_alarms(adb('shell', 'dumpsys', 'alarm')))
+    answer_anr_dialogs(f'{name}#{method}')
     options = []
     if name == DELIVERY:
         options = ['-e', 'localWorker', 'true']
