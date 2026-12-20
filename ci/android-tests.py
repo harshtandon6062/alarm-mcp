@@ -148,12 +148,8 @@ def probe_variants():
     base = [c for c in base if c in known]
     without = lambda cls: [c for c in base if c[0] != cls]
     settings = [c for c in base if c[0] == 'settings.SettingsTest']
-    return [
-        base, base, base,
-        without('pairing.AssistantsTest'),
-        settings + [c for c in base if c[0] != 'settings.SettingsTest'],
-        without('CreateAndEditAlarmTest'),
-    ]
+    editor = [c for c in base if c[0] == 'CreateAndEditAlarmTest']
+    return [base, base, editor, editor]
 
 
 def plan_all():
@@ -423,7 +419,16 @@ def probe_state():
     """Probe only: focus, load and any new ANR after each case, from Android's event log."""
     try:
         focus_now = focus(adb('shell', 'dumpsys', 'window', 'displays', timeout=10))
-        print(f'  probe focus={focus_now} load={load():.2f}')
+        now_load = load()
+        print(f'  probe focus={focus_now} load={now_load:.2f}')
+        # Which processes use the CPU: names only, from the emulator's own system.
+        top = adb('shell', 'top', '-b', '-n', '1', '-m', '8', '-o', 'PID,%CPU,TIME+,NAME', timeout=20)
+        rows = [r.strip() for r in top.splitlines() if re.match(r'\s*\d+\s+[\d.]+\s', r)]
+        print('  probe top ' + ' | '.join(rows[:8]))
+        if not hasattr(probe_state, 'pending'):
+            probe_state.pending = 0
+        jobs = adb('shell', 'dumpsys', 'jobscheduler', '|', 'grep', '-c', 'Running', timeout=20)
+        print('  probe jobs-running-lines ' + jobs)
         events = adb('logcat', '-d', '-b', 'events', '-s', 'am_anr', timeout=15)
         for line in events.splitlines():
             if 'am_anr' in line and line not in PROBE_ANRS:
