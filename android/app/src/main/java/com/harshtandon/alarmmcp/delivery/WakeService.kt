@@ -67,3 +67,6 @@ internal fun finishContact(context: Context) {
     .build()
   WorkManager.getInstance(context).enqueueUniqueWork(FINISH, ExistingWorkPolicy.KEEP, request)
 }
+
+/** Describes a wake-up's arrival for the log (#102). Not written yet. */
+internal fun wakeUpReport(sentAt: Long, receivedAt: Long, priority: Int, originalPriority: Int): String = ""
