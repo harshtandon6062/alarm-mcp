@@ -3,22 +3,23 @@ package com.harshtandon.alarmmcp.ui
 import android.content.res.Configuration
 import android.graphics.Color
 import android.os.Build
+import android.view.View
+import android.view.inspector.WindowInspector
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.isRoot
-import androidx.compose.ui.test.junit4.accessibility.enableAccessibilityChecks
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.tryPerformAccessibilityChecks
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.google.android.apps.common.testing.accessibility.framework.AccessibilityCheckResult.AccessibilityCheckResultType
+import com.google.android.apps.common.testing.accessibility.framework.integrations.espresso.AccessibilityValidator
 import com.harshtandon.alarmmcp.AgentAlarmApplication
 import com.harshtandon.alarmmcp.MainActivity
 import com.harshtandon.alarmmcp.alarm.Alarm
@@ -170,6 +171,13 @@ class AccessibilityTest {
 
   @Test
   fun theEditorKeepsSaveWholeAndUsableOnASmallScreenAtTheLargestTextAndDisplaySize() {
+    // The same checks at the phone's usual sizes, for comparison.
+    compose.onNodeWithContentDescription("Add alarm").performClick()
+    compose.onNodeWithText("New alarm").assertIsDisplayed()
+    assertWholeAndRoomyToTap(button("Save"), "Save")
+    button("Cancel").performClick()
+    compose.waitUntil(10_000) { !has("New alarm") }
+
     atTheLargestTextAndDisplaySizeOnASmallScreen(sideways = false) { saveFromTheEditor() }
   }
 
@@ -194,17 +202,45 @@ class AccessibilityTest {
     compose.waitUntil(10_000) { alarms.current.value.size == 1 }
   }
 
-  /** Runs Android's accessibility checks on every window the app shows now. */
+  /**
+   * Runs Android's accessibility checks, the ones Compose tests use, on every window the app shows
+   * now. CI keeps no messages, so each kind of problem fails on its own line.
+   */
   private fun assertScreensPassChecks() {
+    if (Build.VERSION.SDK_INT < 34) return
     compose.waitForIdle()
-    val roots = compose.onAllNodes(isRoot()).fetchSemanticsNodes().size
-    assertTrue("Nothing is shown", roots > 0)
-    repeat(roots) { compose.onAllNodes(isRoot())[it].tryPerformAccessibilityChecks() }
+    val validator = AccessibilityValidator().setRunChecksFromRootView(true)
+    validator.setThrowExceptionForErrors(false)
+    val problems =
+      compose.runOnUiThread {
+        val windows =
+          WindowInspector.getGlobalWindowViews().filter {
+            it.isAttachedToWindow && it.windowVisibility == View.VISIBLE
+          }
+        check(windows.isNotEmpty()) { "Nothing is shown" }
+        windows
+          .flatMap { validator.checkAndReturnResults(it) }
+          .filter { it.type == AccessibilityCheckResultType.ERROR }
+          .map { it.sourceCheckClass.simpleName }
+          .toSet()
+      }
+    assertFalse("Too small to tap: $problems", "TouchTargetSizeCheck" in problems)
+    assertFalse("Text too faint: $problems", "TextContrastCheck" in problems)
+    assertFalse("Picture too faint: $problems", "ImageContrastCheck" in problems)
+    assertFalse("Nothing to say: $problems", "SpeakableTextPresentCheck" in problems)
+    assertFalse("Said twice: $problems", "DuplicateSpeakableTextCheck" in problems)
+    assertFalse("Overlapping taps: $problems", "DuplicateClickableBoundsCheck" in problems)
+    assertFalse("Label not linked: $problems", "EditableContentDescCheck" in problems)
+    assertFalse("Read out of order: $problems", "TraversalOrderCheck" in problems)
+    assertFalse("Clipped text: $problems", "TextSizeCheck" in problems)
+    assertFalse("Link without a name: $problems", "LinkPurposeUnclearCheck" in problems)
+    assertFalse("Redundant description: $problems", "RedundantDescriptionCheck" in problems)
+    assertFalse("Clickable span: $problems", "ClickableSpanCheck" in problems)
+    assertTrue("Another problem: $problems", problems.isEmpty())
   }
 
   private fun checkEveryScreen() {
     assumeTrue("Android's checks need Android 14", Build.VERSION.SDK_INT >= 34)
-    if (Build.VERSION.SDK_INT >= 34) compose.enableAccessibilityChecks()
   }
 
   /**
@@ -257,6 +293,17 @@ class AccessibilityTest {
     assertTrue("Only $touch of “$words” takes a tap", touch.width >= least && touch.height >= least)
 
     val text = compose.onNode(hasText(words), useUnmergedTree = true).fetchSemanticsNode()
+    val shown = text.boundsInRoot
+    assertTrue(
+      "“$words” is clipped by what holds it",
+      shown.width >= text.size.width - 1 && shown.height >= text.size.height - 1,
+    )
+    val around = button.boundsInRoot
+    assertTrue(
+      "“$words” sticks out of its button",
+      shown.left >= around.left - 1 && shown.top >= around.top - 1 &&
+        shown.right <= around.right + 1 && shown.bottom <= around.bottom + 1,
+    )
     val layouts = mutableListOf<TextLayoutResult>()
     text.config[SemanticsActions.GetTextLayoutResult].action?.invoke(layouts)
     val layout = layouts.singleOrNull()
