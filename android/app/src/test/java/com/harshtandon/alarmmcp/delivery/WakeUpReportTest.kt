@@ -10,7 +10,7 @@ import org.junit.Test
  * told apart from one that never arrived. It carries nothing about the alarm or the person.
  */
 class WakeUpReportTest {
-  private val sent = 1_797_749_284_000L // 20 December 2026, 12:28:04 IST
+  private val sent = 1_797_749_884_000L // 20 December 2026, 12:28:04 IST
 
   @Test
   fun aPromptWakeUpSaysHowLongItTookAndItsPriority() {
