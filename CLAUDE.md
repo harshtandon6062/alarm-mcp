@@ -2,7 +2,7 @@
 
 Start with `integration/agent-alarm`. The original `main` branch is a planning baseline. Use the assigned branch for ticket work. Check the current Git history before relying on this handoff. Reading the repository does not authorize implementation, deployment, or a merge to main.
 
-Read [AGENTS.md](AGENTS.md), [glossary](GLOSSARY.md), [product decisions](docs/product.md), [active ADRs](docs/adr), [command examples](docs/command-examples.md) and the [ticket graph](docs/proposed-tickets.md). ADR 0004 supersedes 0003. See [GitHub specification #1](https://github.com/harshtandon6062/alarm-mcp/issues/1) and its sub-issues. Open issues can already be integrated because closure follows final review.
+Read [AGENTS.md](AGENTS.md), [glossary](GLOSSARY.md), [product decisions](docs/product.md), [active ADRs](docs/adr), [command examples](docs/command-examples.md), the [ticket graph](docs/proposed-tickets.md) and the [roadmap](docs/roadmap.md), which keeps deferred work apart from current release requirements. ADR 0004 supersedes 0003. See [GitHub specification #1](https://github.com/harshtandon6062/alarm-mcp/issues/1) and its sub-issues. Open issues can already be integrated because closure follows final review.
 
 ## Cloud handoff
 
