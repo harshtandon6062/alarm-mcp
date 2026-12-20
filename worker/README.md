@@ -105,7 +105,7 @@ The phone answers with one of these:
 
 Idempotency keys are shared with `set_alarm`, so a key used by one tool is `idempotency_key_reused` in the other. A creation that already ended cannot be withdrawn and returns `request_not_pending` with its status. An alarm the phone had but its latest list leaves out returns `conflict` with `alarm_not_found` and `next_action: "none"` at once, without reaching the phone (ADR 0008, B1; #115). The Worker knows the phone had it when an earlier list showed it, or when a paired assistant's request found it there as `existing` before that list was taken. It remembers only the IDs, for seven days after the list first left an alarm out, and forgets them when the last assistant goes. Like `stale_revision`, the answer comes from the newest list the Worker has after asking the phone for a fresh one. An ID it never knew returns `unknown_alarm`. These `unknown_alarm` and `request_not_pending` failures are not saved, so the key can be used again.
 
-`test/cancel.test.js` covers each row above, immediate withdrawal, the queued warning, expiry at the alarm's time and input checks.
+`test/cancel.test.js` covers each row above, immediate withdrawal, the queued warning, expiry at the alarm's time, input checks and an alarm the latest list left out (#115). `test/reconcile.test.js` covers the seven days, and `test/clear.test.js` that a new pairing knows none of the old IDs.
 
 ### Disconnecting one assistant (#20)
 
