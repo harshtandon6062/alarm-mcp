@@ -24,9 +24,23 @@ class RingRequestTest {
     assertEquals(due, alarmToRing(due, due.copy(label = "old"), redelivered = false, now))
   }
 
+  /**
+   * The person deleted it, an assistant cancelled it or it moved to Recent between the receiver and
+   * the service (#129).
+   */
   @Test
-  fun aFirstRequestStillRingsWhenTheAlarmIsNoLongerSaved() {
-    assertEquals(due, alarmToRing(null, due, redelivered = false, now))
+  fun aFirstRequestDoesNotRingAnAlarmThatIsNoLongerSaved() {
+    assertNull(alarmToRing(null, due, redelivered = false, now))
+  }
+
+  @Test
+  fun aFirstRequestDoesNotRingAnAlarmTurnedOffMeanwhile() {
+    assertNull(alarmToRing(due.copy(enabled = false), due, redelivered = false, now))
+  }
+
+  @Test
+  fun aRepeatedRequestDoesNotRingAnAlarmTurnedOffMeanwhile() {
+    assertNull(alarmToRing(due.copy(enabled = false), due, redelivered = true, now))
   }
 
   @Test
