@@ -5,7 +5,6 @@ import android.graphics.Color
 import android.os.Build
 import android.view.View
 import android.view.inspector.WindowInspector
-import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasClickAction
@@ -15,7 +14,6 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.text.TextLayoutResult
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.google.android.apps.common.testing.accessibility.framework.AccessibilityCheckResult.AccessibilityCheckResultType
@@ -211,7 +209,7 @@ class AccessibilityTest {
     compose.waitForIdle()
     val validator = AccessibilityValidator().setRunChecksFromRootView(true)
     validator.setThrowExceptionForErrors(false)
-    val problems =
+    val errors =
       compose.runOnUiThread {
         val windows =
           WindowInspector.getGlobalWindowViews().filter {
@@ -221,10 +219,18 @@ class AccessibilityTest {
         windows
           .flatMap { validator.checkAndReturnResults(it) }
           .filter { it.type == AccessibilityCheckResultType.ERROR }
-          .map { it.sourceCheckClass.simpleName }
-          .toSet()
       }
-    assertFalse("Too small to tap: $problems", "TouchTargetSizeCheck" in problems)
+    val problems = errors.map { it.sourceCheckClass.simpleName }.toSet()
+    // What each control too small to tap says, to tell them apart by line.
+    val small =
+      errors
+        .filter { it.sourceCheckClass.simpleName == "TouchTargetSizeCheck" }
+        .map { (it.element?.text ?: it.element?.contentDescription)?.toString().orEmpty() }
+    assertFalse("AM is too small to tap", small.any { it.contains("AM") })
+    assertFalse("PM is too small to tap", small.any { it.contains("PM") })
+    assertFalse("A clock number is too small to tap", small.any { it.matches(Regex("\\d{1,2}")) })
+    assertFalse("An unnamed control is too small to tap", small.any { it.isEmpty() })
+    assertFalse("Too small to tap: $small", "TouchTargetSizeCheck" in problems)
     assertFalse("Text too faint: $problems", "TextContrastCheck" in problems)
     assertFalse("Picture too faint: $problems", "ImageContrastCheck" in problems)
     assertFalse("Nothing to say: $problems", "SpeakableTextPresentCheck" in problems)
@@ -292,6 +298,10 @@ class AccessibilityTest {
     val touch = button.touchBoundsInRoot
     assertTrue("Only $touch of “$words” takes a tap", touch.width >= least && touch.height >= least)
 
+    // The words are cut off only where something smaller holds them: button labels wrap and have no
+    // height limit. Compose's own overflow flag is not used, because its semantics layout is laid
+    // out again apart from the drawn one and flagged "Save" at the usual text size, though its box
+    // was whole (Actions run 50589828902).
     val text = compose.onNode(hasText(words), useUnmergedTree = true).fetchSemanticsNode()
     val shown = text.boundsInRoot
     assertTrue(
@@ -304,14 +314,6 @@ class AccessibilityTest {
       shown.left >= around.left - 1 && shown.top >= around.top - 1 &&
         shown.right <= around.right + 1 && shown.bottom <= around.bottom + 1,
     )
-    val layouts = mutableListOf<TextLayoutResult>()
-    text.config[SemanticsActions.GetTextLayoutResult].action?.invoke(layouts)
-    val layout = layouts.singleOrNull()
-    assertTrue("No single text layout for “$words”", layout != null)
-    // Each check is on its own line, so a failure's line says which one failed (CI shows no messages).
-    assertTrue("The layout read for “$words” is not the one drawn", layout!!.size == text.size)
-    assertFalse("“$words” is cut off at the side", layout.didOverflowWidth)
-    assertFalse("“$words” is cut off at the bottom", layout.didOverflowHeight)
   }
 
   private fun button(words: String) = compose.onNode(hasText(words) and hasClickAction())
