@@ -30,10 +30,13 @@ class InterruptedChangeTest {
   private class Phone : AlarmScheduler {
     val rings = mutableMapOf<String, Instant>()
     var stopAt: Instant? = null
+    /** Android refuses every registration for now, as when the app's alarm limit is reached. */
+    var refusing = false
 
     override fun canScheduleExactAlarms() = true
 
     override fun schedule(alarm: Alarm) {
+      if (refusing) throw IllegalStateException("Too many alarms")
       rings[alarm.id] = alarm.nextRing
       if (alarm.nextRing == stopAt) {
         stopAt = null
@@ -104,6 +107,33 @@ class InterruptedChangeTest {
     assertTrue(phone.rings.isEmpty())
     assertNull(open().find("a1"))
     assertTrue(restarted.recent.value.isEmpty())
+  }
+
+  /**
+   * #131: the app stops before Android takes an assistant's new time, and on the next start Android
+   * refuses it once. The next start must try again, not leave the new time unregistered until the
+   * app is opened.
+   */
+  @Test
+  fun aFailedRecoveryOfAnInterruptedRescheduleIsTriedAgainOnTheNextStart() {
+    val alarms = scheduled()
+    now = now.plusSeconds(60)
+    phone.stopAt = eight
+    try {
+      alarms.update(UpdateRequest("u1", "a1", "g2", 2, 1, seven, AlarmChanges(scheduledAt = eight)))
+      fail("The replacement never reached Android")
+    } catch (_: ProcessStopped) {
+      // Android never took it.
+      phone.rings["a1"] = seven
+    }
+
+    phone.refusing = true
+    open()
+    assertEquals(mapOf("a1" to seven), phone.rings)
+
+    phone.refusing = false
+    open()
+    assertEquals(mapOf("a1" to eight), phone.rings)
   }
 
   @Test
