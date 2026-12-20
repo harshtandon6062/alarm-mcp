@@ -30,7 +30,7 @@ These documents prepare Agent Alarm for a Google Play release and, after it, a C
 | Blocker | Who can clear it | Effect |
 | --- | --- | --- |
 | No Play Console developer account yet, or one created after 13 November 2023 | Harsh (one-time fee) | Production stays locked until a closed test with 12 testers opted in for 14 days in a row, then Google approves production access |
-| The 16 December Worker runs old code and its live settings are not in the repository | Harsh: the items in [production Worker](production-worker.md#before-deploying-what-harsh-provides-or-approves) | Until it is updated, testers and reviewers cannot use update and cancel, and a release build cannot pair without `-PworkerOrigin` |
+| The 16 December Worker runs old code; Firebase details are not yet checked | Harsh: the items in [production Worker](production-worker.md#before-deploying-what-harsh-provides-or-approves) | Until it is updated, testers and reviewers cannot use update and cancel, and a release build cannot pair without `-PworkerOrigin` |
 | Public pages not published | Harsh | Play and the Claude directory both need a privacy policy address; the in-app links stay hidden |
 | Claude directory reviewers need an Android phone with the app | Harsh, then Anthropic | The directory asks for test credentials for a fully populated account. Agent Alarm has no accounts: a reviewer pairs a phone. See [reviewer access](reviewer-access.md#claude-directory-reviewers) |
 | Server data has no deletion path after the phone is lost | #95, then Harsh decides the limit | See [Data safety](play-data-safety.md#deleting-data) |
