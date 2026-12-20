@@ -338,6 +338,10 @@ notification says Android was not allowing exact alarms, with an **Allow exact a
 | Access withdrawn while ringing: missed, no crash | `ExactAlarmAccessTest#withdrawingAccessWhileAnAlarmRingsReportsItMissedWithoutACrash` |
 | Access withdrawn 40 s into a ring: notice within a minute | `ExactAlarmAccessTest#withdrawingAccessLongAfterAnAlarmStartedRingingStillReportsItMissedPromptly` |
 
+### How many alarms Android holds (#145)
+
+Every enabled alarm holds three Android registrations: its ring and the two silent checks above. A disabled future alarm holds one, its silent skip. An alarm that has just rung keeps its two checks until they fire. Android allows an app 500 registrations and refuses the next with an `IllegalStateException`; it counts before replacing an existing registration, so at the limit even editing a time or turning an alarm on is refused. That puts the ceiling at about 166 enabled alarms in all, or about 66 manual alarms beside the 100 assistant alarms that the v1 cap allows. The ring is registered before its checks, so reaching the limit never silences an alarm that is already set. Harsh decided on 20 December 2026 to keep the checks per alarm for v1. Sharing one pair across alarms, the alternative weighed in #145, would raise the ceiling to about 497 but make that pair a single point of failure for missed-alarm notices. Reporting the limit clearly is part of #128.
+
 ## Remote alarms
 
 The local delivery check needs no Firebase project. For live FCM, register `com.harshtandon.alarmmcp` in the sender's project. Supply the [Firebase Android string resources](https://firebase.google.com/docs/projects/multiprojects) in the ignored `app/src/release/res/values/firebase.xml`. Copy the matching Android client values from the Firebase configuration. The build does not run the Google Services Gradle plugin.

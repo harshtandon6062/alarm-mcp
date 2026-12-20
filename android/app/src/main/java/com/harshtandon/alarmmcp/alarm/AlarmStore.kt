@@ -57,6 +57,7 @@ internal class AlarmStore(directory: File) {
           item.optString("referenceTime").takeIf { item.has("referenceTime") }?.let(Instant::parse),
         offsetMinutes = if (item.has("offsetMinutes")) item.getInt("offsetMinutes") else null,
         metadata = item.optString("metadata").takeIf { item.has("metadata") },
+        answerBy = if (item.has("answerBy")) Instant.ofEpochMilli(item.getLong("answerBy")) else null,
       )
     }
     return Contents(saved, registering, rescheduling)
@@ -90,6 +91,7 @@ internal class AlarmStore(directory: File) {
           .putOpt("referenceTime", alarm.referenceTime?.toString())
           .putOpt("offsetMinutes", alarm.offsetMinutes)
           .putOpt("metadata", alarm.metadata)
+          .apply { if (pending) putOpt("answerBy", alarm.answerBy?.toEpochMilli()) }
       )
     }
     alarms.forEach { append(it, false) }

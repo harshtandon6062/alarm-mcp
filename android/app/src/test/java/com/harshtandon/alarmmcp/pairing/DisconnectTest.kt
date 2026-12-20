@@ -134,14 +134,26 @@ class DisconnectTest {
     assertEquals(emptyList<Assistant>(), phone.assistants())
   }
 
+  /**
+   * The Worker never refuses a well-formed revocation, so a refusal comes from something in
+   * between, such as a proxy or an edge, and says nothing about the grant (#126). Until the Worker
+   * confirms, the assistant stays blocked here, shows as pending, and no work is fetched.
+   */
   @Test
-  fun aRefusedRevocationIsNotRetriedAndTheAssistantStaysBlocked() {
-    revokeStatus = 400
-    phone.disconnect(leaving.requestId)
-    calls.clear()
-    phone.sendRevocations()
-    assertEquals(emptyList<String>(), revocations())
+  fun aRefusedRevocationStaysPendingAndIsSentAgain() {
+    revokeStatus = 403
+    assertFalse(phone.disconnect(leaving.requestId))
     assertFalse(phone.approved(leaving.requestId))
+    assertTrue(phone.assistants().single { it.grant == leaving.requestId }.disconnectPending)
+    calls.clear()
+    assertThrows(IOException::class.java) { phone.fetch() }
+    assertEquals(listOf("revoke"), calls.map { it.first })
+    revokeStatus = 200
+    calls.clear()
+    phone.fetch()
+    assertEquals(listOf("revoke", "fetch"), calls.map { it.first })
+    assertEquals(listOf(leaving.requestId), revocations())
+    assertEquals(listOf(staying.requestId), phone.assistants().map { it.grant })
   }
 
   @Test
