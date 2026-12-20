@@ -135,6 +135,8 @@ class LocalAlarmTest {
   fun anAlarmStillRingsWhenAnotherRegistrationFailsOnRestart() {
     allowExactAlarms()
     val directory = Files.createTempDirectory(context.cacheDir.toPath(), "restart").toFile()
+    val app = context.applicationContext as AgentAlarmApplication
+    val original = appsAlarms.get(app)
     try {
       val due = Alarm("due", Instant.now())
       val pending = Alarm("pending", due.scheduledAt.plusSeconds(120), requestId = "r1")
@@ -147,14 +149,17 @@ class LocalAlarmTest {
         override fun scheduleSkip(alarm: Alarm) = Unit
         override fun cancel(id: String) = Unit
       }
-      // Android can start a fresh process directly in the broadcast receiver.
+      // Android can start a fresh process directly in the broadcast receiver. The receiver then
+      // creates the app's alarm list, which the ringing service reads too (#129).
       val receiver = AlarmReceiver {
         Alarms(AlarmStore(directory), RecentStore(directory), scheduler, ReceiptStore(directory))
+          .also(::useAsTheAppsAlarms)
       }
       receiver.onReceive(context, Intent().putExtra(AlarmReceiver.EXTRA_ALARM_ID, due.id))
       waitUntil("the saved alarm plays despite the failed retry") { alarmSoundIsPlaying() }
     } finally {
       context.stopService(Intent(context, RingingService::class.java))
+      appsAlarms.set(app, original)
       directory.deleteRecursively()
     }
     waitUntil("the alarm sound stops") { !alarmSoundIsPlaying() }
@@ -245,6 +250,19 @@ class LocalAlarmTest {
     device.pressEnter()
     waitUntil("the phone unlocks") { !keyguardManager.isKeyguardLocked }
     shell("locksettings clear --old $PIN")
+  }
+
+  /**
+   * The app's alarm list, which a test can only set by reflection. The app keeps it in a lazy
+   * property that this process has already created before the test starts.
+   */
+  private val appsAlarms =
+    AgentAlarmApplication::class.java.getDeclaredField("alarms\$delegate").apply {
+      isAccessible = true
+    }
+
+  private fun useAsTheAppsAlarms(alarms: Alarms) {
+    appsAlarms.set(context.applicationContext, lazyOf(alarms))
   }
 
   /** Saves through the app, leaving at least 30 seconds to lock the phone before it rings. */
