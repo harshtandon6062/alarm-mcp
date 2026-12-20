@@ -187,6 +187,9 @@ fun AlarmEditor(
         if (problem == SaveResult.SchedulingUnavailable) {
           Text(stringResource(R.string.scheduling_unavailable), color = MaterialTheme.colorScheme.error)
         }
+        if (problem == SaveResult.TooManyAlarms) {
+          Text(stringResource(R.string.too_many_alarms), color = MaterialTheme.colorScheme.error)
+        }
         if (problem == SaveResult.ExactAlarmAccessRequired) {
           Text(
             stringResource(
