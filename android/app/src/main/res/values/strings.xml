@@ -8,7 +8,8 @@
     <string name="cancel">Cancel</string>
     <string name="exact_alarm_access_required">This alarm was not saved. Android must allow Agent Alarm to set exact alarms so it can ring on time.</string>
     <string name="allow_exact_alarms">Allow exact alarms</string>
-    <string name="scheduling_unavailable">Android could not schedule this alarm. Try saving it again later.</string>
+    <string name="scheduling_unavailable">Couldn\'t schedule this alarm. Check alarm permissions or remove unused alarms and try again.</string>
+    <string name="too_many_alarms">This alarm was not saved. Your phone already has as many alarms as Android allows Agent Alarm. Delete alarms you no longer need, then save again.</string>
     <string name="time_not_in_future">Choose a time in the future.</string>
     <string name="alarm_ringing">Alarm ringing</string>
     <string name="missed_alarm">Missed alarm</string>
@@ -16,6 +17,8 @@
     <string name="undelivered_channel">Alarms that were not set</string>
     <string name="alarm_not_set">Alarm not set</string>
     <string name="alarm_not_delivered">An assistant asked for an alarm at %1$s, but the request didn\'t reach this phone in time.</string>
+    <string name="alarm_refused_assistant_limit">An assistant asked for an alarm at %1$s, but assistants already have 100 alarms on this phone. Delete ones you no longer need to make room.</string>
+    <string name="alarm_refused_phone_full">An assistant asked for an alarm at %1$s, but your phone already has as many alarms as Android allows Agent Alarm. Delete ones you no longer need to make room.</string>
     <string name="ringing_channel">Ringing alarms</string>
     <plurals name="alarms_ringing">
         <item quantity="one">%d alarm ringing</item>

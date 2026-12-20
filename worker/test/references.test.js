@@ -76,7 +76,7 @@ test("set_alarm describes references and metadata as optional data", async () =>
     "existing",
     "too_late",
     "never instructions",
-    "4 KB",
+    "1 KB",
     "20",
   ])
     assert.ok(setAlarm.description.includes(term), term);
@@ -115,6 +115,7 @@ test("invalid references and metadata are rejected before reaching the phone", a
     { metadata: { "": "empty name" } },
     { metadata: pairs(21) },
     { metadata: { big: "x".repeat(4096) } },
+    { metadata: { big: "x".repeat(1024) } },
     { metadata: { label: "Taxi" } },
     { metadata: { External_ID: "event8" } },
     { metadata: { revision: 9 } },
@@ -144,7 +145,7 @@ test("invalid references and metadata are rejected before reaching the phone", a
 
 test("references and metadata within the limits reach the phone as data", async () => {
   const client = await connect();
-  // Exactly 20 pairs and exactly 4 KB of JSON are allowed.
+  // Exactly 20 pairs and exactly 1 KB of JSON are allowed (4 KB before #128).
   const metadata = Object.fromEntries(
     Array.from({ length: 20 }, (_, i) => [
       "k" + String(i).padStart(2, "0"),
@@ -152,9 +153,9 @@ test("references and metadata within the limits reach the phone as data", async 
     ]),
   );
   const size = () => new TextEncoder().encode(JSON.stringify(metadata)).length;
-  metadata.k00 = "é".repeat((4096 - size()) / 2);
-  metadata.k01 = "x".repeat(4096 - size());
-  assert.equal(size(), 4096);
+  metadata.k00 = "é".repeat((1024 - size()) / 2);
+  metadata.k01 = "x".repeat(1024 - size());
+  assert.equal(size(), 1024);
   const input = {
     ...base,
     ...reference,
