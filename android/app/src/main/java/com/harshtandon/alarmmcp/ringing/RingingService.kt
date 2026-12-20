@@ -75,7 +75,7 @@ class RingingService : Service() {
     }
     val alreadyRinging = ringing.value.isNotEmpty()
     for (delivered in requests) {
-      val alarm = alarmToRing(alarms.find(delivered.id), delivered, redelivered, Instant.now())
+      val alarm = alarmToRing(alarms.find(delivered.id), Instant.now())
       if (alarm != null && alarm !in ringing.value) {
         // Android delivers alarms due together in any order, so keep the order of the alarm list.
         val order = alarms.current.value.map { it.id }

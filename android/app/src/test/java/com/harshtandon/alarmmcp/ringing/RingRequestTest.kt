@@ -15,13 +15,13 @@ class RingRequestTest {
   fun anOldBroadcastCannotRingTheReplacementBeforeItsTime() {
     val later = due.copy(scheduledAt = now.plusSeconds(3600))
     // The receiver looks up the current alarm by ID, even for the old broadcast.
-    assertNull(alarmToRing(later, later, redelivered = false, now))
-    assertEquals(later, alarmToRing(later, later, redelivered = false, later.nextRing))
+    assertNull(alarmToRing(later, now))
+    assertEquals(later, alarmToRing(later, later.nextRing))
   }
 
   @Test
   fun aFirstRequestRingsTheSavedAlarm() {
-    assertEquals(due, alarmToRing(due, due.copy(label = "old"), redelivered = false, now))
+    assertEquals(due, alarmToRing(due, now))
   }
 
   /**
@@ -30,32 +30,27 @@ class RingRequestTest {
    */
   @Test
   fun aFirstRequestDoesNotRingAnAlarmThatIsNoLongerSaved() {
-    assertNull(alarmToRing(null, due, redelivered = false, now))
+    assertNull(alarmToRing(null, now))
   }
 
   @Test
   fun aFirstRequestDoesNotRingAnAlarmTurnedOffMeanwhile() {
-    assertNull(alarmToRing(due.copy(enabled = false), due, redelivered = false, now))
-  }
-
-  @Test
-  fun aRepeatedRequestDoesNotRingAnAlarmTurnedOffMeanwhile() {
-    assertNull(alarmToRing(due.copy(enabled = false), due, redelivered = true, now))
+    assertNull(alarmToRing(due.copy(enabled = false), now))
   }
 
   @Test
   fun aRepeatedRequestRingsAnAlarmThatIsStillDue() {
-    assertEquals(due, alarmToRing(due, due, redelivered = true, now))
+    assertEquals(due, alarmToRing(due, now))
   }
 
   @Test
   fun aRepeatedRequestDoesNotRingAnAlarmThatHasEnded() {
-    assertNull(alarmToRing(null, due, redelivered = true, now))
+    assertNull(alarmToRing(null, now))
   }
 
   @Test
   fun aRepeatedRequestDoesNotRingAnAlarmSnoozedMeanwhile() {
     val snoozed = due.copy(snoozedUntil = now.plusSeconds(570))
-    assertNull(alarmToRing(snoozed, due, redelivered = true, now))
+    assertNull(alarmToRing(snoozed, now))
   }
 }
