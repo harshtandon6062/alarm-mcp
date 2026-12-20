@@ -180,14 +180,20 @@ internal class PairingClient(
     }
   }
 
-  /** Sends every saved disconnection. Throws if the Worker cannot be reached. */
+  /**
+   * Sends every saved disconnection. Throws if the Worker cannot be reached or does not confirm, and
+   * keeps the disconnection pending, so the grant stays blocked here and is sent again.
+   */
   fun sendRevocations() {
     for (marker in revocations.listFiles().orEmpty()) {
       if (marker.name.matches(grantId)) {
         try {
           post("revoke", JSONObject().put("grant_id", marker.name))
         } catch (_: Refused) {
-          // The Worker can never accept it. The grant stays blocked on this phone.
+          // The Worker never refuses a well-formed revocation, so a refusal comes from something in
+          // between, such as a proxy, and says nothing about the grant (#126). Not Refused, which
+          // callers take as final.
+          throw IOException("Disconnection not confirmed")
         }
         File(approvals, marker.name).delete()
         // Nothing about a disconnected assistant is kept.
