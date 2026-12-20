@@ -176,7 +176,9 @@ internal class Phone {
   /** Started alarm sounds that belong to Agent Alarm, as Android reports them. */
   fun alarmSoundsPlaying(): Int {
     val packages = shell("cmd package list packages -U $APP")
-    val uid = checkNotNull(Regex("""uid:(\d+)""").find(packages)) { "Agent Alarm is not installed" }
+    // The filter also lists this test app, whose name starts the same way.
+    val line = Regex("""^package:${Regex.escape(APP)} uid:(\d+)""", RegexOption.MULTILINE)
+    val uid = checkNotNull(line.find(packages)) { "Agent Alarm is not installed" }
       .groupValues[1]
     return shell("dumpsys audio").lines().count {
       "u/pid:$uid/" in it && "state:started" in it && "usage=USAGE_ALARM" in it
