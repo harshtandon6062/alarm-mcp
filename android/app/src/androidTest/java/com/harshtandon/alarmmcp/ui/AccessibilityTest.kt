@@ -4,12 +4,7 @@ import android.content.res.Configuration
 import android.graphics.Color
 import android.os.Build
 import android.view.View
-import kotlin.math.abs
 import android.view.inspector.WindowInspector
-import androidx.compose.ui.semantics.SemanticsActions
-import androidx.compose.ui.semantics.SemanticsProperties
-import androidx.compose.ui.semantics.getOrNull
-import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasClickAction
@@ -241,41 +236,24 @@ class AccessibilityTest {
       .forEach { unnamed ->
         // Temporary probe (#25): CI shows only line numbers, so the line says what the control is.
         val b = checkNotNull(unnamed.element?.boundsInScreen) { "No bounds" }
-        // The control Android checked may be clipped, so find the smallest node holding its centre.
+        // Is it Material's AM or PM toggle in the time picker?
         val x = (b.left + b.right) / 2f
         val y = (b.top + b.bottom) / 2f
-        val node =
-          compose
-            .onAllNodes(SemanticsMatcher("any") { true })
-            .fetchSemanticsNodes()
-            .filter {
-              x >= it.positionOnScreen.x && x <= it.positionOnScreen.x + it.size.width &&
-                y >= it.positionOnScreen.y && y <= it.positionOnScreen.y + it.size.height &&
-                SemanticsActions.OnClick in it.config
-            }
-            .minByOrNull { it.size.width * it.size.height }
-        val clipped = node != null && (b.width < node.size.width - 2 || b.height < node.size.height - 2)
-        val desc = node?.config?.getOrNull(SemanticsProperties.ContentDescription)?.joinToString()
-        val text = node?.config?.getOrNull(SemanticsProperties.Text)?.joinToString()
-        if (clipped) {
-          when {
-            desc.orEmpty().contains("o'clock") -> fail("A partly shown hour on the dial")
-            desc.orEmpty().contains("minute") -> fail("A partly shown minute on the dial")
-            !desc.isNullOrEmpty() -> fail("A partly shown control with a description")
-            !text.isNullOrEmpty() -> fail("A partly shown control with words")
-            else -> fail("A partly shown control with no name")
+        for (period in listOf("AM", "PM")) {
+          val toggle =
+            compose.onAllNodes(hasText(period) and hasClickAction()).fetchSemanticsNodes().firstOrNull()
+              ?: continue
+          val left = toggle.positionOnScreen.x
+          val top = toggle.positionOnScreen.y
+          val inside =
+            x >= left && x <= left + toggle.size.width && y >= top && y <= top + toggle.size.height
+          if (inside) {
+            val tall = toggle.touchBoundsInRoot.height / context.resources.displayMetrics.density
+            if (tall < 47f) fail("The $period toggle, under 48 dp tall")
+            fail("The $period toggle, 48 dp tall or more")
           }
         }
-        when {
-          node == null -> fail("No Compose node has its bounds")
-          desc.orEmpty().contains("o'clock") -> fail("An hour on the dial")
-          desc.orEmpty().contains("minute") -> fail("A minute on the dial")
-          !desc.isNullOrEmpty() -> fail("Has a description Android's check did not read")
-          !text.isNullOrEmpty() -> fail("Has words Android's check did not read")
-          SemanticsProperties.Role in node.config -> fail("Has a role but no name")
-          SemanticsActions.OnClick in node.config -> fail("Takes a tap with no role or name")
-          else -> fail("Something else")
-        }
+        fail("Not the AM or PM toggle")
       }
     assertFalse("Too small to tap: $small", "TouchTargetSizeCheck" in problems)
     assertFalse("Text too faint: $problems", "TextContrastCheck" in problems)
