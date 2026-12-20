@@ -34,7 +34,7 @@ const cancellation = (client) =>
   fetchUntil(client, (command) => command.operation === "cancel_alarm");
 
 test("cancelling a creation the phone never fetched withdraws it at once", async () => {
-  const client = await connect("160001");
+  const client = await connect();
   const queued = await set(client);
   assert.equal(queued.status, "queued");
   const start = Date.now();
@@ -95,7 +95,7 @@ const answer = (command, fields) =>
 const own = (client, command) => ({ ...command, key: client.key });
 
 test("a cancellation the phone may have received stays queued with a warning until the phone removes the alarm", async () => {
-  const client = await connect("160002");
+  const client = await connect();
   const pending = set(client);
   const created = await creation(client);
   const queued = await cancel(client, {
@@ -159,7 +159,7 @@ test("a cancellation the phone may have received stays queued with a warning unt
 });
 
 test("a cancellation that reaches the phone before its creation stops the creation for good", async () => {
-  const client = await connect("160003");
+  const client = await connect();
   const pending = set(client);
   const created = await creation(client);
   const result = cancel(client, {
@@ -198,7 +198,7 @@ test("a cancellation that reaches the phone before its creation stops the creati
 });
 
 test("a creation the phone set and then lost is not reported as withdrawn", async () => {
-  const client = await connect("160011");
+  const client = await connect();
   const pending = set(client);
   const created = await creation(client);
   const result = cancel(client, {
@@ -237,7 +237,7 @@ test("a creation the phone set and then lost is not reported as withdrawn", asyn
 });
 
 test("a phone that never had an alarm cannot confirm a cancellation by its ID alone", async () => {
-  const client = await connect("160012");
+  const client = await connect();
   await share(client, { version: 1, alarms: [alarm({})] });
   const result = cancel(client, {
     idempotency_key: "c1",
@@ -256,7 +256,7 @@ test("a phone that never had an alarm cannot confirm a cancellation by its ID al
 });
 
 test("cancelling a snoozed alarm is due at its next ring and confirmed only by the phone's removal", async () => {
-  const client = await connect("160004");
+  const client = await connect();
   await share(client, {
     version: 1,
     alarms: [
@@ -287,7 +287,7 @@ test("cancelling a snoozed alarm is due at its next ring and confirmed only by t
 });
 
 test("a cancellation based on an older revision is rejected and never retried", async () => {
-  const client = await connect("160005");
+  const client = await connect();
   await share(client, { version: 1, alarms: [alarm({ revision: 3 })] });
   const stale = await cancel(client, {
     idempotency_key: "c1",
@@ -327,7 +327,7 @@ test("a cancellation based on an older revision is rejected and never retried", 
 });
 
 test("a snooze after the cancellation was sent cannot extend its deadline", async () => {
-  const client = await connect("160015");
+  const client = await connect();
   await share(client, { version: 1, alarms: [alarm({})] });
   const result = cancel(client, {
     idempotency_key: "c1",
@@ -364,7 +364,7 @@ test("a snooze after the cancellation was sent cannot extend its deadline", asyn
 });
 
 test("cancelling an alarm the phone no longer has reports a conflict", async () => {
-  const client = await connect("160006");
+  const client = await connect();
   await share(client, { version: 1, alarms: [alarm({})] });
   const result = cancel(client, {
     idempotency_key: "c1",
@@ -383,7 +383,7 @@ test("cancelling an alarm the phone no longer has reports a conflict", async () 
 });
 
 test("an unconfirmed cancellation expires at the alarm's time without claiming success", async () => {
-  const client = await connect("160007");
+  const client = await connect();
   const due = new Date(Date.now() + 3000).toISOString();
   await share(client, { version: 1, alarms: [alarm({ scheduled_at: due })] });
   const start = Date.now();
@@ -411,8 +411,8 @@ test("an unconfirmed cancellation expires at the alarm's time without claiming s
 });
 
 test("any paired assistant can cancel a current alarm, including a manual one, only at its current revision", async () => {
-  const first = await connect("160013");
-  const second = await connect("160014", first.key);
+  const first = await connect();
+  const second = await connect(first.key);
   await share(first, {
     version: 1,
     alarms: [
@@ -469,7 +469,7 @@ test("any paired assistant can cancel a current alarm, including a manual one, o
 });
 
 test("cancellation input is checked and other assistants cannot withdraw a request", async () => {
-  const owner = await connect("160008");
+  const owner = await connect();
   const invalid = {
     status: "failed",
     code: "invalid_input",
@@ -498,7 +498,7 @@ test("cancellation input is checked and other assistants cannot withdraw a reque
     { status: "failed", code: "unknown_alarm", next_action: "correct_input" },
   );
   const queued = await set(owner);
-  const other = await connect("160009", owner.key);
+  const other = await connect(owner.key);
   assert.deepEqual(
     await cancel(other, {
       idempotency_key: "c1",
@@ -553,7 +553,7 @@ test("cancellation input is checked and other assistants cannot withdraw a reque
 });
 
 test("Claude discovers cancel_alarm with its warnings", async () => {
-  const client = await connect("160010");
+  const client = await connect();
   const { tools } = await rpc(client.access_token, "tools/list");
   const tool = tools.find((tool) => tool.name === "cancel_alarm");
   for (const term of [

@@ -115,13 +115,12 @@ export const connection = {
           ? Response.json({ status: "received" })
           : error(400);
       }
+      // The Worker picks the code and ignores any the caller sends (#109).
       if (path === "/phone/start") {
-        const code = (await request.json().catch(() => null))?.code;
-        if (!validCode(code)) return error(400);
-        const expires_at = await db.start(installation, code);
-        return expires_at
-          ? Response.json({ status: "waiting", expires_at })
-          : error(409);
+        const started = await db.start(installation);
+        return started
+          ? Response.json({ status: "waiting", ...started })
+          : error(503);
       }
       if (path === "/phone/allow" || path === "/phone/cancel") {
         const id = (await request.json().catch(() => null))?.request_id;

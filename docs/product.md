@@ -8,7 +8,7 @@ Agent Alarm is a companion to the phone's clock. An assistant can read email, ma
 
 The phone owns one local alarm list. Agent Alarm schedules and rings its own alarms. Local use works offline without sign-in. No alarm data leaves the phone before pairing. Omit the test alarm feature.
 
-Pair each assistant separately. Generate a single-use six-digit code on the phone that expires after five minutes. Enter it on Agent Alarm’s OAuth authorization page and approve the connection on the phone. Identify the requesting assistant and explain that it can view and manage all current alarms, including manually created ones. Rate-limit attempts and bound failed attempts per code. Never use the pairing code as a persistent credential.
+Pair each assistant separately. Show a single-use six-digit code on the phone that expires after five minutes. The Worker picks the digits, so no caller can learn which codes are in use (#109). Enter it on Agent Alarm’s OAuth authorization page and approve the connection on the phone. Identify the requesting assistant and explain that it can view and manage all current alarms, including manually created ones. Rate-limit attempts and bound failed attempts per code. Never use the pairing code as a persistent credential.
 
 Each paired assistant gets its own revocable OAuth grant for one installation. Enforce that boundary on snapshots, pending commands and external references. Revoking access leaves scheduled alarms intact. A new installation requires fresh pairing. Warn that the old phone may still ring.
 

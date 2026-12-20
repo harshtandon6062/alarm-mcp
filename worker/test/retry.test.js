@@ -31,10 +31,13 @@ beforeEach(() => {
   };
 });
 
-/** Pairs a phone at the start of a minute, so deadlines fall on whole minutes from then. */
-async function paired(code) {
-  const client = await connect(code);
-  await phone(client.key, "register", { token: "device-" + code });
+/**
+ * Pairs a phone at the start of a minute, so deadlines fall on whole minutes from then.
+ * [device] names its push token.
+ */
+async function paired(device) {
+  const client = await connect();
+  await phone(client.key, "register", { token: "device-" + device });
   await skip(client.key, minute - (now() % minute));
   return client;
 }
@@ -112,7 +115,7 @@ test("a queued request recovers when sign-in fails before the first FCM send", a
 });
 
 test("without a token no send is possible until the phone registers", async () => {
-  const client = await connect("130020");
+  const client = await connect();
   const queued = await request(client, now() + 20 * minute);
   assert.equal(queued.status, "queued");
   assert.equal(await skipToWake(client.key), false);
@@ -246,7 +249,7 @@ async function waitForCommands(client, count) {
 
 test("requests from two assistants share each wake-up for a phone", async () => {
   const first = await paired("130005");
-  const second = await connect("130006", first.key);
+  const second = await connect(first.key);
   let ready;
   const hold = new Promise((resolve) => (ready = resolve));
   const start = now();

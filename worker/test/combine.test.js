@@ -44,7 +44,7 @@ const grantOf = async (client) =>
   (await initialize(client.access_token))._meta.grant_id;
 
 test("an edit to a creation the phone never fetched reaches the phone inside that creation", async () => {
-  const client = await connect("170001");
+  const client = await connect();
   const queued = await set(client);
   assert.equal(queued.status, "queued");
   // Waiting for each answer keeps the order of requests and fetches certain.
@@ -113,7 +113,7 @@ test("an edit to a creation the phone never fetched reaches the phone inside tha
 });
 
 test("folded edits keep the latest value of each field and the earlier deadline", async () => {
-  const client = await connect("170002");
+  const client = await connect();
   const queued = await set(client);
   const target_request_id = queued.request_id;
   // Moving later cannot let the creation apply after its first time.
@@ -164,7 +164,7 @@ test("folded edits keep the latest value of each field and the earlier deadline"
 });
 
 test("an edit cannot remove the creation's time or move it into the past", async () => {
-  const client = await connect("170003");
+  const client = await connect();
   const queued = await set(client);
   const target_request_id = queued.request_id;
   assert.deepEqual(
@@ -176,7 +176,7 @@ test("an edit cannot remove the creation's time or move it into the past", async
     { status: "failed", code: "expired", next_action: "correct_input" },
   );
   // Another assistant's creation is not one this assistant can name.
-  const other = await connect("170004", client.key);
+  const other = await connect(client.key);
   assert.deepEqual(
     await update(other, {
       idempotency_key: "u2",
@@ -224,7 +224,7 @@ async function fetchFor(client, found) {
 }
 
 test("cancelling a creation the phone never fetched withdraws its folded edit too", async () => {
-  const client = await connect("170005");
+  const client = await connect();
   const queued = await set(client);
   const target_request_id = queued.request_id;
   const edit = await update(client, {
@@ -251,7 +251,7 @@ test("cancelling a creation the phone never fetched withdraws its folded edit to
 });
 
 test("an edit to a creation the phone may have follows it as its own change", async () => {
-  const client = await connect("170006");
+  const client = await connect();
   const queued = await set(client);
   const target_request_id = queued.request_id;
   const [creation] = await fetchUntil(client, 1);
@@ -305,7 +305,7 @@ test("an edit to a creation the phone may have follows it as its own change", as
 });
 
 test("a cancellation drops its own assistant's unsent edit before the phone sees it", async () => {
-  const client = await connect("170007");
+  const client = await connect();
   const queued = await set(client);
   const target_request_id = queued.request_id;
   await fetchUntil(client, 1);
@@ -342,8 +342,8 @@ test("a cancellation drops its own assistant's unsent edit before the phone sees
 });
 
 test("a cancellation leaves another assistant's edit to reach the phone", async () => {
-  const client = await connect("170008");
-  const other = await connect("170009", client.key);
+  const client = await connect();
+  const other = await connect(client.key);
   const queued = await set(client);
   const [creation] = await fetchUntil(client, 1);
   await answer(client, creation, { status: "applied", revision: 1 });

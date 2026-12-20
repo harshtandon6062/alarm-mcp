@@ -6,6 +6,7 @@ import java.net.Socket
 import java.net.SocketException
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.concurrent.thread
+import kotlin.random.Random
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -14,7 +15,7 @@ import org.json.JSONObject
  * device, so remove any `adb reverse` first.
  */
 internal class StubWorker : AutoCloseable {
-  /** Every code the phone has reserved, oldest first. */
+  /** Every code this Worker has given the phone, oldest first. */
   val codes = CopyOnWriteArrayList<String>()
 
   /** What the person decided on the phone. */
@@ -77,9 +78,13 @@ internal class StubWorker : AutoCloseable {
   private fun reply(path: String, body: JSONObject): JSONObject =
     when (path) {
       "/phone/start" -> {
-        codes += body.getString("code")
+        // Like the Worker, pick the digits, and never repeat the code being replaced.
+        val code = generateSequence { Random.nextInt(1_000_000).toString().padStart(6, '0') }
+          .first { it != codes.lastOrNull() }
+        codes += code
         codeEntered = false
-        JSONObject().put("status", "waiting").put("expires_at", System.currentTimeMillis() + 300_000)
+        JSONObject().put("status", "waiting").put("code", code)
+          .put("expires_at", System.currentTimeMillis() + 300_000)
       }
       "/phone/status" ->
         JSONObject()

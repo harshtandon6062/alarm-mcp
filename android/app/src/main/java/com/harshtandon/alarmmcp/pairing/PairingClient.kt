@@ -26,6 +26,8 @@ internal data class Assistant(
 
 private val grantId = Regex("[a-f0-9-]{36}")
 
+private val sixDigits = Regex("[0-9]{6}")
+
 /** Recent request IDs kept per assistant, so a request fetched again is still recognised. */
 private const val SEEN_REQUESTS = 200
 
@@ -44,17 +46,14 @@ internal class PairingClient(
     require(url.userInfo == null && url.file.isEmpty() && url.ref == null)
   }
 
+  /**
+   * Asks the Worker for a new code and returns it. The Worker picks the digits, so a phone can
+   * never learn which codes other phones hold (#109). This replaces the phone's previous code.
+   */
   fun start(): String {
-    repeat(4) {
-      val code = random.nextInt(1_000_000).toString().padStart(6, '0')
-      try {
-        post("start", JSONObject().put("code", code))
-        return code
-      } catch (_: CodeInUse) {
-        // A second installation may already have reserved these digits.
-      }
-    }
-    throw IOException("No code available")
+    val code = post("start").optString("code")
+    if (!code.matches(sixDigits)) throw IOException("Pairing unavailable")
+    return code
   }
 
   fun pending(): Approval? {
@@ -226,8 +225,6 @@ internal class PairingClient(
   /** The Worker answered and said no. Sending the same thing again would not help. */
   class Refused : IOException("Pairing unavailable")
 
-  private class CodeInUse : IOException()
-
   private fun post(action: String, body: JSONObject = JSONObject()): JSONObject {
     val connection = connect(URL("$origin/phone/$action"))
     try {
@@ -241,7 +238,6 @@ internal class PairingClient(
       connection.outputStream.use { it.write(body.toString().toByteArray()) }
       val status = connection.responseCode
       if (status == 400 && action == "allow") throw InvalidRequest()
-      if (status == 409 && action == "start") throw CodeInUse()
       // Allow can be saved before the grant is installed. Browser completion
       // repairs the grant, so let the bounded follow-up register again.
       if (status == 401 && action == "register") throw IOException("Registration pending")

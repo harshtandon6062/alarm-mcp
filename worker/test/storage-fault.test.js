@@ -6,7 +6,7 @@ const { connect, dispose, rpc, commandErrors } = await import("./client.js");
 after(dispose);
 
 test("a command storage outage gives a retry action for both tools", async () => {
-  const client = await connect("150001");
+  const client = await connect();
   const expected = {
     status: "failed",
     code: "temporarily_unavailable",
@@ -34,7 +34,7 @@ test("a command storage outage gives a retry action for both tools", async () =>
 });
 
 test("command errors log the tool and error class without any message or time suffix", async () => {
-  const client = await connect("150002");
+  const client = await connect();
   commandErrors.length = 0;
   await rpc(client.access_token, "tools/call", {
     name: "list_alarms",

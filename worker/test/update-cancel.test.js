@@ -37,7 +37,7 @@ const alarm = {
 };
 
 test("Claude discovers both update_alarm and cancel_alarm", async () => {
-  const client = await connect("151501");
+  const client = await connect();
   const { tools } = await rpc(client.access_token, "tools/list");
   const names = tools.map(({ name }) => name);
   assert.ok(names.includes("update_alarm"));
@@ -45,7 +45,7 @@ test("Claude discovers both update_alarm and cancel_alarm", async () => {
 });
 
 test("an update and a cancellation for one alarm take one sequence in order", async () => {
-  const client = await connect("151502");
+  const client = await connect();
   await share(client, { version: 1, alarms: [alarm] });
   const updating = call(client, "update_alarm", {
     idempotency_key: "u1",
@@ -69,7 +69,7 @@ test("an update and a cancellation for one alarm take one sequence in order", as
 });
 
 test("a key used by one tool cannot be reused by the other", async () => {
-  const client = await connect("151503");
+  const client = await connect();
   await share(client, { version: 1, alarms: [alarm] });
   // Both are refused before the phone, so nothing waits.
   const cancel = await call(client, "cancel_alarm", {
