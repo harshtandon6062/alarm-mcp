@@ -243,6 +243,46 @@ class AlarmDeliveryTest {
     assertTrue(restarted.undelivered().isEmpty())
   }
 
+  // #127: a creation moved later keeps its first time as the deadline (#17). If the app stops while
+  // registering it and restarts after that deadline, Android may hold the alarm, which only its
+  // broadcast can show, but registering it again would set it after the request had expired.
+  @Test
+  fun anInterruptedCreationMovedLaterIsNotRegisteredAgainAfterItsDeadline() {
+    val deadline = request.scheduledAt
+    val moved = request.copy(scheduledAt = now.plusSeconds(3600))
+    try {
+      open { throw ProcessStopped() }.answer(moved, deadline)
+      fail("Did not reach Android registration")
+    } catch (_: ProcessStopped) {
+      // Reopen only persisted state, as if Android killed the registering process.
+    }
+    now = deadline.plusSeconds(1)
+    val restarted = open { fail("Registered after the request's deadline") }
+    assertNull(restarted.find(moved.id))
+    assertTrue(restarted.undelivered().isEmpty())
+    assertNull(restarted.answer(moved, deadline))
+    // Android held it from before the deadline, so it rings at its new time.
+    now = moved.scheduledAt
+    assertEquals(moved.id, restarted.receive(moved.id)?.id)
+  }
+
+  @Test
+  fun anInterruptedCreationMovedLaterIsRegisteredAgainBeforeItsDeadline() {
+    val deadline = request.scheduledAt
+    val moved = request.copy(scheduledAt = now.plusSeconds(3600))
+    try {
+      open { throw ProcessStopped() }.answer(moved, deadline)
+      fail("Did not reach Android registration")
+    } catch (_: ProcessStopped) {
+      // Reopen only persisted state, as if Android killed the registering process.
+    }
+    now = deadline.minusMillis(500)
+    val registered = mutableListOf<Instant>()
+    val restarted = open { registered += it.scheduledAt }
+    assertEquals(listOf(moved.scheduledAt), registered)
+    assertEquals(moved.id, restarted.current.value.single().id)
+  }
+
   // #17: a change folded into a creation the phone never fetched can move it later, but the request
   // still ends at its first time, so it never rings for an assistant whose request had expired.
   @Test
