@@ -12,8 +12,8 @@ const tool = async (client, name, input) =>
     .structuredContent;
 
 test("an alarm's label, reference, metadata and time stay out of Worker logs through its life, bad input and disconnection", async () => {
-  const assistant = await connect("260001");
-  const other = await connect("260002", assistant.key);
+  const assistant = await connect();
+  const other = await connect(assistant.key);
   const set = tool(assistant, "set_alarm", {
     idempotency_key: "PrivateKey26",
     date: "2099-01-15",

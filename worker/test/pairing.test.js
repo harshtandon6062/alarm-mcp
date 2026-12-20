@@ -12,12 +12,20 @@ import {
   pending,
   connect,
   initialize,
+  ids,
   grantExpiry,
   clientRegistrationLifetime,
   secret,
 } from "./client.js";
 
 after(dispose);
+
+/** Starts pairing on a phone and returns the Worker's reply, with the code it picked. */
+const start = async (key) => {
+  const response = await phone(key, "start");
+  assert.equal(response.status, 200);
+  return response.json();
+};
 
 test("MCP challenges an anonymous client and advertises OAuth discovery", async () => {
   const response = await send("/mcp", { method: "POST" });
@@ -40,9 +48,9 @@ test("MCP challenges an anonymous client and advertises OAuth discovery", async 
 
 test("entering the phone code requests Claude approval but grants no access", async () => {
   const key = secret();
-  assert.equal((await phone(key, "start", { code: "012345" })).status, 200);
+  const { code } = await start(key);
   const client = await browser();
-  assert.equal((await client.enter("012345")).status, 200);
+  assert.equal((await client.enter(code)).status, 200);
   assert.equal((await client.finish()).status, 202);
   const pending = await (await phone(key, "status")).json();
   assert.equal(pending.assistant, "Claude");
@@ -52,11 +60,11 @@ test("entering the phone code requests Claude approval but grants no access", as
 });
 
 test("only the approving installation can release a single authorization for Claude", async () => {
-  const client = await connect("101010");
+  const client = await connect();
   const result = await initialize(client.access_token);
   assert.equal(result.serverInfo.name, "Agent Alarm");
   assert.equal((await client.finish()).status, 400);
-  assert.equal((await (await browser()).enter("101010")).status, 400);
+  assert.equal((await (await browser()).enter(client.code)).status, 400);
 });
 
 test("Claude registration covers two full idle refresh windows", async () => {
@@ -66,10 +74,10 @@ test("Claude registration covers two full idle refresh windows", async () => {
 
 test("refresh preserves the approved grant and ignores caller-selected installation", async () => {
   const before = Math.floor(Date.now() / 1000);
-  const first = await connect("202020");
-  const second = await connect("303030");
-  const original = (await initialize(first.access_token))._meta;
-  const other = (await initialize(second.access_token))._meta;
+  const first = await connect();
+  const second = await connect();
+  const original = ids(first);
+  const other = ids(second);
   assert.ok(original?.installation_id && original?.grant_id);
   assert.notEqual(original.installation_id, other.installation_id);
   const expiry = await grantExpiry(original.installation_id);
@@ -93,20 +101,35 @@ test("refresh preserves the approved grant and ignores caller-selected installat
   assert.ok(
     renewed.refresh_token && renewed.access_token !== first.access_token,
   );
-  assert.deepEqual((await initialize(renewed.access_token))._meta, original);
   const extended = await grantExpiry(original.installation_id);
   assert.ok(extended > expiry, "refresh extends the stored grant lifetime");
   assert.ok(
     extended >= refreshing + ninetyDays &&
       extended <= Math.floor(Date.now() / 1000) + ninetyDays,
   );
+  // The renewed token still belongs to the first phone's grant: when that
+  // phone disconnects it, the token stops working and the other one does not.
+  const tools = (token) =>
+    send("/mcp", {
+      method: "POST",
+      headers: {
+        authorization: "Bearer " + token,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+    });
+  assert.equal((await tools(renewed.access_token)).status, 200);
+  const revoked = await phone(first.key, "revoke", {
+    grant_id: original.grant_id,
+  });
+  assert.equal(revoked.status, 200);
+  assert.equal((await tools(renewed.access_token)).status, 401);
+  assert.equal((await tools(second.access_token)).status, 200);
 });
 
 test("the phone receives a five-minute deadline", async () => {
   const before = Date.now();
-  const { expires_at } = await (
-    await phone(secret(), "start", { code: "404040" })
-  ).json();
+  const { expires_at } = await start(secret());
   assert.ok(expires_at >= before + 300000 && expires_at <= Date.now() + 300000);
 });
 
@@ -115,19 +138,19 @@ test(
   { skip: !process.env.REAL_TIME },
   async () => {
     const key = secret();
-    await phone(key, "start", { code: "505050" });
-    const waiting = await pending("606060");
-    const approved = await pending("707070");
+    const { code } = await start(key);
+    const waiting = await pending();
+    const approved = await pending();
     await approved.decide("allow");
     await new Promise((resolve) => setTimeout(resolve, 300100));
-    assert.equal((await (await browser()).enter("505050")).status, 400);
+    assert.equal((await (await browser()).enter(code)).status, 400);
     assert.equal((await waiting.decide("allow")).status, 400);
     assert.equal((await approved.finish()).status, 400);
   },
 );
 
 test("cancelling and regenerating invalidate earlier requests without crossing phones", async () => {
-  const old = await pending("808080");
+  const old = await pending();
   assert.equal(
     (await phone(secret(), "allow", { request_id: old.request_id })).status,
     400,
@@ -135,14 +158,11 @@ test("cancelling and regenerating invalidate earlier requests without crossing p
   assert.equal((await old.decide("cancel")).status, 200);
   assert.equal((await old.decide("allow")).status, 400);
   assert.equal((await old.finish()).status, 400);
-  const next = await pending("909090", old.key);
-  assert.equal((await phone(old.key, "start", { code: "999999" })).status, 200);
+  const next = await pending(old.key);
+  await start(old.key);
   assert.equal((await next.decide("allow")).status, 400);
   assert.equal((await next.finish()).status, 400);
-  assert.equal(
-    (await phone(secret(), "start", { code: "909090" })).status,
-    409,
-  );
+  assert.equal((await (await browser()).enter(next.code)).status, 400);
 });
 
 test("a client calling itself Claude cannot substitute its own callback", async () => {
@@ -151,11 +171,15 @@ test("a client calling itself Claude cannot substitute its own callback", async 
 
 test("five wrong suffixes lock a code even across new authorization attempts", async () => {
   const key = secret();
-  await phone(key, "start", { code: "321000" });
+  const { code } = await start(key);
+  const wrong = [..."0123456789"]
+    .filter((digit) => digit !== code[5])
+    .slice(0, 5)
+    .map((digit) => code.slice(0, 5) + digit);
   const client = await browser();
-  for (let i = 1; i <= 5; i++)
-    assert.equal((await client.enter("32100" + i)).status, 400);
-  assert.equal((await (await browser()).enter("321000")).status, 429);
+  for (const guess of wrong)
+    assert.equal((await client.enter(guess)).status, 400);
+  assert.equal((await (await browser()).enter(code)).status, 429);
   assert.equal((await (await phone(key, "status")).json()).status, "waiting");
 });
 
@@ -183,10 +207,10 @@ test("malformed approval and browser requests fail closed", async () => {
 
 test("two browsers racing to claim the same code yield one approval", async () => {
   const key = secret();
-  await phone(key, "start", { code: "111222" });
+  const { code } = await start(key);
   const clients = await Promise.all([browser(), browser()]);
   const statuses = await Promise.all(
-    clients.map(async (client) => (await client.enter("111222")).status),
+    clients.map(async (client) => (await client.enter(code)).status),
   );
   assert.deepEqual(statuses.sort(), [200, 400]);
   const { request_id } = await (await phone(key, "status")).json();
@@ -198,7 +222,7 @@ test("two browsers racing to claim the same code yield one approval", async () =
 });
 
 test("renewing with only offline access cannot grant alarm access", async () => {
-  const client = await connect("242424");
+  const client = await connect();
   const renewal = await form("/token", {
     grant_type: "refresh_token",
     refresh_token: client.refresh_token,

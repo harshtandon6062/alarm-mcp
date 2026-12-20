@@ -8,7 +8,7 @@ Agent Alarm is a companion to the phone's clock. An assistant can read email, ma
 
 The phone owns one local alarm list. Agent Alarm schedules and rings its own alarms. Local use works offline without sign-in. No alarm data leaves the phone before pairing. Omit the test alarm feature.
 
-Pair each assistant separately. Generate a single-use six-digit code on the phone that expires after five minutes. Enter it on Agent Alarm’s OAuth authorization page and approve the connection on the phone. Identify the requesting assistant and explain that it can view and manage all current alarms, including manually created ones. Rate-limit attempts and bound failed attempts per code. Never use the pairing code as a persistent credential.
+Pair each assistant separately. Show a single-use six-digit code on the phone that expires after five minutes. The Worker picks the digits, so no caller can learn which codes are in use (#109). Enter it on Agent Alarm’s OAuth authorization page and approve the connection on the phone. Identify the requesting assistant and explain that it can view and manage all current alarms, including manually created ones. Rate-limit attempts and bound failed attempts per code. Never use the pairing code as a persistent credential.
 
 Each paired assistant gets its own revocable OAuth grant for one installation. Enforce that boundary on snapshots, pending commands and external references. Revoking access leaves scheduled alarms intact. A new installation requires fresh pairing. Warn that the old phone may still ring.
 
@@ -20,9 +20,9 @@ Users can review alarms and toggle them on or off. Only the user can change the 
 
 ### Pairing and disconnection
 
-Start with Claude. Show assistant-specific instructions, a copyable connector URL when needed and a copyable code with a countdown. Regeneration invalidates the previous code. Disclose access to metadata from other assistants before approval. Offer Cancel and Allow, then confirm success with an example prompt. Show each assistant’s name, connection date, last activity and Disconnect action in Settings.
+Start with Claude. Show assistant-specific instructions, a copyable connector URL when needed and a copyable code with a countdown. Regeneration invalidates the previous code. Disclose access to metadata from other assistants before approval. Offer Cancel and Allow, then confirm success with an example prompt. An assistant counts as connected only once the browser finishes the authorization page. Until then Settings shows “Finish connecting”, and an Allow whose browser step never finishes before the code expires leaves nothing behind on the Worker or the phone (#110). Show each assistant’s name, connection date, last activity and Disconnect action in Settings.
 
-Confirm disconnection and explain what survives. Immediately reject that grant on the phone. Offline, show “Disconnect pending” and warn that the server may still allow access. Send the revocation before fetching or applying pending work on reconnect. Once the Worker processes revocation, invalidate access and renewal credentials, discard that grant’s pending work and preserve existing alarms and other grants. A change may already have taken effect. Fresh pairing never resumes old requests. Verify connector-side revocation behaviour before promising synchronized disconnection.
+Confirm disconnection and explain what survives. Immediately reject that grant on the phone. Offline, show “Disconnect pending” and warn that the server may still allow access. Send the revocation before fetching or applying pending work on reconnect. Once the Worker processes revocation, invalidate access and renewal credentials, discard that grant’s pending work and its details at once (#117) and preserve existing alarms and other grants. A change may already have taken effect. Fresh pairing never resumes old requests. Verify connector-side revocation behaviour before promising synchronized disconnection.
 
 ### Privacy and retention
 

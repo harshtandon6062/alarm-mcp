@@ -54,6 +54,11 @@ fun AssistantsScreen(
   var reload by remember { mutableIntStateOf(0) }
   LaunchedEffect(client, reload) {
     assistants = withContext(Dispatchers.IO) { client.assistants() }
+    // Then ask which approvals finished in the browser and drop any that never can (#110).
+    assistants = withContext(Dispatchers.IO) {
+      runCatching { client.checkApprovals() }
+      client.assistants()
+    }
   }
   AssistantsList(
     assistants = assistants ?: return,
@@ -118,9 +123,18 @@ internal fun AssistantsList(
       ) {
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
           Text(assistant.name, style = MaterialTheme.typography.titleMedium)
-          Text("Connected ${dates.format(assistant.connectedAt)}")
-          // Only requests that reached this phone count. The phone can't see what was read.
-          Text(assistant.lastActivity?.let { "Last request ${times.format(it)}" } ?: "No requests yet")
+          if (assistant.finishing) {
+            // Allowed here, but the browser step hasn't finished, so it has no access yet (#110).
+            Text("Finish connecting in ${assistant.name}", style = MaterialTheme.typography.labelLarge)
+            Text(
+              "Return to ${assistant.name} and select Continue. If the code expires first, " +
+                "connect again with a new code."
+            )
+          } else {
+            Text("Connected ${dates.format(assistant.connectedAt)}")
+            // Only requests that reached this phone count. The phone can't see what was read.
+            Text(assistant.lastActivity?.let { "Last request ${times.format(it)}" } ?: "No requests yet")
+          }
           if (assistant.disconnectPending) {
             Text("Disconnect pending", style = MaterialTheme.typography.labelLarge)
             Text(

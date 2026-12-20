@@ -3,6 +3,52 @@ plugins {
   alias(libs.plugins.compose.compiler)
 }
 
+/**
+ * Stops a release build before it compiles when a live value is missing or not https (#118).
+ * Without them the release quietly hides pairing (workerOrigin), never registers for push
+ * (firebase.xml) or leaves out the Settings links (the four page addresses).
+ * -PallowMissingReleaseValues=true turns the failure into a warning, for local test builds only.
+ */
+abstract class CheckReleaseValues : DefaultTask() {
+  @get:Input abstract val values: MapProperty<String, String>
+  @get:Input abstract val firebaseStrings: ListProperty<String>
+  @get:Internal abstract val firebase: RegularFileProperty
+  @get:Input abstract val allowMissing: Property<Boolean>
+
+  @TaskAction
+  fun check() {
+    val problems = mutableListOf<String>()
+    for ((name, value) in values.get()) {
+      when {
+        value.isEmpty() -> problems += "-P$name is missing"
+        !value.startsWith("https://") -> problems += "-P$name must be an https address"
+      }
+    }
+    val file = firebase.get().asFile
+    if (!file.isFile) {
+      problems += "firebase.xml is missing (expected at ${file.path})"
+    } else {
+      val factory = javax.xml.parsers.DocumentBuilderFactory.newInstance()
+      factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
+      val strings = factory.newDocumentBuilder().parse(file).getElementsByTagName("string")
+      val found = (0 until strings.length).associate { index ->
+        val element = strings.item(index) as org.w3c.dom.Element
+        element.getAttribute("name") to element.textContent.trim()
+      }
+      for (name in firebaseStrings.get()) {
+        if (found[name].isNullOrEmpty()) problems += "firebase.xml has no value for $name"
+      }
+    }
+    if (problems.isEmpty()) return
+    val message = buildString {
+      appendLine("This release build lacks live values, so it would ship without pairing, push or Settings links:")
+      problems.forEach { appendLine("  - $it") }
+      append("See docs/release/signing-and-upload.md. For a local test build only, pass -PallowMissingReleaseValues=true.")
+    }
+    if (allowMissing.get()) logger.warn("Warning: $message") else throw GradleException(message)
+  }
+}
+
 android {
   namespace = "com.harshtandon.alarmmcp"
   compileSdk = 36
@@ -15,7 +61,8 @@ android {
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     // Each test starts from a fresh install state with no saved or scheduled alarms.
     testInstrumentationRunnerArguments["clearPackageData"] = "true"
-    // About links in Settings, as -PprivacyUrl=https://… and so on. Settings leaves out any not set.
+    // About links in Settings, as -PprivacyUrl=https://… and so on. Settings leaves out any not
+    // set, which only debug and explicitly incomplete release builds allow (checkReleaseValues).
     for ((field, property) in
       listOf(
         "PRIVACY_URL" to "privacyUrl",
@@ -37,13 +84,16 @@ android {
       buildConfigField("String", "WORKER_ORIGIN", "\"http://127.0.0.1:8787\"")
     }
     release {
-      // Pass -PworkerOrigin=https://… once a Worker is hosted. Pairing stays hidden without it.
+      // -PworkerOrigin=https://… for the hosted Worker. Pairing stays hidden without it, which
+      // only an explicitly incomplete release build allows (checkReleaseValues).
       val workerOrigin = providers.gradleProperty("workerOrigin").getOrElse("")
       // Release traffic carries pairing codes and tokens, so only HTTPS, and only an origin (#27).
       require(workerOrigin.isEmpty() || Regex("https://[A-Za-z0-9.-]+(:[0-9]+)?").matches(workerOrigin)) {
         "workerOrigin must be an https origin without a path or trailing slash"
       }
       buildConfigField("String", "WORKER_ORIGIN", "\"$workerOrigin\"")
+      // Unshrunk on purpose: R8 would need its own emulator run on a release build to show
+      // that alarms, WorkManager and Firebase still work (#114).
       isMinifyEnabled = false
     }
   }
@@ -70,6 +120,19 @@ android {
 kotlin {
   jvmToolchain(17)
 }
+
+val checkReleaseValues =
+  tasks.register<CheckReleaseValues>("checkReleaseValues") {
+    description = "Fails a release build that lacks its Worker origin, page addresses or Firebase values."
+    for (name in listOf("workerOrigin", "privacyUrl", "termsUrl", "helpUrl", "reportUrl")) {
+      values.put(name, providers.gradleProperty(name).orElse(""))
+    }
+    firebaseStrings.set(listOf("google_app_id", "google_api_key", "gcm_defaultSenderId", "project_id"))
+    firebase.set(layout.projectDirectory.file("src/release/res/values/firebase.xml"))
+    allowMissing.set(providers.gradleProperty("allowMissingReleaseValues").map { it.toBoolean() }.orElse(false))
+  }
+
+tasks.matching { it.name == "preReleaseBuild" }.configureEach { dependsOn(checkReleaseValues) }
 
 dependencies {
   testImplementation(libs.junit)

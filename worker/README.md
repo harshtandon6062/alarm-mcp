@@ -8,7 +8,7 @@ npm test
 npm run test:expiry
 ```
 
-The last command includes a five-minute wall-clock check for unused, pending and approved codes. The tests use local workerd, SQLite and KV. They do not contact Claude. The MCP endpoint supports initialization, set_alarm, list_alarms for current alarms and request lookup, update_alarm and cancel_alarm. The delivery tests use an ephemeral signing key and intercept both Google OAuth and FCM locally.
+The last command includes a five-minute wall-clock check for unused, pending and approved codes. The tests use local workerd, SQLite and KV. They do not contact Claude. The MCP endpoint supports initialization (protocol versions 2025-03-26, 2025-06-18 and 2025-11-25; an unsupported request gets 2025-11-25), ping, set_alarm, list_alarms for current alarms and request lookup, update_alarm and cancel_alarm. The delivery tests use an ephemeral signing key and intercept both Google OAuth and FCM locally.
 
 ## Phone smoke test
 
@@ -20,7 +20,7 @@ kotlinc ../android/app/src/main/java/com/harshtandon/alarmmcp/pairing/PairingCli
 kotlin -classpath "/tmp/alarm-pairing-test.jar:$JSON_JAR" com.harshtandon.alarmmcp.pairing.PhoneKt
 ```
 
-The smoke test creates a temporary installation, submits a generated code, reopens the phone client, approves Claude and reads the local redirect without following it. It exchanges the authorization code locally and checks that MCP initialization returns the same installation and grant after token renewal. It never prints credentials.
+The smoke test creates a temporary installation, submits a generated code, reopens the phone client, approves Claude and reads the local redirect without following it. It exchanges the authorization code locally, checks that MCP initialization works before and after token renewal without naming the installation or grant, and checks that disconnecting the grant on the phone stops the renewed token. It never prints credentials.
 
 ## Integration with #2
 
@@ -39,10 +39,10 @@ Use the same origin for the Worker’s `ORIGIN` binding. The committed Wrangler 
 ## Connection boundaries
 
 - Each installation generates a random 256-bit bearer key per origin. The Worker derives the installation ID by hashing the key. Future phone endpoints must use the same derivation. The key survives app restarts and stays out of backups.
-- The phone generates six random decimal digits. A SQLite Durable Object reserves them for five minutes and claims them atomically. Regeneration invalidates the earlier request. Five incorrect suffix guesses for the same three-digit prefix lock matching waiting codes until regeneration or expiry. This can also affect another waiting phone with the same prefix. Code generation, authorization and entry each have a limit of 25 attempts per source per minute.
+- The Worker picks six random decimal digits when the phone asks for a code, so `/phone/start` reveals nothing about codes other phones hold and the only way to guess one is through entry, which counts failures (#109). A SQLite Durable Object reserves the code for five minutes and claims it atomically. Regeneration frees the earlier code and invalidates any request made with it. Five incorrect suffix guesses for the same three-digit prefix lock matching waiting codes until regeneration or expiry. This can also affect another waiting phone with the same prefix. Code generation, authorization and entry each have a limit of 25 attempts per source per minute.
 - The browser uses dynamic client registration, S256 PKCE and the [Claude connector callback](https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp). The phone checks for a pending request on demand. Allow authorizes one browser completion. Cancel denies it. The browser must return to Claude to complete OAuth.
 - The initial refresh lifetime is 90 days. Each successful refresh starts a new 90-day window. Ordinary tool calls with an existing access token leave it unchanged. This is a configurable default for the owner to revisit. Set `refreshTokenTTL` and `refreshTokenIdleTTL` together in `src/index.js`. Client registrations last twice that long (180 days) because the provider renews them on token exchange only in their second half. That leaves a full idle window before renewal becomes necessary.
-- OAuth records live in Workers KV. MCP handlers receive verified `ctx.props.installation_id` and `ctx.props.grant_id`. Use these for authorization on every tool call. Identifiers in initialization metadata are opaque and carry no authority. The pairing code never authenticates a phone or MCP request.
+- OAuth records live in Workers KV. MCP handlers receive verified `ctx.props.installation_id` and `ctx.props.grant_id`. Use these for authorization on every tool call. Initialization does not return them, because assistants do not need them (#112). The pairing code never authenticates a phone or MCP request.
 
 ## Remote scheduling
 
@@ -52,7 +52,7 @@ The Worker stores one request per grant and key in the installation's SQLite Dur
 
 ### Live configuration
 
-Use the same Firebase project for the Android registration and the sender. Enable the [FCM HTTP v1 API](https://firebase.google.com/docs/cloud-messaging/send/v1-api) and authorize a service account to send messages. Supply the service account JSON as a Worker secret named `FCM_SERVICE_ACCOUNT` outside the repository. The sender reads `project_id`, `client_email` and the PKCS#8 `private_key`. It never sends these credentials to the app. Without this secret or a registered device token, requests remain available for authenticated fetch.
+Use the same Firebase project for the Android registration and the sender. Enable the [FCM HTTP v1 API](https://firebase.google.com/docs/cloud-messaging/send/v1-api) and authorize a service account to send messages. Supply the service account JSON as a Worker secret named `FCM_SERVICE_ACCOUNT` outside the repository. The sender reads `project_id`, `client_email` and the PKCS#8 `private_key`. It never sends these credentials to the app. Each Worker isolate keeps Google's access token in memory and reuses it until five minutes before it expires, so wake-ups do not sign in again each time (#113). The token is never stored or logged. Signing in and sending each have their own time limit, 5 and 8 seconds. Without this secret or a registered device token, requests remain available for authenticated fetch.
 
 Configure both SQLite bindings, OAuth KV and an HTTPS origin before using a hosted connector. The local Android driver runs separately from Wrangler and must only bind to loopback.
 
@@ -113,13 +113,22 @@ The phone posts `{"grant_id":"…"}` to `/phone/revoke` with its installation ke
 
 - From then on that grant's MCP calls get 401 with `Bearer error="invalid_token"`, and a refresh or a late code exchange gets `invalid_grant`. The Durable Object checks this on every call, so it holds before the stored OAuth grant and its tokens are removed in the background.
 - Its requests and cancellations still waiting for the phone are never fetched or woken for again. Their rows stay, so a receipt the phone saved before it disconnected is still received. A change the phone already applied stays in place.
+- What that assistant wrote goes at once, even while other assistants stay paired (#117): its requests lose their details (label, references, offset and metadata), idempotency keys and input digests. An update keeps only its new time, if it had one, in case the phone already applied it.
 - Other grants, their work and the phone's alarms are untouched. When the last grant goes, the phone's `/phone/fetch` gets 401 as it did before pairing.
 - An Allow that is revoked before the browser finishes never becomes a grant: `/finish` returns 400. Pairing again makes a new grant with a new ID, so discarded work never resumes.
 - New grants record `grant_id` in their OAuth metadata so the stored grant can be found. Grants made before this change carry no such ID. Their stored records go when the assistant next tries to renew, or when they expire, and the checks above refuse them meanwhile.
 
 When the last grant goes, the Worker also forgets what it held for assistants. See [After the last assistant goes (#21)](#after-the-last-assistant-goes-21).
 
-`test/disconnect.test.js` covers each point above with two assistants on one phone.
+`test/disconnect.test.js` covers each point above with two assistants on one phone. `test/grant-cleanup.test.js` checks the stored details after one of two assistants is disconnected.
+
+### Allow before the browser finishes (#110)
+
+Allow on the phone does not connect the assistant by itself. Until the browser's Continue finishes the OAuth step, the grant only waits: it has no credentials, but the phone may register its push token, fetch and share its list as before. The browser must finish before the pairing code expires, five minutes after the phone generated it. If it doesn't, because the tab was closed or the person generated a new code first, the waiting grant goes at that expiry, from the Worker's own timer. When no other assistant is connected, the saved list, push token and pairing epoch go with it, as after the last disconnection. An installation has one code at a time, so a new Allow also drops any earlier grant still waiting.
+
+The phone posts `{"grant_ids":["…"]}` (up to 50 IDs) to `/phone/approvals` with its installation key and gets `{"approvals":{"<id>":"connected"|"pending"|"ended"}}`. `pending` means the browser can still finish. `ended` means it never can, or the grant was disconnected, so the phone removes that approval. The app asks when Settings > Connected assistants opens and on each contact that registers its token, and lists a waiting approval as "Finish connecting in Claude" instead of connected.
+
+Grants that the staging Worker installed before this change, on Allow, stay as they are. `test/grant-cleanup.test.js` covers expiry, an abandoned Allow followed by a second pairing, and each state.
 
 ### After the last assistant goes (#21)
 
@@ -128,6 +137,8 @@ While any assistant stays paired, disconnecting another leaves the saved list as
 - The saved list, the record of what a read asked for and the changes waiting to appear in it are deleted. So are the phone's push token and its wake-up count. The phone registers its token again when it pairs again.
 - Each request, change and cancellation keeps its IDs, grant, sequence, deadline and outcome. Its details, idempotency key and input digest go: labels, times, references and metadata. A receipt the phone saved earlier is still received after it pairs again, and a later change to an alarm never reuses a sequence the phone has seen. The usual seven-day retention from #19 then removes the rest.
 - The list of disconnected grants stays, so a late approval never revives one. Google's request to wait and the reads' push allowance stay too.
+
+An Allow whose browser step never finished counts as gone too once its code expires (#110).
 
 Pairing again starts from nothing: `list_alarms` returns null alarms until the phone sends a fresh list, which it does on its first contact after Allow. An alarm the Worker knows only from a disconnected assistant's confirmed creation is `unknown_alarm` to `update_alarm` and `cancel_alarm` until that list arrives. The new grant never sees the old grants' requests, as before.
 

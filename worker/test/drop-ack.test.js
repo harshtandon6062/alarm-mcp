@@ -38,7 +38,7 @@ async function applied(client) {
 }
 
 test("the live check loses only one confirmation across a restart before cut-off", async () => {
-  const client = await connect("140001");
+  const client = await connect();
   const first = set(client, "drop");
   const ack = await applied(client);
   assert.equal((await phone(secret(), "ack", ack)).status, 401);
@@ -58,7 +58,7 @@ test("the live check loses only one confirmation across a restart before cut-off
 
 test("after cut-off the live check accepts even a first confirmation", async () => {
   await restart({ dropAckUntil: new Date(Date.now() - 1000).toISOString() });
-  const late = await connect("140002");
+  const late = await connect();
   const second = set(late, "late");
   assert.equal((await phone(late.key, "ack", await applied(late))).status, 200);
   assert.equal((await second).status, "confirmed");

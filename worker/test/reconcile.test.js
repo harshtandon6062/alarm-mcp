@@ -15,7 +15,7 @@ const {
   dispose,
   now,
   skip: skipClock,
-  initialize,
+  ids,
   form,
   resource,
   stored,
@@ -38,8 +38,8 @@ async function skip(key, ms, client = clients.get(key)) {
   Object.assign(client, await token.json());
 }
 const clients = new Map();
-const connect = async (code) => {
-  const client = await connectClient(code);
+const connect = async () => {
+  const client = await connectClient();
   clients.set(client.key, client);
   return client;
 };
@@ -63,8 +63,7 @@ async function fetchCommands(client, count = 1) {
   }
   assert.fail("No command");
 }
-const grantOf = async (client) =>
-  (await initialize(client.access_token))._meta.grant_id;
+const grantOf = async (client) => ids(client).grant_id;
 // A UTC time some whole minutes ahead of the Worker's clock.
 function ahead(minutes) {
   const at = new Date(Math.ceil(now() / minute) * minute + minutes * minute);
@@ -94,7 +93,7 @@ const answer = (client, command, fields) =>
 const notDelivered = { status: "failed", code: "not_delivered" };
 
 test("after its deadline the phone is asked about a creation it never answered, and timely proof confirms it", async () => {
-  const client = await connect("190001");
+  const client = await connect();
   const when = ahead(5);
   const pending = set(client, creation("k1", when));
   const [command] = await fetchCommands(client);
@@ -156,7 +155,7 @@ test("after its deadline the phone is asked about a creation it never answered, 
 });
 
 test("the phone's word that it never had a creation is a verified failure, accepted only after the deadline", async () => {
-  const client = await connect("190002");
+  const client = await connect();
   const when = ahead(5);
   const queued = await set(client, creation("k1", when));
   // The phone was out of reach until after the alarm's time.
@@ -224,7 +223,7 @@ const listed = (when, fields = {}) => ({
 });
 
 test("updates and cancellations are reconciled after their deadline in the same way", async () => {
-  const client = await connect("190003");
+  const client = await connect();
   const when = ahead(5);
   await share(client, {
     version: 1,
@@ -249,7 +248,7 @@ test("updates and cancellations are reconciled after their deadline in the same 
   assert.equal(removal.status, "queued");
   await share(client, { version: 2, alarms: [listed(when)] });
   assert.deepEqual(await lookup(client, removal.request_id), removal);
-  const other = await connectClient("190099", client.key);
+  const other = await connectClient(client.key);
   assert.deepEqual(await lookup(other, removal.request_id), {
     status: "unavailable",
     next_action: "none",
@@ -326,7 +325,7 @@ test("updates and cancellations are reconciled after their deadline in the same 
 });
 
 test("a cancellation of a creation the phone may have had keeps naming that creation", async () => {
-  const client = await connect("190004");
+  const client = await connect();
   const when = ahead(5);
   const queued = await set(client, creation("k1", when));
   await fetchCommands(client);
@@ -365,7 +364,7 @@ test("a cancellation of a creation the phone may have had keeps naming that crea
 });
 
 test("an outcome is kept seven days after the request ends, and its key guards against replays until its time", async () => {
-  const client = await connect("190005");
+  const client = await connect();
   const when = ahead(10 * 24 * 60);
   const pending = set(client, creation("k1", when));
   const [command] = await fetchCommands(client);
@@ -406,7 +405,7 @@ test("an outcome is kept seven days after the request ends, and its key guards a
 });
 
 test("moving an unsent creation earlier does not shorten replay protection for its original key", async () => {
-  const client = await connect("190010");
+  const client = await connect();
   const original = creation("k1", ahead(30 * 24 * 60));
   const earlier = ahead(24 * 60);
   const queued = await set(client, original);
@@ -444,7 +443,7 @@ test("moving an unsent creation earlier does not shorten replay protection for i
 });
 
 test("without FCM or client contact the Worker expires payloads and removes history seven days later", async () => {
-  const client = await connect("190011");
+  const client = await connect();
   const when = ahead(5);
   const queued = await set(client, creation("k1", when));
   assert.equal(queued.status, "queued");
@@ -472,7 +471,7 @@ test("without FCM or client contact the Worker expires payloads and removes hist
 });
 
 test("an unanswered request is asked about for seven days after its deadline, and late proof restarts the seven days", async () => {
-  const client = await connect("190006");
+  const client = await connect();
   const first = ahead(5);
   const second = ahead(6);
   const pending = [
@@ -511,7 +510,7 @@ test("an unanswered request is asked about for seven days after its deadline, an
 });
 
 test("changes to an alarm keep counting up after older changes are forgotten", async () => {
-  const client = await connect("190007");
+  const client = await connect();
   const soon = ahead(5);
   const later = ahead(30 * 24 * 60);
   await share(client, { version: 1, alarms: [listed(soon)] });
@@ -557,7 +556,7 @@ test("changes to an alarm keep counting up after older changes are forgotten", a
 });
 
 test("details nobody needs are dropped once delivery can no longer happen", async () => {
-  const client = await connect("190008");
+  const client = await connect();
   const when = ahead(5);
   const queued = await set(
     client,
@@ -599,7 +598,7 @@ test("details nobody needs are dropped once delivery can no longer happen", asyn
 });
 
 test("Claude discovers what not_delivered means and how long outcomes last", async () => {
-  const client = await connect("190009");
+  const client = await connect();
   const { tools } = await rpc(client.access_token, "tools/list", {});
   for (const name of ["set_alarm", "update_alarm", "cancel_alarm"]) {
     const { description } = tools.find((tool) => tool.name === name);
@@ -612,7 +611,7 @@ test("Claude discovers what not_delivered means and how long outcomes last", asy
 });
 
 test("a lost 'existing' answer sent after the deadline still settles the creation (#116)", async () => {
-  const client = await connect("190030");
+  const client = await connect();
   const when = ahead(5);
   const reference = {
     external_source: "calendar:personal",
@@ -670,7 +669,7 @@ test("a lost 'existing' answer sent after the deadline still settles the creatio
 });
 
 test("an alarm the phone dropped is reported gone for seven days, then is unknown (#115)", async () => {
-  const client = await connect("190031");
+  const client = await connect();
   const when = ahead(60 * 24 * 30);
   await share(client, { version: 1, alarms: [listed(when)] });
   await share(client, { version: 2, alarms: [] });

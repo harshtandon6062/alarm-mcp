@@ -69,7 +69,7 @@ const refused = (command, fields) => ({
 });
 
 test("update_alarm asks for the expected revision and explains its outcomes", async () => {
-  const client = await connect("150001");
+  const client = await connect();
   const { tools } = await rpc(client.access_token, "tools/list");
   const tool = tools.find(({ name }) => name === "update_alarm");
   assert.ok(tool);
@@ -107,7 +107,7 @@ test("update_alarm asks for the expected revision and explains its outcomes", as
 });
 
 test("a stale rename is refused before the phone, and a fresh one keeps the alarm off", async () => {
-  const client = await connect("150002");
+  const client = await connect();
   await share(client, { version: 1, alarms: [airport] });
 
   // The owner turned the alarm off after the assistant read revision 1.
@@ -211,7 +211,7 @@ test("a stale rename is refused before the phone, and a fresh one keeps the alar
 });
 
 test("the phone's own revision check, a deleted alarm and missing access are final answers", async () => {
-  const client = await connect("150003");
+  const client = await connect();
   const alarms = ["a1", "a2", "a3"].map((alarm_id) => ({
     ...airport,
     alarm_id,
@@ -299,7 +299,7 @@ test("the phone's own revision check, a deleted alarm and missing access are fin
 });
 
 test("a move expires at the earlier time and a snoozed alarm counts from its next ring", async () => {
-  const client = await connect("150004");
+  const client = await connect();
   const copy = (alarm_id, fields = {}) => ({
     ...airport,
     alarm_id,
@@ -374,7 +374,7 @@ test("a move expires at the earlier time and a snoozed alarm counts from its nex
 });
 
 test("a confirmed move counts before the phone sends its list again", async () => {
-  const client = await connect("150005");
+  const client = await connect();
   await share(client, { version: 1, alarms: [airport] });
   const move = update(client, {
     idempotency_key: "k1",
@@ -411,7 +411,7 @@ test("a confirmed move counts before the phone sends its list again", async () =
 });
 
 test("only valid changes to a known alarm are accepted", async () => {
-  const client = await connect("150006");
+  const client = await connect();
   await share(client, { version: 1, alarms: [airport] });
   const valid = {
     idempotency_key: "k1",
@@ -539,7 +539,7 @@ test("only valid changes to a known alarm are accepted", async () => {
 });
 
 test("an update stops at its deadline and only proof of timely application confirms it", async () => {
-  const client = await connect("150007");
+  const client = await connect();
   const soon = new Date(Math.ceil(now() / 60000) * 60000 + 5 * 60000);
   const alarm = { ...airport, scheduled_at: soon.toISOString() };
   await share(client, { version: 1, alarms: [alarm] });
@@ -582,7 +582,7 @@ test("an update stops at its deadline and only proof of timely application confi
 });
 
 test("updating an alarm the phone's list no longer has reports it gone without reaching the phone (#138)", async () => {
-  const client = await connect("150020");
+  const client = await connect();
   await share(client, { version: 1, alarms: [airport] });
   // The person deletes it on the phone, which shares its list again.
   await share(client, { version: 2, alarms: [] });
