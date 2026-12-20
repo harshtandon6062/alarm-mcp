@@ -106,6 +106,32 @@ export async function skipToWake(key) {
   }
   return true;
 }
+/**
+ * Moves the clock forward and, if that makes the installation's timer due,
+ * returns once the timer's work has ended, without contacting the Worker (#95).
+ */
+export async function elapse(key, ms) {
+  const state = () => clock({ installation: installation(key) });
+  const pause = () => new Promise((resolve) => setTimeout(resolve, 5));
+  await skip(key, ms);
+  // A timer's work can plan another timer that is already due.
+  for (let i = 0; ; i++) {
+    const current = await state();
+    if (current.wait !== "running" && !current.due) return;
+    assert.ok(i < 2000, "The timer never ran");
+    await pause();
+  }
+}
+/** Makes an installation look as if it was paired before #95 (test entry only). */
+export async function forgetContact(key) {
+  await send("/test/forget-contact?installation=" + installation(key));
+}
+/** Whether the Worker keeps nothing at all for an installation (test entry only, #95). */
+export async function nothingKept(key) {
+  return (
+    await send("/test/nothing-kept?installation=" + installation(key))
+  ).json();
+}
 /** The details the Worker still keeps for an installation's requests (test entry only). */
 export async function stored(key) {
   return (await send("/test/stored?installation=" + installation(key))).json();

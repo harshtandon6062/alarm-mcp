@@ -33,9 +33,11 @@ export class Commands extends Production {
   async remaining() {
     const at = await this.ctx.storage.getAlarm();
     const finished = this.finished ?? 0;
-    if (this.running) return { wait: "running", finished };
-    if (this.wakeUpAt() === null) return { wait: null, finished };
-    return { wait: at === null ? null : at - real(), finished };
+    // Whether the timer is due but has not run yet, cleanup included (#95).
+    const due = at !== null && at <= real();
+    if (this.running) return { wait: "running", finished, due };
+    if (this.wakeUpAt() === null) return { wait: null, finished, due };
+    return { wait: at === null ? null : at - real(), finished, due };
   }
   // What the Worker still keeps of each request's details, for checks on retention (#19).
   stored() {
@@ -100,6 +102,25 @@ export class Commands extends Production {
       ended: ids("ended"),
     };
   }
+  // Makes the installation look as if it was paired before #95 recorded the
+  // phone's contacts.
+  forgetContact() {
+    this.ctx.storage.kv.delete("contact");
+  }
+  // Whether the installation keeps nothing at all: no saved value and no row
+  // in any table, for the checks on abandoned installations (#95).
+  nothingKept() {
+    if ([...this.ctx.storage.kv.list()].length) return false;
+    const tables = this.sql
+      .exec(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%'",
+      )
+      .toArray();
+    return tables.every(
+      ({ name }) =>
+        this.sql.exec(`SELECT 1 FROM "${name}" LIMIT 1`).toArray().length === 0,
+    );
+  }
   async skip(ms) {
     const at = await this.ctx.storage.getAlarm();
     skipped += ms;
@@ -143,6 +164,18 @@ export default {
         await env.COMMANDS.getByName(
           url.searchParams.get("installation"),
         ).kept(),
+      );
+    if (url.pathname === "/test/nothing-kept")
+      return Response.json(
+        await env.COMMANDS.getByName(
+          url.searchParams.get("installation"),
+        ).nothingKept(),
+      );
+    if (url.pathname === "/test/forget-contact")
+      return Response.json(
+        await env.COMMANDS.getByName(
+          url.searchParams.get("installation"),
+        ).forgetContact(),
       );
     if (url.pathname === "/test/codes")
       return Response.json(await env.PAIRING.getByName("codes").held());
