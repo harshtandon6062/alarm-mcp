@@ -146,7 +146,8 @@ class Alarms internal constructor(
     for (alarm in contents.registering) {
       if (!alarm.scheduledAt.isAfter(now())) continue
       try {
-        if (alarm.requestId != null) answer(alarm) else schedule(alarm)
+        if (alarm.requestId != null) answer(alarm, alarm.answerBy ?: alarm.scheduledAt)
+        else schedule(alarm)
       } catch (failure: Exception) {
         // One interrupted registration must not prevent opening the list or ringing another alarm.
         logRegistrationFailure(failure)
@@ -319,8 +320,11 @@ class Alarms internal constructor(
       return if (interrupted) null
       else Receipt(requestId, request.id, appliedAt = null, tooLate = true).also { keep(listOf(it)) }
     }
+    // Saved with the registration, so a restart keeps the deadline (#127).
+    val registration =
+      if (deadline.isBefore(request.scheduledAt)) request.copy(answerBy = deadline) else request
     val receipt =
-      when (val result = schedule(request)) {
+      when (val result = schedule(registration)) {
         is SaveResult.Saved -> Receipt(requestId, request.id, result.alarm.appliedAt)
         SaveResult.ExactAlarmAccessRequired -> Receipt(requestId, request.id, appliedAt = null)
         // Never schedule late, and say so, because the assistant would otherwise be told the alarm
@@ -607,7 +611,7 @@ class Alarms internal constructor(
   }
 
   private fun registered(alarm: Alarm) {
-    update(state.value + alarm, registering.values.filterNot { it.id == alarm.id })
+    update(state.value + alarm.copy(answerBy = null), registering.values.filterNot { it.id == alarm.id })
     registering.remove(alarm.id)
   }
 
@@ -622,7 +626,7 @@ class Alarms internal constructor(
       skipPassed()
       return null
     }
-    val interrupted = registering[id] ?: return null
+    val interrupted = registering[id]?.copy(answerBy = null) ?: return null
     registered(interrupted)
     receiptFor(interrupted)?.let { keep(listOf(it)) }
     return interrupted
