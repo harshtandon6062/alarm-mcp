@@ -39,6 +39,7 @@ class RingingService : Service() {
   private var lastStartId = 0
   private var keeping = false
   private val alarms by lazy { (application as AgentAlarmApplication).alarms }
+  private val starts by lazy { RingStarts(this) }
   private val timeouts = Handler(Looper.getMainLooper())
   private val wakeLock by lazy {
     getSystemService(PowerManager::class.java)
@@ -80,9 +81,14 @@ class RingingService : Service() {
         // Android delivers alarms due together in any order, so keep the order of the alarm list.
         val order = alarms.current.value.map { it.id }
         ringingAlarms.value = (ringing.value + alarm).sortedBy { order.indexOf(it.id) }
+        // After Android restarts the app, the ten minutes still count from the first ring (#119).
+        val now = starts.now()
+        val start = ringStart(starts[alarm.id], now, redelivered)
+        if (start == now) starts[alarm.id] = start
+        val left = millisUntilMissed(start, now)
         // The timeout only counts while the phone is awake, so keep it awake even without a sound.
         wakeLock.acquire(UNATTENDED_MILLIS + 60_000)
-        HandlerCompat.postDelayed(timeouts, { miss(alarm) }, alarm, UNATTENDED_MILLIS)
+        HandlerCompat.postDelayed(timeouts, { miss(alarm) }, alarm, left)
       }
     }
     if (ringing.value.isNotEmpty()) keepRequestRecent()
@@ -164,6 +170,7 @@ class RingingService : Service() {
 
   private fun stopRinging(ended: List<Alarm>) {
     ended.forEach { timeouts.removeCallbacksAndMessages(it) }
+    starts.forget(ended.map { it.id })
     val stillRinging = ringing.value - ended.toSet()
     if (stillRinging.isEmpty()) return stopRinging()
     ringingAlarms.value = stillRinging
@@ -188,6 +195,8 @@ class RingingService : Service() {
     timeouts.removeCallbacksAndMessages(null)
     keeping = false
     wakeLock.release()
+    // Nothing rings any more, so no start is needed after a restart.
+    starts.forgetAll()
     ringingAlarms.value = emptyList()
   }
 
@@ -283,7 +292,6 @@ class RingingService : Service() {
     private const val EXTRA_LABEL = "com.harshtandon.alarmmcp.extra.LABEL"
     private const val CHANNEL_ID = "ringing"
     private const val NOTIFICATION_ID = 1
-    private const val UNATTENDED_MILLIS = 10 * 60 * 1_000L
     private val ALARM_AUDIO =
       AudioAttributes.Builder()
         .setUsage(AudioAttributes.USAGE_ALARM)

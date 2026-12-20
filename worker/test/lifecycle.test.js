@@ -62,14 +62,12 @@ test("initialize answers an unsupported version with the latest supported one", 
 
 test("ping gets an empty result", async () => {
   const client = await connect("170004");
-  assert.deepEqual(await message(client, { id: "keep-alive", method: "ping" }), {
-    jsonrpc: "2.0",
-    id: "keep-alive",
-    result: {},
-  });
-  assert.deepEqual(await message(client, { id: 7, method: "ping", params: {} }), {
-    jsonrpc: "2.0",
-    id: 7,
-    result: {},
-  });
+  assert.deepEqual(
+    await message(client, { id: "keep-alive", method: "ping" }),
+    { jsonrpc: "2.0", id: "keep-alive", result: {} },
+  );
+  assert.deepEqual(
+    await message(client, { id: 7, method: "ping", params: {} }),
+    { jsonrpc: "2.0", id: 7, result: {} },
+  );
 });
