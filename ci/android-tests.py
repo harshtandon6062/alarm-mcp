@@ -146,17 +146,35 @@ def shards(cases, count):
 
 
 
+def probe_variants():
+    """Probe only (cloud/d-shard3-probe): each job runs one variant of group D's shard 3 list."""
+    base = [tuple(line.split('#')) for line in Path('ci/probe-d3.list').read_text().split()]
+    known = set(plan_all())
+    base = [c for c in base if c in known]
+    without = lambda cls: [c for c in base if c[0] != cls]
+    settings = [c for c in base if c[0] == 'settings.SettingsTest']
+    return [
+        base, base, base,
+        without('pairing.AssistantsTest'),
+        settings + [c for c in base if c[0] != 'settings.SettingsTest'],
+        without('CreateAndEditAlarmTest'),
+    ]
+
+
+def plan_all():
+    return plan('full')
+
+
 def matrix(suite):
     """The shard numbers for the workflow's matrix: several phones for a full run only."""
-    return list(range(SHARDS)) if suite == 'full' else [0]
+    return list(range(len(probe_variants()))) if suite == 'full' else [0]
 
 
 def selected(suite, index, count):
     """The cases one phone runs. The job's shard count must match the plan's."""
     if count != len(matrix(suite)) or not 0 <= index < count:
         raise ValueError('Shard does not match the plan')
-    cases = plan(suite)
-    return shards(cases, count)[index] if count > 1 else cases
+    return probe_variants()[index]
 
 
 
@@ -378,12 +396,14 @@ def exercise(cases, execute):
                 failures.append('FAIL ' + key + ' ' + type(error).__name__)
                 print(failures[-1])
                 diagnostics()
+                probe_state()
                 if not usable():
                     raise RuntimeError('Device offline or locked') from None
                 continue
             passed.add((name, method))
             results[key] = 'PASS'
             print('PASS', key)
+            probe_state()
     finally:
         report = f'{len(passed)}/{len(cases)} passed\n' + '\n'.join(failures)
         print(report)
@@ -399,6 +419,31 @@ def exercise(cases, execute):
                 print('\n```\n' + report + '\n```', file=out)
     if failures or not cases:
         raise RuntimeError('Incomplete instrumentation suite')
+
+
+PROBE_ANRS = set()
+
+
+def probe_state():
+    """Probe only: focus, load and any new ANR after each case, from Android's event log."""
+    try:
+        focus_now = focus(adb('shell', 'dumpsys', 'window', 'displays', timeout=10))
+        print(f'  probe focus={focus_now} load={load():.2f}')
+        events = adb('logcat', '-d', '-b', 'events', '-s', 'am_anr', timeout=15)
+        for line in events.splitlines():
+            if 'am_anr' in line and line not in PROBE_ANRS:
+                PROBE_ANRS.add(line)
+                print('  probe ' + line[:400])
+                dropbox = adb('shell', 'dumpsys', 'dropbox', '--print', 'system_app_anr',
+                              'system_server_anr', timeout=30)
+                for row in dropbox.splitlines():
+                    if row.startswith(('Process:', 'Subject:', 'Package:', 'Load:', 'CPU usage',
+                                       '  ', 'Cmd line', '"main"', '========')) and len(row) < 300:
+                        if any(k in row for k in ('Process:', 'Subject:', 'Load:', 'CPU usage', '% ', '=====', '"main"', 'at ')):
+                            print('  dropbox ' + row)
+                print('  probe dropbox done')
+    except (sp.SubprocessError, ValueError, IndexError) as error:
+        print('  probe unavailable ' + type(error).__name__)
 
 
 def usable():
