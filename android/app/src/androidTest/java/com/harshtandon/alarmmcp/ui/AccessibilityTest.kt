@@ -1,0 +1,311 @@
+package com.harshtandon.alarmmcp.ui
+
+import android.content.res.Configuration
+import android.graphics.Color
+import android.os.Build
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isRoot
+import androidx.compose.ui.test.junit4.accessibility.enableAccessibilityChecks
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.tryPerformAccessibilityChecks
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import com.harshtandon.alarmmcp.AgentAlarmApplication
+import com.harshtandon.alarmmcp.MainActivity
+import com.harshtandon.alarmmcp.alarm.Alarm
+import com.harshtandon.alarmmcp.alarm.SaveResult
+import com.harshtandon.alarmmcp.ringing.TestPhone
+import com.harshtandon.alarmmcp.ringing.waitForText
+import java.time.Instant
+import java.time.temporal.ChronoUnit
+import java.util.UUID
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/**
+ * Accessible device behaviour (#25): Android's own accessibility checks on every screen in light
+ * and dark appearance, and the ringing and editing controls on a small screen at the largest text
+ * and display size, upright and sideways, locked and unlocked. Changes the phone's display
+ * settings and puts them back. Run only on a disposable emulator.
+ */
+@RunWith(AndroidJUnit4::class)
+class AccessibilityTest {
+  @get:Rule val compose = createAndroidComposeRule<MainActivity>()
+
+  private val context = InstrumentationRegistry.getInstrumentation().targetContext
+  private val alarms = (context.applicationContext as AgentAlarmApplication).alarms
+  private val phone = TestPhone(context)
+
+  @Before
+  fun setUp() {
+    phone.allowAlarmsAndNotifications()
+  }
+
+  @After
+  fun restorePhone() {
+    phone.unlock()
+    phone.shell("cmd uimode night no")
+  }
+
+  @Test
+  fun theAlarmListAndRecentPassAndroidsAccessibilityChecksInLightAndDark() {
+    checkEveryScreen()
+    haveAlarm(inHours(2), "Leave for the airport")
+    val gym = haveAlarm(inHours(3), "Gym")
+    alarms.setEnabled(gym.id, false)
+    alarms.dismiss(setOf(haveAlarm(inHours(4), "Dentist").id))
+    compose.onNodeWithText("Recent").performScrollTo().performClick()
+    compose.onNodeWithText("Dentist").assertIsDisplayed()
+    assertScreensPassChecks()
+
+    compose.onNodeWithContentDescription("Settings").performClick()
+    compose.onNodeWithText("Dark").performScrollTo().performClick()
+    compose.onNodeWithText("Back").performScrollTo().performClick()
+    compose.waitUntil(10_000) { isDark() }
+    compose.onNodeWithText("Gym").assertIsDisplayed()
+    assertScreensPassChecks()
+  }
+
+  @Test
+  fun theEditorAndThePermissionExplanationPassAndroidsAccessibilityChecks() {
+    // Without notifications the first save explains them, which is checked too.
+    phone.shell("pm revoke ${context.packageName} android.permission.POST_NOTIFICATIONS")
+    checkEveryScreen()
+    compose.onNodeWithContentDescription("Add alarm").performClick()
+    compose.onNodeWithText("New alarm").assertIsDisplayed()
+    assertScreensPassChecks()
+
+    compose
+      .onNodeWithContentDescription("Switch to text input mode for the time input")
+      .performScrollTo()
+      .performClick()
+    assertScreensPassChecks()
+
+    compose.onNodeWithText("Save").performClick()
+    compose.waitUntil(10_000) { has("Show alarm notifications?") }
+    assertScreensPassChecks()
+  }
+
+  @Test
+  fun settingsAndConnectedAssistantsPassAndroidsAccessibilityChecksInLightAndDark() {
+    checkEveryScreen()
+    compose.onNodeWithContentDescription("Settings").performClick()
+    compose.onNodeWithText("Appearance").assertIsDisplayed()
+    assertScreensPassChecks()
+    compose.onNodeWithText("Dark").performScrollTo().performClick()
+    compose.waitUntil(10_000) { isDark() }
+    assertScreensPassChecks()
+
+    compose.onNodeWithText("Connected assistants").performScrollTo().performClick()
+    compose.waitUntil(10_000) { !has("Appearance") }
+    assertScreensPassChecks()
+  }
+
+  @Test
+  fun theRingingScreenPassesAndroidsAccessibilityChecks() {
+    checkEveryScreen()
+    ring("Leave for the airport", "Take passport")
+    compose.waitForText(phone, "Dismiss all")
+    assertScreensPassChecks()
+
+    ringingButton("Dismiss all").performClick()
+    phone.waitUntil("the alarm sound stops") { phone.alarmSoundsPlaying() == 0 }
+  }
+
+  @Test
+  fun theLockedRingingScreenKeepsItsControlsWholeOnASmallScreenAtTheLargestTextAndDisplaySize() {
+    atTheLargestTextAndDisplaySizeOnASmallScreen(sideways = false) {
+      phone.lock()
+      ring(*LONG_LABELS)
+      compose.waitForText(phone, "Dismiss all")
+      assertWholeAndRoomyToTap(ringingButton("Snooze all"), "Snooze all")
+      assertWholeAndRoomyToTap(ringingButton("Dismiss all"), "Dismiss all")
+
+      ringingButton("Dismiss all").performClick()
+      phone.waitUntil("the alarm sound stops") { phone.alarmSoundsPlaying() == 0 }
+      assertTrue("Dismissing must not unlock the phone", phone.isLocked)
+    }
+  }
+
+  @Test
+  fun theRingingScreenKeepsItsControlsWholeSidewaysOnASmallScreenAtTheLargestTextAndDisplaySize() {
+    atTheLargestTextAndDisplaySizeOnASmallScreen(sideways = true) {
+      ring(*LONG_LABELS)
+      compose.waitForText(phone, "Dismiss all")
+      assertWholeAndRoomyToTap(ringingButton("Snooze all"), "Snooze all")
+      assertWholeAndRoomyToTap(ringingButton("Dismiss all"), "Dismiss all")
+
+      val before = Instant.now()
+      ringingButton("Snooze all").performClick()
+      phone.waitUntil("the alarm sound stops") { phone.alarmSoundsPlaying() == 0 }
+      val next = alarms.current.value.mapNotNull { it.nextRing }.min()
+      assertFalse("Snoozed for under ten minutes", next.isBefore(before.plusSeconds(600)))
+    }
+  }
+
+  @Test
+  fun theEditorKeepsSaveWholeAndUsableOnASmallScreenAtTheLargestTextAndDisplaySize() {
+    atTheLargestTextAndDisplaySizeOnASmallScreen(sideways = false) { saveFromTheEditor() }
+  }
+
+  @Test
+  fun theEditorKeepsSaveWholeAndUsableSidewaysOnASmallScreenAtTheLargestTextAndDisplaySize() {
+    atTheLargestTextAndDisplaySizeOnASmallScreen(sideways = true) { saveFromTheEditor() }
+  }
+
+  /** Opens the editor, checks its buttons and the dial switch, and saves its suggested time. */
+  private fun saveFromTheEditor() {
+    compose.onNodeWithContentDescription("Add alarm").performClick()
+    compose.onNodeWithText("New alarm").assertIsDisplayed()
+    assertWholeAndRoomyToTap(button("Cancel"), "Cancel")
+    assertWholeAndRoomyToTap(button("Save"), "Save")
+    compose
+      .onNodeWithContentDescription("Switch to text input mode for the time input")
+      .performScrollTo()
+      .assertIsDisplayed()
+    assertWholeAndRoomyToTap(button("Save"), "Save")
+
+    button("Save").performClick()
+    compose.waitUntil(10_000) { alarms.current.value.size == 1 }
+  }
+
+  /** Runs Android's accessibility checks on every window the app shows now. */
+  private fun assertScreensPassChecks() {
+    compose.waitForIdle()
+    val roots = compose.onAllNodes(isRoot()).fetchSemanticsNodes().size
+    assertTrue("Nothing is shown", roots > 0)
+    repeat(roots) { compose.onAllNodes(isRoot())[it].tryPerformAccessibilityChecks() }
+  }
+
+  private fun checkEveryScreen() {
+    assumeTrue("Android's checks need Android 14", Build.VERSION.SDK_INT >= 34)
+    if (Build.VERSION.SDK_INT >= 34) compose.enableAccessibilityChecks()
+  }
+
+  /**
+   * Runs [block] at the largest font size and display size on a small phone: 720 by 1280 pixels
+   * at 360 dpi, the narrowest Android allows (320 dp), then puts the phone back as it was.
+   */
+  private fun atTheLargestTextAndDisplaySizeOnASmallScreen(sideways: Boolean, block: () -> Unit) {
+    val autoRotate = phone.shell("settings get system accelerometer_rotation").trim()
+    val rotation = phone.shell("settings get system user_rotation").trim()
+    try {
+      phone.shell("wm size 720x1280")
+      phone.shell("wm density 360")
+      phone.shell("settings put system font_scale 2.0")
+      phone.shell("settings put system accelerometer_rotation 0")
+      phone.shell("settings put system user_rotation ${if (sideways) 1 else 0}")
+      val orientation =
+        if (sideways) Configuration.ORIENTATION_LANDSCAPE else Configuration.ORIENTATION_PORTRAIT
+      compose.waitUntil(20_000) {
+        val config = context.resources.configuration
+        config.fontScale == 2f && config.densityDpi == 360 && config.orientation == orientation
+      }
+      compose.waitForIdle()
+      block()
+    } finally {
+      phone.unlock()
+      phone.shell("wm size reset")
+      phone.shell("wm density reset")
+      phone.shell("settings put system font_scale 1.0")
+      phone.shell("settings put system user_rotation ${rotation.toIntOrNull() ?: 0}")
+      phone.shell("settings put system accelerometer_rotation ${autoRotate.toIntOrNull() ?: 0}")
+    }
+  }
+
+  /**
+   * The button lies wholly on screen, its words are not cut off, and it takes a tap across at
+   * least 48 by 48 dp, the size Android recommends.
+   */
+  private fun assertWholeAndRoomyToTap(node: SemanticsNodeInteraction, words: String) {
+    compose.waitForIdle()
+    val button = node.assertIsDisplayed().fetchSemanticsNode()
+    val bounds = button.boundsInWindow
+    val width = phone.device.displayWidth
+    val height = phone.device.displayHeight
+    assertTrue(
+      "“$words” at $bounds is not wholly on the $width × $height screen",
+      bounds.left >= 0f && bounds.top >= 0f && bounds.right <= width && bounds.bottom <= height,
+    )
+    val least = 48 * context.resources.displayMetrics.density - 1
+    val touch = button.touchBoundsInRoot
+    assertTrue("Only $touch of “$words” takes a tap", touch.width >= least && touch.height >= least)
+
+    val layouts = mutableListOf<TextLayoutResult>()
+    compose
+      .onNode(hasText(words), useUnmergedTree = true)
+      .fetchSemanticsNode()
+      .config[SemanticsActions.GetTextLayoutResult]
+      .action
+      ?.invoke(layouts)
+    assertTrue("No text layout for “$words”", layouts.isNotEmpty())
+    assertFalse("“$words” is cut off", layouts.any { it.hasVisualOverflow })
+  }
+
+  private fun button(words: String) = compose.onNode(hasText(words) and hasClickAction())
+
+  /** A button on the ringing screen, which has its own window. The rule finds it there too. */
+  private fun ringingButton(words: String) = button(words)
+
+  private fun has(text: String) =
+    compose.onAllNodes(hasText(text, substring = true)).fetchSemanticsNodes().isNotEmpty()
+
+  /** Whether the app is drawn dark, read from the middle of the screen. */
+  private fun isDark(): Boolean {
+    val screen = InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot()
+    return Color.luminance(screen.getPixel(screen.width / 2, screen.height / 2)) < 0.2f
+  }
+
+  private fun inHours(hours: Long): Instant =
+    Instant.now().plus(hours, ChronoUnit.HOURS).truncatedTo(ChronoUnit.MINUTES)
+
+  private fun haveAlarm(at: Instant, label: String): Alarm {
+    val result = alarms.save(at, label)
+    check(result is SaveResult.Saved) { "Could not add an alarm: $result" }
+    compose.waitForIdle()
+    return result.alarm
+  }
+
+  /** Requests alarms as an assistant, due together a few seconds from now. */
+  private fun ring(vararg labels: String) {
+    val at = Instant.now().plusSeconds(5)
+    labels.forEach {
+      val request =
+        Alarm(
+          id = UUID.randomUUID().toString(),
+          scheduledAt = at,
+          label = it,
+          requestId = UUID.randomUUID().toString(),
+          createdBy = "assistant",
+        )
+      checkNotNull(alarms.answer(request)) { "Could not request an alarm" }
+    }
+    phone.waitUntil("the alarm sound plays", 20_000) { phone.alarmSoundsPlaying() > 0 }
+    assertEquals(1, phone.alarmSoundsPlaying())
+  }
+
+  private companion object {
+    val LONG_LABELS =
+      arrayOf(
+        "Leave for the airport with both passports",
+        "Charge the phone before the drive",
+        "Take the boarding passes from the printer",
+      )
+  }
+}

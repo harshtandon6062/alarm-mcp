@@ -90,6 +90,8 @@ dependencies {
   debugImplementation(libs.androidx.compose.ui.tooling)
 
   androidTestImplementation(libs.androidx.compose.ui.test.junit4)
+  // Android's accessibility checks in Compose tests (#25).
+  androidTestImplementation(libs.androidx.compose.ui.test.junit4.accessibility)
   debugImplementation(libs.androidx.compose.ui.test.manifest)
   androidTestImplementation(libs.androidx.test.core)
   androidTestImplementation(libs.androidx.test.ext.junit)
