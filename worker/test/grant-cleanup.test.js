@@ -11,7 +11,7 @@ const {
   phone,
   share,
   rpc,
-  initialize,
+  ids,
   kept,
   skip,
   secret,
@@ -26,8 +26,7 @@ const CODE_LIFETIME = 5 * 60_000;
 const call = async (client, name, input) =>
   (await rpc(client.access_token, "tools/call", { name, arguments: input }))
     .structuredContent;
-const grantOf = async (client) =>
-  (await initialize(client.access_token))._meta.grant_id;
+const grantOf = async (client) => ids(client).grant_id;
 const approvals = (key, grant_ids) => phone(key, "approvals", { grant_ids });
 const states = async (key, grant_ids) => {
   const reply = await approvals(key, grant_ids);
@@ -62,7 +61,7 @@ const manual = {
 };
 
 test("an approval whose browser step never finishes expires and leaves nothing behind", async () => {
-  const request = await pending("270001");
+  const request = await pending();
   const { key, request_id } = request;
   assert.equal((await request.decide("allow")).status, 200);
   // The phone may register and share its list before the browser finishes.
@@ -95,10 +94,10 @@ test("an approval whose browser step never finishes expires and leaves nothing b
 
 test("disconnecting the last connected assistant drops the phone's list even after an unfinished approval", async () => {
   const key = secret();
-  const abandoned = await pending("270002", key);
+  const abandoned = await pending(key);
   assert.equal((await abandoned.decide("allow")).status, 200);
   // The person generates another code before returning to the first browser.
-  const working = await connect("270003", key);
+  const working = await connect(key);
   assert.equal((await abandoned.finish()).status, 400);
   assert.equal(
     (await phone(key, "register", { token: "device-270003" })).status,
@@ -125,7 +124,7 @@ test("disconnecting the last connected assistant drops the phone's list even aft
 });
 
 test("the phone hears whether each approval is connected, still waiting for the browser, or gone", async () => {
-  const request = await pending("270004");
+  const request = await pending();
   const { key, request_id } = request;
   const unknown = crypto.randomUUID();
   assert.deepEqual(await states(key, [request_id, unknown]), {
@@ -141,7 +140,7 @@ test("the phone hears whether each approval is connected, still waiting for the 
     [request_id]: "connected",
   });
 
-  const cancelled = await pending("270005");
+  const cancelled = await pending();
   assert.equal((await cancelled.decide("cancel")).status, 200);
   assert.deepEqual(await states(cancelled.key, [cancelled.request_id]), {
     [cancelled.request_id]: "ended",
@@ -153,8 +152,8 @@ test("the phone hears whether each approval is connected, still waiting for the 
 
 test("disconnecting one of two assistants removes its unsent request details at once and keeps the other's", async () => {
   const key = secret();
-  const leaving = await connect("270006", key);
-  const staying = await connect("270007", key);
+  const leaving = await connect(key);
+  const staying = await connect(key);
   assert.equal(
     (await share(staying, { version: 1, alarms: [manual] })).status,
     200,
