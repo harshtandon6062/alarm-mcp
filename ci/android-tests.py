@@ -92,6 +92,8 @@ SECONDS = {
     'devicetest.AssistantAlarmAccessTest': 14, 'devicetest.ExactAlarmAccessTest': 22,
     'devicetest.PermissionGuidanceTest': 22, 'devicetest.RestartRecoveryTest': 116,
     'pairing.ApprovalTest': 7, 'pairing.PairingScreenTest': 9, 'ringing.RingingTest': 28,
+    # From #104's single-class run 50599089051: passing cases took 4 to 6 s.
+    'access.AlarmVolumeWarningTest': 5,
 }
 SLOW = {'tenUnattendedMinutesStopTheGroupAndReportEachAlarmMissed': 625}
 UNMEASURED = 15

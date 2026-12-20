@@ -1,5 +1,9 @@
 <resources>
     <string name="missed_without_access">It didn’t ring because Android isn’t allowing Agent Alarm to set exact alarms. Allow them so your other alarms ring on time.</string>
+    <!-- Google Clock's own wording (#104). -->
+    <string name="alarm_volume_muted">Alarm volume muted</string>
+    <string name="unmute_alarm_volume">Unmute</string>
+    <string name="unmute_alarm_volume_description">Unmute alarm volume</string>
     <string name="alarms_blocked">Alarms won’t ring until Android allows Agent Alarm to set exact alarms.</string>
     <string name="edit_needs_exact_alarms">Your changes were not saved, and this alarm can’t ring. Android must allow Agent Alarm to set exact alarms.</string>
     <string name="exact_alarms_title">Let alarms ring on time?</string>
