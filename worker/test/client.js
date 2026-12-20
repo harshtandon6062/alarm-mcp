@@ -96,6 +96,10 @@ export async function stored(key) {
 export async function kept(key) {
   return (await send("/test/kept?installation=" + installation(key))).json();
 }
+/** Every pairing code the Worker still holds (test entry only, #109). */
+export async function heldCodes() {
+  return (await send("/test/codes")).json();
+}
 export async function dispose() {
   await server.dispose();
   rmSync(storage, { recursive: true, force: true });
