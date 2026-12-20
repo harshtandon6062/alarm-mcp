@@ -12,6 +12,7 @@ import {
   pending,
   connect,
   initialize,
+  ids,
   grantExpiry,
   clientRegistrationLifetime,
   secret,
@@ -75,8 +76,8 @@ test("refresh preserves the approved grant and ignores caller-selected installat
   const before = Math.floor(Date.now() / 1000);
   const first = await connect();
   const second = await connect();
-  const original = (await initialize(first.access_token))._meta;
-  const other = (await initialize(second.access_token))._meta;
+  const original = ids(first);
+  const other = ids(second);
   assert.ok(original?.installation_id && original?.grant_id);
   assert.notEqual(original.installation_id, other.installation_id);
   const expiry = await grantExpiry(original.installation_id);
@@ -100,13 +101,30 @@ test("refresh preserves the approved grant and ignores caller-selected installat
   assert.ok(
     renewed.refresh_token && renewed.access_token !== first.access_token,
   );
-  assert.deepEqual((await initialize(renewed.access_token))._meta, original);
   const extended = await grantExpiry(original.installation_id);
   assert.ok(extended > expiry, "refresh extends the stored grant lifetime");
   assert.ok(
     extended >= refreshing + ninetyDays &&
       extended <= Math.floor(Date.now() / 1000) + ninetyDays,
   );
+  // The renewed token still belongs to the first phone's grant: when that
+  // phone disconnects it, the token stops working and the other one does not.
+  const tools = (token) =>
+    send("/mcp", {
+      method: "POST",
+      headers: {
+        authorization: "Bearer " + token,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+    });
+  assert.equal((await tools(renewed.access_token)).status, 200);
+  const revoked = await phone(first.key, "revoke", {
+    grant_id: original.grant_id,
+  });
+  assert.equal(revoked.status, 200);
+  assert.equal((await tools(renewed.access_token)).status, 401);
+  assert.equal((await tools(second.access_token)).status, 200);
 });
 
 test("the phone receives a five-minute deadline", async () => {

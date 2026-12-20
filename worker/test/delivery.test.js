@@ -8,7 +8,7 @@ import {
   rpc,
   phone,
   secret,
-  initialize,
+  ids,
   dispose,
   restart,
   google,
@@ -54,7 +54,7 @@ test("Claude discovers set_alarm and an unanswered creation stays queued", async
   assert.deepEqual(commands, [
     {
       operation: "set_alarm",
-      grant_id: (await initialize(client.access_token))._meta.grant_id,
+      grant_id: ids(client).grant_id,
       request_id: result.request_id,
       alarm_id: result.alarm_id,
       sequence: 1,
@@ -363,7 +363,7 @@ test("unknown requests and requests from another grant or installation are indis
       name: "list_alarms",
       arguments: {
         request_id,
-        grant_id: (await initialize(owner.access_token))._meta.grant_id,
+        grant_id: ids(owner).grant_id,
       },
     });
     assert.equal(forged.structuredContent.code, "invalid_input");

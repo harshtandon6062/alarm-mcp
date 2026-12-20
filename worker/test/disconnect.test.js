@@ -5,7 +5,7 @@ import {
   dispose,
   callback,
   form,
-  initialize,
+  ids,
   pending,
   phone,
   resource,
@@ -31,8 +31,7 @@ const call = async (client, name, args) =>
 const set = (client, key, change) =>
   call(client, "set_alarm", input(key, change));
 const list = (client, args) => call(client, "list_alarms", args);
-const grantOf = async (client) =>
-  (await initialize(client.access_token))._meta.grant_id;
+const grantOf = async (client) => ids(client).grant_id;
 const revoke = (key, grant_id) => phone(key, "revoke", { grant_id });
 const fetched = async (key) =>
   (await (await phone(key, "fetch")).json()).commands;
@@ -67,7 +66,7 @@ async function twoAssistants() {
 
 test("disconnecting one assistant rejects its access and renewal at once", async () => {
   const { key, leaving, grant } = await twoAssistants();
-  const { installation_id } = (await initialize(leaving.access_token))._meta;
+  const { installation_id } = ids(leaving);
   assert.equal(await storedGrants(installation_id), 2);
   const revoked = await revoke(key, grant);
   assert.equal(revoked.status, 200);

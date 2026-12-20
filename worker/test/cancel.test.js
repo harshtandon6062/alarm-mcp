@@ -1,6 +1,6 @@
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { connect, rpc, phone, dispose, share, initialize } from "./client.js";
+import { connect, rpc, phone, dispose, share, ids } from "./client.js";
 
 after(dispose);
 
@@ -109,7 +109,7 @@ test("a cancellation the phone may have received stays queued with a warning unt
     warning: "The original alarm may still ring.",
     next_action: "none",
   });
-  const { grant_id } = (await initialize(client.access_token))._meta;
+  const { grant_id } = ids(client);
   const command = await cancellation(client);
   assert.deepEqual(command, {
     operation: "cancel_alarm",

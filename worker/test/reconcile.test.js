@@ -15,7 +15,7 @@ const {
   dispose,
   now,
   skip: skipClock,
-  initialize,
+  ids,
   form,
   resource,
   stored,
@@ -63,8 +63,7 @@ async function fetchCommands(client, count = 1) {
   }
   assert.fail("No command");
 }
-const grantOf = async (client) =>
-  (await initialize(client.access_token))._meta.grant_id;
+const grantOf = async (client) => ids(client).grant_id;
 // A UTC time some whole minutes ahead of the Worker's clock.
 function ahead(minutes) {
   const at = new Date(Math.ceil(now() / minute) * minute + minutes * minute);

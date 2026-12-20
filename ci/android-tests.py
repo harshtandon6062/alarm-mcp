@@ -95,11 +95,16 @@ SECONDS = {
     # From #104's single-class run 50599089051: passing cases took 4 to 6 s.
     'access.AlarmVolumeWarningTest': 5,
 }
-SLOW = {'tenUnattendedMinutesStopTheGroupAndReportEachAlarmMissed': 625}
+SLOW = {
+    'tenUnattendedMinutesStopTheGroupAndReportEachAlarmMissed': 625,
+    # Rings for ten real minutes too, with a restart in the middle (#119). Not yet measured.
+    'tenUnattendedMinutesCountFromTheFirstRingWhenTheAppRestartsMidRing': 625,
+}
 UNMEASURED = 15
-# Six phones: the ten-minute case runs alone and the other shards finish before it. Five stopped
-# being enough once #25's checks brought the estimate past four shards of ten minutes.
-SHARDS = 6
+# Seven phones: each ten-minute case runs alone and the other shards finish before them. Five stopped
+# being enough once #25's checks brought the estimate past four shards of ten minutes, and #119
+# added a second ten-minute case.
+SHARDS = 7
 
 
 def seconds(case):

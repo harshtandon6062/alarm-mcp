@@ -13,7 +13,7 @@ const {
   now,
   skip,
   skipToWake,
-  initialize,
+  ids,
   send,
 } = await import("./client.js");
 
@@ -396,7 +396,7 @@ test("a read returns at once when no push can reach the phone", async () => {
 test("a disconnected reader cannot see a refresh for the remaining assistant", async () => {
   const leaving = await stale("140018");
   const staying = await connect(leaving.key);
-  const { grant_id } = (await initialize(leaving.access_token))._meta;
+  const { grant_id } = ids(leaving);
   const reading = list(leaving);
   await waitForPush(1);
   assert.equal((await phone(leaving.key, "revoke", { grant_id })).status, 200);
@@ -503,7 +503,7 @@ for (const [action, pairBeforeRelease] of [
   test(`an old phone ${action} finishing ${when} cannot restore cleared data`, async () => {
     const client = await connect();
     const { key } = client;
-    const { grant_id } = (await initialize(client.access_token))._meta;
+    const { grant_id } = ids(client);
     const { as_of } = await fetched(client);
     const data =
       action === "sync"

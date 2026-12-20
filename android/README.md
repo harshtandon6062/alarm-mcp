@@ -109,6 +109,8 @@ A new phone chooses its default alarm, ringtone and notification sounds only aft
 
 When an alarm stops, the app ends the vibration before it releases the sound (#38). After ten minutes of ringing, releasing the sound once took 128 ms on the hosted emulator, and in that gap the phone vibrated with no sound. That is why `RingingTest` twice found vibration after the ten-minute stop.
 
+The ten unattended minutes count from when the alarm first started ringing, even if Android stops and restarts the app while it rings (#119). The app keeps each ringing alarm's start on the clock that counts from the phone's start, which changing the time does not move, and forgets it when the alarm stops ringing. `devicetest.RestartWhileRingingTest` ends the app's process three minutes into a ring and checks that the alarm still stops, and is reported missed, ten minutes after its first ring. It waits ten real minutes and has a phone of its own in a full run.
+
 | Behaviour | Result |
 | --- | --- |
 | Show every label on one screen with one sound, and dismiss all without unlocking | Pass |

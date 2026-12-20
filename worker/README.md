@@ -8,7 +8,7 @@ npm test
 npm run test:expiry
 ```
 
-The last command includes a five-minute wall-clock check for unused, pending and approved codes. The tests use local workerd, SQLite and KV. They do not contact Claude. The MCP endpoint supports initialization, set_alarm, list_alarms for current alarms and request lookup, update_alarm and cancel_alarm. The delivery tests use an ephemeral signing key and intercept both Google OAuth and FCM locally.
+The last command includes a five-minute wall-clock check for unused, pending and approved codes. The tests use local workerd, SQLite and KV. They do not contact Claude. The MCP endpoint supports initialization (protocol versions 2025-03-26, 2025-06-18 and 2025-11-25; an unsupported request gets 2025-11-25), ping, set_alarm, list_alarms for current alarms and request lookup, update_alarm and cancel_alarm. The delivery tests use an ephemeral signing key and intercept both Google OAuth and FCM locally.
 
 ## Phone smoke test
 
@@ -20,7 +20,7 @@ kotlinc ../android/app/src/main/java/com/harshtandon/alarmmcp/pairing/PairingCli
 kotlin -classpath "/tmp/alarm-pairing-test.jar:$JSON_JAR" com.harshtandon.alarmmcp.pairing.PhoneKt
 ```
 
-The smoke test creates a temporary installation, submits a generated code, reopens the phone client, approves Claude and reads the local redirect without following it. It exchanges the authorization code locally and checks that MCP initialization returns the same installation and grant after token renewal. It never prints credentials.
+The smoke test creates a temporary installation, submits a generated code, reopens the phone client, approves Claude and reads the local redirect without following it. It exchanges the authorization code locally, checks that MCP initialization works before and after token renewal without naming the installation or grant, and checks that disconnecting the grant on the phone stops the renewed token. It never prints credentials.
 
 ## Integration with #2
 
@@ -42,7 +42,7 @@ Use the same origin for the Worker’s `ORIGIN` binding. The committed Wrangler 
 - The Worker picks six random decimal digits when the phone asks for a code, so `/phone/start` reveals nothing about codes other phones hold and the only way to guess one is through entry, which counts failures (#109). A SQLite Durable Object reserves the code for five minutes and claims it atomically. Regeneration frees the earlier code and invalidates any request made with it. Five incorrect suffix guesses for the same three-digit prefix lock matching waiting codes until regeneration or expiry. This can also affect another waiting phone with the same prefix. Code generation, authorization and entry each have a limit of 25 attempts per source per minute.
 - The browser uses dynamic client registration, S256 PKCE and the [Claude connector callback](https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp). The phone checks for a pending request on demand. Allow authorizes one browser completion. Cancel denies it. The browser must return to Claude to complete OAuth.
 - The initial refresh lifetime is 90 days. Each successful refresh starts a new 90-day window. Ordinary tool calls with an existing access token leave it unchanged. This is a configurable default for the owner to revisit. Set `refreshTokenTTL` and `refreshTokenIdleTTL` together in `src/index.js`. Client registrations last twice that long (180 days) because the provider renews them on token exchange only in their second half. That leaves a full idle window before renewal becomes necessary.
-- OAuth records live in Workers KV. MCP handlers receive verified `ctx.props.installation_id` and `ctx.props.grant_id`. Use these for authorization on every tool call. Identifiers in initialization metadata are opaque and carry no authority. The pairing code never authenticates a phone or MCP request.
+- OAuth records live in Workers KV. MCP handlers receive verified `ctx.props.installation_id` and `ctx.props.grant_id`. Use these for authorization on every tool call. Initialization does not return them, because assistants do not need them (#112). The pairing code never authenticates a phone or MCP request.
 
 ## Remote scheduling
 
@@ -52,7 +52,7 @@ The Worker stores one request per grant and key in the installation's SQLite Dur
 
 ### Live configuration
 
-Use the same Firebase project for the Android registration and the sender. Enable the [FCM HTTP v1 API](https://firebase.google.com/docs/cloud-messaging/send/v1-api) and authorize a service account to send messages. Supply the service account JSON as a Worker secret named `FCM_SERVICE_ACCOUNT` outside the repository. The sender reads `project_id`, `client_email` and the PKCS#8 `private_key`. It never sends these credentials to the app. Without this secret or a registered device token, requests remain available for authenticated fetch.
+Use the same Firebase project for the Android registration and the sender. Enable the [FCM HTTP v1 API](https://firebase.google.com/docs/cloud-messaging/send/v1-api) and authorize a service account to send messages. Supply the service account JSON as a Worker secret named `FCM_SERVICE_ACCOUNT` outside the repository. The sender reads `project_id`, `client_email` and the PKCS#8 `private_key`. It never sends these credentials to the app. Each Worker isolate keeps Google's access token in memory and reuses it until five minutes before it expires, so wake-ups do not sign in again each time (#113). The token is never stored or logged. Signing in and sending each have their own time limit, 5 and 8 seconds. Without this secret or a registered device token, requests remain available for authenticated fetch.
 
 Configure both SQLite bindings, OAuth KV and an HTTPS origin before using a hosted connector. The local Android driver runs separately from Wrangler and must only bind to loopback.
 

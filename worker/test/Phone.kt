@@ -76,17 +76,22 @@ fun main() {
       "/token", "client_id=$id&grant_type=refresh_token&refresh_token=" +
         encode(token.getString("refresh_token"))
     ).json()
-    fun initialize(credentials: JSONObject): JSONObject = request(
+    fun initialize(credentials: JSONObject): HttpURLConnection = request(
       "/mcp",
       """{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"local","version":"1"}}}""",
       "application/json",
       credentials.getString("access_token")
-    ).json().getJSONObject("result").getJSONObject("_meta")
-    val first = initialize(token)
-    val next = initialize(renewed)
-    check(first.getString("installation_id") == next.getString("installation_id"))
-    check(first.getString("grant_id") == next.getString("grant_id"))
-    println("Phone approval, MCP initialization and renewal passed")
+    )
+    for (credentials in listOf(token, renewed)) {
+      val result = initialize(credentials).json().getJSONObject("result")
+      check(result.getJSONObject("serverInfo").getString("name") == "Agent Alarm")
+      // Assistants are not told the phone's identifiers (#112).
+      check(!result.has("_meta"))
+    }
+    // The renewed token still belongs to the grant this phone allowed.
+    check(reopened.disconnect(pending.requestId))
+    check(initialize(renewed).responseCode == 401)
+    println("Phone approval, MCP initialization, renewal and disconnection passed")
   } finally {
     directory.deleteRecursively()
   }
