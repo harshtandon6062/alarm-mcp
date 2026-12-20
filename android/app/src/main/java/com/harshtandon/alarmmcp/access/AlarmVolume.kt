@@ -1,7 +1,13 @@
 package com.harshtandon.alarmmcp.access
 
+import android.content.ActivityNotFoundException
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.media.AudioManager
+import android.provider.Settings
+import androidx.core.content.ContextCompat
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -42,9 +48,45 @@ class AlarmVolume(@Volatile internal var stream: AlarmStream) {
   private val state = MutableStateFlow(false)
   val muted: StateFlow<Boolean> = state.asStateFlow()
 
-  /** Reads the alarm volume again. */
-  fun refresh() {}
+  /** Reads the alarm volume again. Reading it never stops the app. */
+  fun refresh() {
+    state.value = runCatching { stream.isMuted || stream.volume <= 0 }.getOrDefault(false)
+  }
 
-  /** False when Android refused the change. */
-  fun unmute(): Boolean = false
+  /**
+   * Sets the alarm volume to 11/16 of its range, the level Android starts with and Google Clock
+   * restores. False when Android refused the change, for example under Do Not Disturb.
+   */
+  fun unmute(): Boolean {
+    val done =
+      runCatching { stream.unmuteTo(Math.round(stream.maxVolume * 11f / 16f)) }.isSuccess
+    refresh()
+    return done
+  }
+}
+
+private val VOLUME_CHANGES =
+  IntentFilter().apply {
+    // Android announces every volume and mute change to apps that are running.
+    addAction("android.media.VOLUME_CHANGED_ACTION")
+    addAction("android.media.STREAM_MUTE_CHANGED_ACTION")
+  }
+
+/** Reads the alarm volume now and whenever Android changes it, until the receiver is removed. */
+internal fun Context.watchAlarmVolume(volume: AlarmVolume): BroadcastReceiver {
+  val receiver =
+    object : BroadcastReceiver() {
+      override fun onReceive(context: Context, intent: Intent) = volume.refresh()
+    }
+  ContextCompat.registerReceiver(this, receiver, VOLUME_CHANGES, ContextCompat.RECEIVER_NOT_EXPORTED)
+  volume.refresh()
+  return receiver
+}
+
+internal fun Context.openSoundSettings() {
+  try {
+    startActivity(Intent(Settings.ACTION_SOUND_SETTINGS))
+  } catch (_: ActivityNotFoundException) {
+    // No Sound settings on this phone. The banner stays.
+  }
 }

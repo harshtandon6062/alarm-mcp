@@ -29,7 +29,10 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.harshtandon.alarmmcp.access.AccessGuide
 import com.harshtandon.alarmmcp.access.BlockedBanner
+import com.harshtandon.alarmmcp.access.MutedVolumeBanner
 import com.harshtandon.alarmmcp.access.openExactAlarmSettings
+import com.harshtandon.alarmmcp.access.openSoundSettings
+import com.harshtandon.alarmmcp.access.watchAlarmVolume
 import com.harshtandon.alarmmcp.alarm.Alarm
 import com.harshtandon.alarmmcp.alarm.SaveResult
 import com.harshtandon.alarmmcp.delivery.fetchCommands
@@ -60,6 +63,7 @@ class MainActivity : ComponentActivity() {
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
     val alarms = (application as AgentAlarmApplication).alarms
+    val alarmVolume = (application as AgentAlarmApplication).alarmVolume
     showRingingScreenWhileAlarmRings()
     val appearances = AppearanceSetting(this)
     setContent {
@@ -101,6 +105,12 @@ class MainActivity : ComponentActivity() {
           alarms.delete(id)
         }
         val exactAlarmsAllowed by alarms.canScheduleExactAlarms.collectOnMainThread()
+        val alarmVolumeMuted by alarmVolume.muted.collectOnMainThread()
+        // Read again when the app returns and whenever Android changes the volume meanwhile.
+        LifecycleResumeEffect(Unit) {
+          val receiver = watchAlarmVolume(alarmVolume)
+          onPauseOrDispose { unregisterReceiver(receiver) }
+        }
         val clock by rememberPhoneClock()
         LaunchedEffect(clock) {
           alarms.skipPassed()
@@ -240,7 +250,11 @@ class MainActivity : ComponentActivity() {
           banner = {
             // With nothing to ring and no assistant to schedule anything, nothing is blocked yet.
             val needed = paired || current.any { it.enabled && it.nextRing.isAfter(clock.now) }
+            // One problem at a time, the one that stops alarms ringing at all first.
             if (needed && !exactAlarmsAllowed) BlockedBanner { openExactAlarmSettings() }
+            else if (needed && alarmVolumeMuted) {
+              MutedVolumeBanner { if (!alarmVolume.unmute()) openSoundSettings() }
+            }
           },
           recent = recent,
           onReuseAlarm = {

@@ -762,3 +762,25 @@ The phone changes nothing here. Disconnecting the last assistant leaves its alar
 | Check | Where |
 | --- | --- |
 | End to end with the local Worker: Claude sets an alarm and Recent holds a dismissed one; Claude asks for a second alarm and the person disconnects before it reaches the phone; the phone's alarms and Recent are unchanged; after pairing again Claude sees no list until the phone sends one, then sees only the phone's alarms; the second alarm is never set | `DeliveryTest#afterTheLastAssistantGoesLocalAlarmsStayAndPairingAgainSharesOnlyAFreshList` |
+
+## Muted alarm volume (#104)
+
+As Google Clock (AOSP DeskClock) does, the list shows "Alarm volume muted" with Unmute while
+something could ring and Android's alarm volume is zero or muted. Unmute sets the alarm volume to
+11/16 of its range and shows Android's volume slider, only when tapped. The banner re-checks when
+the app resumes and on Android's volume-change broadcast. Android 9 and later keep the emulator's
+alarm volume at 1 or above, so `access.AlarmVolumeWarningTest` swaps in a stand-in alarm stream;
+Android's real volume-change broadcast and its real lowest volume are still used.
+
+| Behaviour | Test method |
+| --- | --- |
+| Warn about a muted volume only once something could ring, and leave the volume alone | `AlarmVolumeWarningTest#aMutedAlarmVolumeIsShownOnceAnAlarmCouldRingAndOpeningTheAppLeavesItAlone` |
+| Unmute raises the volume to 5 of 7 only when tapped, and the banner clears | `AlarmVolumeWarningTest#unmuteRaisesTheVolumeOnlyWhenTappedAndTheBannerClears` |
+| Follow volume changes while open and on return | `AlarmVolumeWarningTest#theBannerFollowsVolumeChangesMadeWhileTheAppIsOpenAndWhenItReturns` |
+| Readable warning and a 48 dp Unmute at the largest text | `AlarmVolumeWarningTest#atTheLargestTextTheWarningAndUnmuteStayReadable` |
+| No warning at Android's lowest real alarm volume | `AlarmVolumeWarningTest#theLowestRealAlarmVolumeShowsNoWarningAndIsLeftAlone` |
+
+Not covered on the emulator: a real zero alarm volume, and Unmute falling back to Sound settings
+when Android refuses. Release-candidate phone check: with an alarm set, lower the alarm volume to
+zero, open the app and see "Alarm volume muted"; tap Unmute and see Android's volume slider at about
+two thirds with the banner gone; then let an alarm ring audibly.
