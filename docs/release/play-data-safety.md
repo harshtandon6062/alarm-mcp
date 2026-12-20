@@ -39,7 +39,7 @@ One judgement call for Harsh: an assistant may fill `external_source`, `external
 
 - **On the phone.** Uninstalling deletes all app data. Backups are off (`allowBackup="false"`).
 - **On the server.** Disconnecting the last assistant deletes the alarm list, the push token and request details, and keeps only minimal records that stop old requests being replayed. Those records end with the normal seven-day retention.
-- **Gap.** If the phone is lost, reset or uninstalled while an assistant is still paired, nothing tells the Worker, so the last alarm list stays on the server. Nobody can find it by person either: the Worker knows installations only by a hashed random key. Revoking the connector in Claude does not reach the Worker. This needs a fix before release, for example deleting an installation's list once none of its grants can renew (90 days after last use), and the privacy policy and this form should then state that limit. Filed as #95 for triage.
+- **Gap.** If the phone is lost, reset or uninstalled while an assistant is still paired, nothing tells the Worker, so the last alarm list stays on the server. Nobody can find it by person either: the Worker knows installations only by a hashed random key. Revoking the connector in Claude does not reach the Worker. This needs a fix before release. Harsh decided the limit on 20 December: the Worker deletes an installation's data 90 days after the phone's last authenticated contact, and assistant activity alone does not extend it ([ADR 0011](../adr/0011-server-capacity-and-retention.md)). Not built yet (#95). The privacy policy and this form state the limit once it is built.
 
 ### Account deletion requirement
 

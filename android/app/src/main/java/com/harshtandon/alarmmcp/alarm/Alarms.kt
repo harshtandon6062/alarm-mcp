@@ -146,7 +146,8 @@ class Alarms internal constructor(
     for (alarm in contents.registering) {
       if (!alarm.scheduledAt.isAfter(now())) continue
       try {
-        if (alarm.requestId != null) answer(alarm) else schedule(alarm)
+        if (alarm.requestId != null) answer(alarm, alarm.answerBy ?: alarm.scheduledAt)
+        else schedule(alarm)
       } catch (failure: Exception) {
         // One interrupted registration must not prevent opening the list or ringing another alarm.
         logRegistrationFailure(failure)
@@ -157,13 +158,15 @@ class Alarms internal constructor(
   /** Replacing the same Android alarm is safe whether or not Android took it before the stop. */
   private fun rescheduleInterrupted() {
     if (rescheduling.isEmpty()) return
+    val failed = mutableSetOf<String>()
     for (alarm in state.value) {
       if (alarm.id in rescheduling && alarm.enabled && alarm.nextRing.isAfter(now())) {
-        // A failure leaves the alarm for the next exact alarm access refresh.
-        reschedule(alarm)
+        // A failure keeps the mark, so the next start tries again, and leaves the alarm for the next
+        // exact alarm access refresh too (#131).
+        if (!reschedule(alarm)) failed += alarm.id
       }
     }
-    rescheduling.clear()
+    rescheduling.retainAll(failed)
     update(state.value)
   }
 
@@ -205,6 +208,17 @@ class Alarms internal constructor(
         return missed + withoutAccess(ringing)
       } catch (failure: Exception) {
         // Keep this alarm for a later refresh and let the rest ring.
+        logRegistrationFailure(failure)
+      }
+    }
+    // An alarm Android may have lost, but too recent to tell from a ring in flight, gets one more
+    // silent check just after that, so it is reported even if the app is not opened (#130).
+    for (alarm in state.value) {
+      if (!alarm.enabled || alarm.id !in restore || alarm.id in ringing) continue
+      if (alarm.nextRing.isAfter(now()) || !alarm.nextRing.isAfter(now().minus(IN_FLIGHT))) continue
+      try {
+        scheduler.scheduleFollowUpCheck(alarm, alarm.nextRing.plus(IN_FLIGHT).plus(FOLLOW_UP_MARGIN))
+      } catch (failure: Exception) {
         logRegistrationFailure(failure)
       }
     }
@@ -324,8 +338,11 @@ class Alarms internal constructor(
       return Receipt(requestId, request.id, appliedAt = null, refusal = Receipt.Refusal.AssistantLimit)
         .also { keep(listOf(it)) }
     }
+    // Saved with the registration, so a restart keeps the deadline (#127).
+    val registration =
+      if (deadline.isBefore(request.scheduledAt)) request.copy(answerBy = deadline) else request
     val receipt =
-      when (val result = schedule(request)) {
+      when (val result = schedule(registration)) {
         is SaveResult.Saved -> Receipt(requestId, request.id, result.alarm.appliedAt)
         SaveResult.ExactAlarmAccessRequired -> Receipt(requestId, request.id, appliedAt = null)
         SaveResult.TooManyAlarms ->
@@ -622,7 +639,7 @@ class Alarms internal constructor(
   }
 
   private fun registered(alarm: Alarm) {
-    update(state.value + alarm, registering.values.filterNot { it.id == alarm.id })
+    update(state.value + alarm.copy(answerBy = null), registering.values.filterNot { it.id == alarm.id })
     registering.remove(alarm.id)
   }
 
@@ -637,7 +654,7 @@ class Alarms internal constructor(
       skipPassed()
       return null
     }
-    val interrupted = registering[id] ?: return null
+    val interrupted = registering[id]?.copy(answerBy = null) ?: return null
     registered(interrupted)
     receiptFor(interrupted)?.let { keep(listOf(it)) }
     return interrupted
@@ -950,6 +967,9 @@ class Alarms internal constructor(
 
     /** How long Android may take to deliver a ring that is due. Overdue beyond this, it was lost. */
     val IN_FLIGHT: Duration = Duration.ofMinutes(1)
+
+    /** How long after [IN_FLIGHT] a follow-up check comes, so it is clearly past it. */
+    private val FOLLOW_UP_MARGIN: Duration = Duration.ofSeconds(5)
   }
 }
 

@@ -10,6 +10,7 @@ import androidx.core.net.toUri
 import com.harshtandon.alarmmcp.MainActivity
 import com.harshtandon.alarmmcp.ringing.AlarmReceiver
 import com.harshtandon.alarmmcp.ringing.DueCheckReceiver
+import java.time.Instant
 
 internal interface AlarmScheduler {
   fun canScheduleExactAlarms(): Boolean
@@ -25,6 +26,12 @@ internal interface AlarmScheduler {
    * waiting silently.
    */
   fun scheduleDueCheck(alarm: Alarm) {}
+
+  /**
+   * One more silent check at [at], for an alarm whose ring Android may have lost while exact alarm
+   * access was off but that was too recent to report when access came back (#130).
+   */
+  fun scheduleFollowUpCheck(alarm: Alarm, at: Instant) {}
 
   fun cancel(id: String)
 }
@@ -55,18 +62,23 @@ internal class AndroidAlarmScheduler(private val context: Context) : AlarmSchedu
     }
   }
 
-  override fun scheduleDueCheck(alarm: Alarm) {
+  override fun scheduleDueCheck(alarm: Alarm) = checkAt(alarm, alarm.nextRing)
+
+  /** Moves the alarm's own checks later, which is all a follow-up needs (#130). */
+  override fun scheduleFollowUpCheck(alarm: Alarm, at: Instant) = checkAt(alarm, at)
+
+  private fun checkAt(alarm: Alarm, at: Instant) {
     // Both wake the phone. The window check comes within ten minutes, but Doze holds it back, so a
     // second check that Android runs in Doze comes within an hour of the alarm's time (#100).
     alarmManager.setWindow(
       AlarmManager.RTC_WAKEUP,
-      alarm.nextRing.toEpochMilli(),
+      at.toEpochMilli(),
       SKIP_WINDOW_MILLIS,
       dueCheckIntent(alarm.id),
     )
     alarmManager.setAndAllowWhileIdle(
       AlarmManager.RTC_WAKEUP,
-      alarm.nextRing.toEpochMilli(),
+      at.toEpochMilli(),
       dozeCheckIntent(alarm.id),
     )
   }
