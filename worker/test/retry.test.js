@@ -277,6 +277,9 @@ test("a new request wakes the phone at once and restarts the intervals", async (
   request(client, start + 24 * 60 * minute);
   await waitForPush(1);
   await runUntil(client, start + 20 * minute);
+  // runUntil returns once the clock reaches the 1410 s wake-up, which may not
+  // have reached Google yet. Moving the clock on first would record it later.
+  await waitForPush(6);
   await skip(client.key, start + 30 * minute - now());
   request(client, start + 24 * 60 * minute, "k2");
   await waitForPush(7);

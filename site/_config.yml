@@ -1,0 +1,18 @@
+# Agent Alarm public site (#27). Source only: GitHub Pages is not enabled and
+# nothing here is published until Harsh approves it.
+title: Agent Alarm
+description: An Android alarm clock that Claude can set real, audible alarms on.
+lang: en
+baseurl: /alarm-mcp
+markdown: kramdown
+kramdown:
+  input: GFM
+exclude: [README.md]
+
+# Leave empty until the support address is confirmed. While empty, pages say a
+# contact address is coming, and the publish workflow refuses to run.
+contact_email: ""
+# Public bug reports.
+issues_url: https://github.com/harshtandon6062/alarm-mcp/issues/new
+# Fill in when published.
+effective_date: ""

@@ -39,6 +39,10 @@ android {
     release {
       // Pass -PworkerOrigin=https://… once a Worker is hosted. Pairing stays hidden without it.
       val workerOrigin = providers.gradleProperty("workerOrigin").getOrElse("")
+      // Release traffic carries pairing codes and tokens, so only HTTPS, and only an origin (#27).
+      require(workerOrigin.isEmpty() || Regex("https://[A-Za-z0-9.-]+(:[0-9]+)?").matches(workerOrigin)) {
+        "workerOrigin must be an https origin without a path or trailing slash"
+      }
       buildConfigField("String", "WORKER_ORIGIN", "\"$workerOrigin\"")
       isMinifyEnabled = false
     }
