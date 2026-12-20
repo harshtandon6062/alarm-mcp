@@ -118,6 +118,12 @@ export async function kept(key) {
 export async function heldCodes() {
   return (await send("/test/codes")).json();
 }
+/** Runs one housekeeping pass: rows read and helper rows left (test entry only). */
+export async function housekeeping(key) {
+  return (
+    await send("/test/housekeeping?installation=" + installation(key))
+  ).json();
+}
 export async function dispose() {
   await server.dispose();
   rmSync(storage, { recursive: true, force: true });
