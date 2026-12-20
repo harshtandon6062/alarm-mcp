@@ -4,6 +4,7 @@ These documents prepare Agent Alarm for a Google Play release and, after it, a C
 
 | Document | What it covers |
 | --- | --- |
+| [Reusing the 16 December Worker](production-worker.md) | Configuration and security review of the hosted Worker, and what Harsh provides or approves before deploying |
 | [Signing and manual Play upload](signing-and-upload.md) | Upload key, Play App Signing, release build, closed test, production access |
 | [Play listing, permissions and Data safety](play-data-safety.md) | Data safety answers, permission declarations, account deletion answer, content questions |
 | [Reviewer access and pairing](reviewer-access.md) | Steps for Google Play reviewers and Claude directory reviewers, testers' instructions |
@@ -13,7 +14,7 @@ These documents prepare Agent Alarm for a Google Play release and, after it, a C
 
 1. Integrate and verify the feature-complete release candidate (#25, #26 and the #28 reviews).
 2. Physical-phone checks and a live connection check with Harsh on the candidate. These stay mandatory before any release.
-3. Harsh deploys the hosted Worker and Firebase configuration ([Worker hosted deployment](../../worker/README.md#hosted-deployment)).
+3. Harsh updates the 16 December hosted Worker to the release commit, after the [review](production-worker.md) and his approval ([Worker hosted deployment](../../worker/README.md#hosted-deployment)).
 4. Harsh publishes the public pages and sets their addresses in the release build.
 5. Harsh signs and uploads the release to a Play closed test, runs it for 14 days with at least 12 testers, then applies for production access.
 6. After Google Play approval, Harsh submits the connector to the Claude directory.
@@ -29,7 +30,7 @@ These documents prepare Agent Alarm for a Google Play release and, after it, a C
 | Blocker | Who can clear it | Effect |
 | --- | --- | --- |
 | No Play Console developer account yet, or one created after 13 November 2023 | Harsh (one-time fee) | Production stays locked until a closed test with 12 testers opted in for 14 days in a row, then Google approves production access |
-| No hosted Worker origin, Firebase project or FCM service account | Harsh | A release build hides Connect assistant without `-PworkerOrigin`, so reviewers and testers cannot pair |
+| The 16 December Worker runs old code and its live settings are not in the repository | Harsh: the items in [production Worker](production-worker.md#before-deploying-what-harsh-provides-or-approves) | Until it is updated, testers and reviewers cannot use update and cancel, and a release build cannot pair without `-PworkerOrigin` |
 | Public pages not published | Harsh | Play and the Claude directory both need a privacy policy address; the in-app links stay hidden |
 | Claude directory reviewers need an Android phone with the app | Harsh, then Anthropic | The directory asks for test credentials for a fully populated account. Agent Alarm has no accounts: a reviewer pairs a phone. See [reviewer access](reviewer-access.md#claude-directory-reviewers) |
 | Server data has no deletion path after the phone is lost | #95, then Harsh decides the limit | See [Data safety](play-data-safety.md#deleting-data) |
