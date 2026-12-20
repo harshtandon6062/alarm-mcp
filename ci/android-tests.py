@@ -95,8 +95,9 @@ SECONDS = {
 }
 SLOW = {'tenUnattendedMinutesStopTheGroupAndReportEachAlarmMissed': 625}
 UNMEASURED = 15
-# Five phones: the ten-minute case runs alone and the other shards finish before it.
-SHARDS = 5
+# Six phones: the ten-minute case runs alone and the other shards finish before it. Five stopped
+# being enough once #25's checks brought the estimate past four shards of ten minutes.
+SHARDS = 6
 
 
 def seconds(case):

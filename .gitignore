@@ -4,3 +4,4 @@
 keystore.properties
 wrangler.live.jsonc
 *service-account*.json
+__pycache__/
