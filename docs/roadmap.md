@@ -10,8 +10,8 @@ No new scope. Finish the approved work, then build the candidate:
 
 - Group F: third-review fixes #133 to #136 and #141, docs #148 and Worker housekeeping #150 are integrated.
 - The capacity policy #146 (#128, ADR 0010) is integrated.
-- **Abandoned installation data (#95).** Harsh moved it into this candidate on 20 December: the Worker deletes an installation's data 90 days after the phone's last authenticated contact; assistant activity alone does not extend it; safe reconnection; no expired command revived; alarms already on the phone untouched (ADR 0011). Built on `cloud/95-abandoned-installations`, waiting for integration.
-- One full run on the result, then the release candidate.
+- **Abandoned installation data (#95).** Harsh moved it into this candidate on 20 December: the Worker deletes an installation's data 90 days after the phone's last authenticated contact; assistant activity alone does not extend it; safe reconnection; no expired command revived; alarms already on the phone untouched (ADR 0011). Integrated in release candidate 1 (e5765ad).
+- One full run on the result, then the release candidate: done, release candidate 1 is e5765ad (250 of 250).
 - Redeploying staging for the candidate's phone test (the app needs the Worker's `/phone/time`), only with Harsh's yes.
 - The physical phone checklist on the candidate, which Harsh receives when the candidate is ready. It is mandatory before release.
 - Example calendar workflows for assistants, as documentation only, with compatibility unverified until tested: [calendar workflows](calendar-workflows.md). No calendar permissions or calendar code.

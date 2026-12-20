@@ -8,6 +8,7 @@ These documents prepare Agent Alarm for a Google Play release and, after it, a C
 | [Signing and manual Play upload](signing-and-upload.md) | Upload key, Play App Signing, release build, closed test, production access |
 | [Play listing, permissions and Data safety](play-data-safety.md) | Data safety answers, permission declarations, account deletion answer, content questions |
 | [Reviewer access and pairing](reviewer-access.md) | Steps for Google Play reviewers and Claude directory reviewers, testers' instructions |
+| [Release candidate 1 phone checklist](rc1-phone-checklist.md) | Physical checks on e5765ad and the steps before them that need Harsh's yes |
 | [Public site](../../site/) | Homepage, privacy policy, terms, help and a private reporting page for GitHub Pages, as source only |
 
 ## Release order
@@ -30,7 +31,7 @@ Decided by Harsh on 20 December:
 Still open:
 
 - **Production Worker address and FCM key.** See [Testing and production Workers](workers.md#decisions-for-harsh-before-release).
-- **Lost-phone retention limit** (#95): 90 days after the phone's last authenticated contact (Harsh, 20 December, ADR 0011), built for the current candidate and waiting for integration. The privacy policy draft states it.
+- **Lost-phone retention limit** (#95): 90 days after the phone's last authenticated contact (Harsh, 20 December, ADR 0011), built and integrated in release candidate 1 (e5765ad). The privacy policy draft states it.
 - **Hosting providers named in the privacy policy** (Cloudflare and Google Firebase). Check them against the production setup before publishing.
 
 ## External blockers
