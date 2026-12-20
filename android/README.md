@@ -11,7 +11,7 @@ The instrumented tests use a Google Play API 36 emulator. They change exact alar
 
 Tests that withdraw exact alarm access live in `devicetest`, outside the app's process, because Android kills the app when access is withdrawn.
 
-Debug builds pair with the [local Worker](../worker/README.md) at `http://127.0.0.1:8787` after `adb reverse tcp:8787 tcp:8787`. Release builds take `-PworkerOrigin=https://…` and hide Connect assistant without it.
+Debug builds pair with the [local Worker](../worker/README.md) at `http://127.0.0.1:8787` after `adb reverse tcp:8787 tcp:8787`. Release builds need `-PworkerOrigin=https://…`, the four page addresses and the release `firebase.xml`, and stop before compiling without them, unless `-PallowMissingReleaseValues=true` marks a local test build (#118, see [signing and upload](../docs/release/signing-and-upload.md#release-build)).
 
 ## Checking permissions and pairing (#22)
 
