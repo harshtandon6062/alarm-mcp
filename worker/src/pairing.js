@@ -125,18 +125,33 @@ export class Pairing extends DurableObject {
       id,
     ).rowsWritten;
   }
+  // When the browser step must finish by, or null if this request can't be allowed.
   allow(installation, id) {
     this.cleanup();
-    return this.sql.exec(
-      "UPDATE phones SET status='approved' WHERE installation=? AND request_id=? AND status IN ('pending','approved')",
+    const [row] = this.sql.exec(
+      "UPDATE phones SET status='approved' WHERE installation=? AND request_id=? AND status IN ('pending','approved') RETURNING expires",
       installation,
       id,
-    ).rowsWritten;
+    );
+    return row?.expires ?? null;
+  }
+  // Whether the browser can still finish this request on this phone (#110).
+  open(installation, id) {
+    this.cleanup();
+    return (
+      this.sql
+        .exec(
+          "SELECT 1 FROM phones WHERE installation=? AND request_id=? AND status IN ('pending','approved')",
+          installation,
+          id,
+        )
+        .toArray().length > 0
+    );
   }
   finish(flow) {
     this.cleanup();
     const [row] = this.sql.exec(
-      "SELECT installation,request_id,status,auth FROM phones JOIN flows ON phones.flow=flows.id WHERE flow=?",
+      "SELECT installation,request_id,status,auth,phones.expires AS expires FROM phones JOIN flows ON phones.flow=flows.id WHERE flow=?",
       flow,
     );
     if (row?.status === "approved")

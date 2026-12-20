@@ -113,13 +113,22 @@ The phone posts `{"grant_id":"…"}` to `/phone/revoke` with its installation ke
 
 - From then on that grant's MCP calls get 401 with `Bearer error="invalid_token"`, and a refresh or a late code exchange gets `invalid_grant`. The Durable Object checks this on every call, so it holds before the stored OAuth grant and its tokens are removed in the background.
 - Its requests and cancellations still waiting for the phone are never fetched or woken for again. Their rows stay, so a receipt the phone saved before it disconnected is still received. A change the phone already applied stays in place.
+- What that assistant wrote goes at once, even while other assistants stay paired (#117): its requests lose their details (label, references, offset and metadata), idempotency keys and input digests. An update keeps only its new time, if it had one, in case the phone already applied it.
 - Other grants, their work and the phone's alarms are untouched. When the last grant goes, the phone's `/phone/fetch` gets 401 as it did before pairing.
 - An Allow that is revoked before the browser finishes never becomes a grant: `/finish` returns 400. Pairing again makes a new grant with a new ID, so discarded work never resumes.
 - New grants record `grant_id` in their OAuth metadata so the stored grant can be found. Grants made before this change carry no such ID. Their stored records go when the assistant next tries to renew, or when they expire, and the checks above refuse them meanwhile.
 
 When the last grant goes, the Worker also forgets what it held for assistants. See [After the last assistant goes (#21)](#after-the-last-assistant-goes-21).
 
-`test/disconnect.test.js` covers each point above with two assistants on one phone.
+`test/disconnect.test.js` covers each point above with two assistants on one phone. `test/grant-cleanup.test.js` checks the stored details after one of two assistants is disconnected.
+
+### Allow before the browser finishes (#110)
+
+Allow on the phone does not connect the assistant by itself. Until the browser's Continue finishes the OAuth step, the grant only waits: it has no credentials, but the phone may register its push token, fetch and share its list as before. The browser must finish before the pairing code expires, five minutes after the phone generated it. If it doesn't, because the tab was closed or the person generated a new code first, the waiting grant goes at that expiry, from the Worker's own timer. When no other assistant is connected, the saved list, push token and pairing epoch go with it, as after the last disconnection. An installation has one code at a time, so a new Allow also drops any earlier grant still waiting.
+
+The phone posts `{"grant_ids":["…"]}` (up to 50 IDs) to `/phone/approvals` with its installation key and gets `{"approvals":{"<id>":"connected"|"pending"|"ended"}}`. `pending` means the browser can still finish. `ended` means it never can, or the grant was disconnected, so the phone removes that approval. The app asks when Settings > Connected assistants opens and on each contact that registers its token, and lists a waiting approval as "Finish connecting in Claude" instead of connected.
+
+Grants that the staging Worker installed before this change, on Allow, stay as they are. `test/grant-cleanup.test.js` covers expiry, an abandoned Allow followed by a second pairing, and each state.
 
 ### After the last assistant goes (#21)
 
@@ -128,6 +137,8 @@ While any assistant stays paired, disconnecting another leaves the saved list as
 - The saved list, the record of what a read asked for and the changes waiting to appear in it are deleted. So are the phone's push token and its wake-up count. The phone registers its token again when it pairs again.
 - Each request, change and cancellation keeps its IDs, grant, sequence, deadline and outcome. Its details, idempotency key and input digest go: labels, times, references and metadata. A receipt the phone saved earlier is still received after it pairs again, and a later change to an alarm never reuses a sequence the phone has seen. The usual seven-day retention from #19 then removes the rest.
 - The list of disconnected grants stays, so a late approval never revives one. Google's request to wait and the reads' push allowance stay too.
+
+An Allow whose browser step never finished counts as gone too once its code expires (#110).
 
 Pairing again starts from nothing: `list_alarms` returns null alarms until the phone sends a fresh list, which it does on its first contact after Allow. An alarm the Worker knows only from a disconnected assistant's confirmed creation is `unknown_alarm` to `update_alarm` and `cancel_alarm` until that list arrives. The new grant never sees the old grants' requests, as before.
 

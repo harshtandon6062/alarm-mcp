@@ -22,6 +22,8 @@ internal data class Assistant(
   val disconnectPending: Boolean,
   /** When a request from this assistant last reached this phone, or null if none has yet. */
   val lastActivity: Instant? = null,
+  /** Allowed on this phone, but the person has not finished connecting it in the browser yet. */
+  val finishing: Boolean = false,
 )
 
 private val grantId = Regex("[a-f0-9-]{36}")
@@ -71,6 +73,7 @@ internal class PairingClient(
       post("cancel", body)
       // An earlier Allow may have been saved locally but never reached the server.
       if (!decision.delete() && decision.exists()) throw IOException("Could not clear approval")
+      File(unfinished, request.requestId).delete()
       return
     }
     // Persist the owner's choice before the browser can obtain a grant. A lost
@@ -78,14 +81,50 @@ internal class PairingClient(
     approvals.mkdirs()
     val newDecision = decision.createNewFile()
     // Kept for the list of connected assistants.
-    if (newDecision) decision.writeText(request.assistant)
+    if (newDecision) {
+      decision.writeText(request.assistant)
+      // Connected only once the browser step finishes (#110).
+      unfinished.mkdirs()
+      File(unfinished, request.requestId).createNewFile()
+    }
     try {
       post("allow", body)
     } catch (rejected: InvalidRequest) {
       // A cancelled, expired or superseded request cannot become a new grant.
       // A rejected late retry must not remove an earlier approval.
-      if (newDecision) decision.delete()
+      if (newDecision) {
+        decision.delete()
+        File(unfinished, request.requestId).delete()
+      }
       throw rejected
+    }
+  }
+
+  /**
+   * Asks the Worker about each saved approval (#110). One whose browser step finished is
+   * connected. One whose browser step can never finish now, or that was disconnected elsewhere,
+   * is removed, so the phone never lists an assistant that cannot work. Throws if the Worker
+   * cannot be reached, and then changes nothing.
+   */
+  fun checkApprovals() {
+    val grants = approvals.list().orEmpty().filter { it.matches(grantId) && !revoking(it) }
+    if (grants.isEmpty()) return
+    val states = post("approvals", JSONObject().put("grant_ids", JSONArray(grants)))
+      .getJSONObject("approvals")
+    for (grant in grants) {
+      val marker = File(unfinished, grant)
+      when (states.optString(grant)) {
+        "connected" -> marker.delete()
+        "ended" -> {
+          File(approvals, grant).delete()
+          File(activity, grant).delete()
+          marker.delete()
+        }
+        "pending" -> {
+          unfinished.mkdirs()
+          marker.createNewFile()
+        }
+      }
     }
   }
 
@@ -103,6 +142,10 @@ internal class PairingClient(
    * reached this phone, then the requests it has sent since, so a retry does not count again.
    */
   private val activity = File(directory, "activity-" + Base64.getUrlEncoder().withoutPadding()
+    .encodeToString(origin.toByteArray()))
+
+  /** Approvals whose browser step had not finished when last checked. Named after their grant. */
+  private val unfinished = File(directory, "unfinished-" + Base64.getUrlEncoder().withoutPadding()
     .encodeToString(origin.toByteArray()))
 
   private fun revoking(grant: String) = File(revocations, grant).exists()
@@ -144,6 +187,7 @@ internal class PairingClient(
       connectedAt = Instant.ofEpochMilli(file.lastModified()),
       disconnectPending = pending,
       lastActivity = lastActivity(file.name),
+      finishing = !pending && File(unfinished, file.name).exists(),
     )
     val pending = revocations.listFiles().orEmpty().filter { it.name.matches(grantId) }
     val connected = approvals.listFiles().orEmpty()
@@ -191,6 +235,7 @@ internal class PairingClient(
         File(approvals, marker.name).delete()
         // Nothing about a disconnected assistant is kept.
         File(activity, marker.name).delete()
+        File(unfinished, marker.name).delete()
       }
       marker.delete()
     }
