@@ -1,5 +1,13 @@
 import { DurableObject } from "cloudflare:workers";
 
+// Six random decimal digits. 4294000000 is the largest multiple of a million
+// below 2^32, so rejecting larger draws makes every code equally likely.
+function randomCode() {
+  const [draw] = crypto.getRandomValues(new Uint32Array(1));
+  if (draw >= 4294000000) return randomCode();
+  return String(draw % 1000000).padStart(6, "0");
+}
+
 // One short-lived namespace for six-digit codes. Synchronous SQL keeps claims atomic.
 export class Pairing extends DurableObject {
   constructor(ctx, env) {
@@ -53,25 +61,27 @@ export class Pairing extends DurableObject {
     );
     return flow;
   }
-  async start(installation, code) {
+  // The Worker picks the code, so a caller learns nothing about the codes other
+  // phones hold and can only guess through claim, which counts failures (#109).
+  async start(installation) {
     await this.scheduleCleanup();
     this.cleanup();
+    // Regenerating frees the previous code and drops any request made with it.
+    this.sql.exec("DELETE FROM phones WHERE installation=?", installation);
     const expires = Date.now() + 300000;
-    if (
-      this.sql.exec("SELECT 1 FROM phones WHERE code=?", code).toArray().length
-    )
-      return null;
-    this.sql.exec(
-      "UPDATE phones SET installation=NULL, flow=NULL, request_id=NULL WHERE installation=?",
-      installation,
-    );
-    const created = this.sql.exec(
-      "INSERT INTO phones VALUES (?,?,NULL,NULL,'waiting',?,0)",
-      installation,
-      code,
-      expires,
-    ).rowsWritten;
-    return created ? expires : null;
+    for (let tries = 0; tries < 20; tries++) {
+      const code = randomCode();
+      if (
+        this.sql.exec(
+          "INSERT INTO phones VALUES (?,?,NULL,NULL,'waiting',?,0) ON CONFLICT(code) DO NOTHING",
+          installation,
+          code,
+          expires,
+        ).rowsWritten
+      )
+        return { code, expires_at: expires };
+    }
+    return null;
   }
   claim(flow, code) {
     this.cleanup();
@@ -115,18 +125,33 @@ export class Pairing extends DurableObject {
       id,
     ).rowsWritten;
   }
+  // When the browser step must finish by, or null if this request can't be allowed.
   allow(installation, id) {
     this.cleanup();
-    return this.sql.exec(
-      "UPDATE phones SET status='approved' WHERE installation=? AND request_id=? AND status IN ('pending','approved')",
+    const [row] = this.sql.exec(
+      "UPDATE phones SET status='approved' WHERE installation=? AND request_id=? AND status IN ('pending','approved') RETURNING expires",
       installation,
       id,
-    ).rowsWritten;
+    );
+    return row?.expires ?? null;
+  }
+  // Whether the browser can still finish this request on this phone (#110).
+  open(installation, id) {
+    this.cleanup();
+    return (
+      this.sql
+        .exec(
+          "SELECT 1 FROM phones WHERE installation=? AND request_id=? AND status IN ('pending','approved')",
+          installation,
+          id,
+        )
+        .toArray().length > 0
+    );
   }
   finish(flow) {
     this.cleanup();
     const [row] = this.sql.exec(
-      "SELECT installation,request_id,status,auth FROM phones JOIN flows ON phones.flow=flows.id WHERE flow=?",
+      "SELECT installation,request_id,status,auth,phones.expires AS expires FROM phones JOIN flows ON phones.flow=flows.id WHERE flow=?",
       flow,
     );
     if (row?.status === "approved")

@@ -11,7 +11,7 @@ The instrumented tests use a Google Play API 36 emulator. They change exact alar
 
 Tests that withdraw exact alarm access live in `devicetest`, outside the app's process, because Android kills the app when access is withdrawn.
 
-Debug builds pair with the [local Worker](../worker/README.md) at `http://127.0.0.1:8787` after `adb reverse tcp:8787 tcp:8787`. Release builds take `-PworkerOrigin=https://…` and hide Connect assistant without it.
+Debug builds pair with the [local Worker](../worker/README.md) at `http://127.0.0.1:8787` after `adb reverse tcp:8787 tcp:8787`. Release builds need `-PworkerOrigin=https://…`, the four page addresses and the release `firebase.xml`, and stop before compiling without them, unless `-PallowMissingReleaseValues=true` marks a local test build (#118, see [signing and upload](../docs/release/signing-and-upload.md#release-build)).
 
 ## Checking permissions and pairing (#22)
 
@@ -108,6 +108,8 @@ Alarms that ring together share one sound, dark screen and notification. `Ringin
 A new phone chooses its default alarm, ringtone and notification sounds only after it has scanned its own sounds, which on the hosted emulator takes a minute or two after its first start. Until then Android reports no default sound, so the first alarm used to ring with no sound at all. When no default sound plays, the app now plays its own short beeps (`res/raw/fallback_alarm.wav`, four 880 Hz beeps generated for this app), and logs that it did (#66). `RingingTest#anAlarmRingsAloudBeforeThePhoneHasChosenItsDefaultSounds` removes the three defaults to check this.
 
 When an alarm stops, the app ends the vibration before it releases the sound (#38). After ten minutes of ringing, releasing the sound once took 128 ms on the hosted emulator, and in that gap the phone vibrated with no sound. That is why `RingingTest` twice found vibration after the ten-minute stop.
+
+The ten unattended minutes count from when the alarm first started ringing, even if Android stops and restarts the app while it rings (#119). The app keeps each ringing alarm's start on the clock that counts from the phone's start, which changing the time does not move, and forgets it when the alarm stops ringing. `devicetest.RestartWhileRingingTest` ends the app's process three minutes into a ring and checks that the alarm still stops, and is reported missed, ten minutes after its first ring. It waits ten real minutes and has a phone of its own in a full run.
 
 | Behaviour | Result |
 | --- | --- |
@@ -494,7 +496,7 @@ This run covered the first retry. Later backoff intervals, fetching after a phon
 
 Once an assistant is paired, the phone sends its whole current list to the Worker after every change, when the app starts and at the end of each contact for requests. A change made offline waits for a connection. If the Worker cannot be reached, the phone tries up to five more times with growing gaps, then sends the list at the next change or contact. Recent alarms are not part of the list.
 
-When an assistant reads an old list, the [Worker wakes the phone](../worker/README.md#wake-ups-for-reads) with the same push as for a request. The phone sends saved receipts, collects waiting requests and then sends its list, even if nothing changed. Before taking any copy it gets the Worker's time from `/phone/fetch` and returns it with the copy as `as_of`. This proves that a late copy is late.
+When an assistant reads an old list, the [Worker wakes the phone](../worker/README.md#wake-ups-for-reads) with the same push as for a request. The phone sends saved receipts, collects waiting requests and then sends its list, even if nothing changed. Before taking any copy it gets the Worker's time and returns it with the copy as `as_of`. This proves that a late copy is late. At the end of a contact the time comes from that contact's `/phone/fetch`. After a change on the phone or when the app starts, it comes from `/phone/time`, which hands over no waiting requests, so an assistant can still withdraw a creation the phone has not fetched (#111).
 
 Each alarm now records its revision, who last changed it and when, and who last chose its time. Alarms saved by earlier builds load with revision 1 and their creator as the author.
 

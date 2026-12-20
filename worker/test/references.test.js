@@ -62,7 +62,7 @@ const existing = ({ request_id, alarm_id }, match, revision) => ({
 });
 
 test("set_alarm describes references and metadata as optional data", async () => {
-  const client = await connect("140001");
+  const client = await connect();
   const { tools } = await rpc(client.access_token, "tools/list");
   const setAlarm = tools.find((tool) => tool.name === "set_alarm");
   const { properties, required } = setAlarm.inputSchema;
@@ -86,7 +86,7 @@ test("set_alarm describes references and metadata as optional data", async () =>
 });
 
 test("invalid references and metadata are rejected before reaching the phone", async () => {
-  const client = await connect("140002");
+  const client = await connect();
   const pairs = (count) =>
     Object.fromEntries(Array.from({ length: count }, (_, i) => ["k" + i, i]));
   const cases = [
@@ -144,7 +144,7 @@ test("invalid references and metadata are rejected before reaching the phone", a
 });
 
 test("references and metadata within the limits reach the phone as data", async () => {
-  const client = await connect("140003");
+  const client = await connect();
   // Exactly 20 pairs and exactly 1 KB of JSON are allowed (4 KB before #128).
   const metadata = Object.fromEntries(
     Array.from({ length: 20 }, (_, i) => [
@@ -200,7 +200,7 @@ test("references and metadata within the limits reach the phone as data", async 
 });
 
 test("a fresh key for an existing reference returns that alarm unchanged", async () => {
-  const client = await connect("140004");
+  const client = await connect();
   const first = set(client, { ...base, ...reference });
   const [created] = await fetchCommands(client);
   await phone(client.key, "ack", applied(created));
@@ -266,7 +266,7 @@ test("a fresh key for an existing reference returns that alarm unchanged", async
 });
 
 test("after deletion an old retry returns its first outcome while a fresh creation succeeds", async () => {
-  const client = await connect("140005");
+  const client = await connect();
   const first = set(client, { ...base, ...reference });
   const [created] = await fetchCommands(client);
   await phone(client.key, "ack", applied(created));
@@ -293,7 +293,7 @@ test("after deletion an old retry returns its first outcome while a fresh creati
 });
 
 test("a matching request that reaches the phone after its time is answered too late", async () => {
-  const client = await connect("140007");
+  const client = await connect();
   const first = set(client, { ...base, ...reference });
   const [created] = await fetchCommands(client);
   await phone(client.key, "ack", applied(created));
@@ -342,7 +342,7 @@ test("a matching request that reaches the phone after its time is answered too l
 });
 
 test("Claude reads each alarm's reference and metadata from the phone's list", async () => {
-  const client = await connect("140006");
+  const client = await connect();
   const alarm = {
     alarm_id: "a1",
     revision: 2,

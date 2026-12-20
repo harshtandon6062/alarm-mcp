@@ -33,6 +33,10 @@ class DeliveryWorker(context: Context, parameters: WorkerParameters) : Worker(co
       }
     }
     if ("register" in tags) {
+      // An approval whose browser step can never finish now is dropped, so the phone stops
+      // contacting the Worker for it (#110).
+      attempt { phone.checkApprovals() }
+      if (!phone.paired()) return Result.success()
       // A token failure must not block fetching work on the current connection.
       runCatching { app.pushToken() }.getOrNull()?.let { token ->
         attempt { phone.register(token) }

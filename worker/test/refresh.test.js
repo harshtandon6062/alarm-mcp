@@ -13,7 +13,7 @@ const {
   now,
   skip,
   skipToWake,
-  initialize,
+  ids,
   send,
 } = await import("./client.js");
 
@@ -82,10 +82,10 @@ const acknowledge = (client, { request_id, alarm_id }) =>
     applied_at: new Date(now()).toISOString(),
   });
 
-/** A phone whose list was saved two minutes ago. */
-async function stale(code) {
-  const client = await connect(code);
-  await phone(client.key, "register", { token: "device-" + code });
+/** A phone whose list was saved two minutes ago. [device] names its push token. */
+async function stale(device) {
+  const client = await connect();
+  await phone(client.key, "register", { token: "device-" + device });
   await share(client, { version: 1, alarms: [alarm] });
   await skip(client.key, 2 * minute);
   return client;
@@ -125,7 +125,7 @@ test("an older list wakes the phone and returns its answer without a warning", a
 });
 
 test("a phone that has never sent its list is asked for it", async () => {
-  const client = await connect("140003");
+  const client = await connect();
   await phone(client.key, "register", { token: "device" });
   const reading = list(client);
   await waitForPush(1);
@@ -241,7 +241,7 @@ test("a copy taken before a confirmed change cannot hide that it is missing", as
 
 test("reads at the same time share one wake-up, across assistants", async () => {
   const first = await stale("140010");
-  const second = await connect("140011", first.key);
+  const second = await connect(first.key);
   const reads = [list(first), list(first), list(second)];
   await waitForPush(1);
   reads.push(list(second));
@@ -373,7 +373,7 @@ test("a read sends nothing while the provider asks us to wait, and passes its ho
 });
 
 test("a read returns at once when no push can reach the phone", async () => {
-  const client = await connect("140017");
+  const client = await connect();
   await share(client, { version: 1, alarms: [alarm] });
   await skip(client.key, 2 * minute);
   const [untokened, took] = await timed(list(client));
@@ -395,8 +395,8 @@ test("a read returns at once when no push can reach the phone", async () => {
 
 test("a disconnected reader cannot see a refresh for the remaining assistant", async () => {
   const leaving = await stale("140018");
-  const staying = await connect("140019", leaving.key);
-  const { grant_id } = (await initialize(leaving.access_token))._meta;
+  const staying = await connect(leaving.key);
+  const { grant_id } = ids(leaving);
   const reading = list(leaving);
   await waitForPush(1);
   assert.equal((await phone(leaving.key, "revoke", { grant_id })).status, 200);
@@ -493,17 +493,17 @@ for (const [code, name] of [
   });
 }
 
-for (const [code, action, pairBeforeRelease] of [
-  [140023, "sync", false],
-  [140025, "register", false],
-  [140027, "sync", true],
-  [140029, "register", true],
+for (const [action, pairBeforeRelease] of [
+  ["sync", false],
+  ["register", false],
+  ["sync", true],
+  ["register", true],
 ]) {
   const when = pairBeforeRelease ? "after pairing again" : "while disconnected";
   test(`an old phone ${action} finishing ${when} cannot restore cleared data`, async () => {
-    const client = await connect(String(code));
+    const client = await connect();
     const { key } = client;
-    const { grant_id } = (await initialize(client.access_token))._meta;
+    const { grant_id } = ids(client);
     const { as_of } = await fetched(client);
     const data =
       action === "sync"
@@ -528,7 +528,7 @@ for (const [code, action, pairBeforeRelease] of [
       },
       body: JSON.stringify(data),
     });
-    const pair = () => connect(String(code + 1), key);
+    const pair = () => connect(key);
     let returning;
     try {
       await until(() => reading);

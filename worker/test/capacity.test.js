@@ -64,7 +64,7 @@ const limitReached = {
 };
 
 test("a paired phone's list larger than 64 KB, up to 1 MB, is accepted with metadata unchanged", async () => {
-  const client = await connect("128001");
+  const client = await connect();
   // 100 assistant alarms that kept 4 KB of metadata each, and many manual ones.
   const list_ = [
     ...alarms("a", 100, "g-old", legacy),
@@ -79,7 +79,7 @@ test("a paired phone's list larger than 64 KB, up to 1 MB, is accepted with meta
 });
 
 test("a paired phone's upload over 1 MB is refused", async () => {
-  const client = await connect("128002");
+  const client = await connect();
   const { as_of } = await (await phone(client.key, "fetch")).json();
   const body = JSON.stringify({
     version: 1,
@@ -111,7 +111,7 @@ test("a paired phone's upload over 1 MB is refused", async () => {
 });
 
 test("a list over 64 KB needs a paired phone's credential and only goes to /phone/sync", async () => {
-  const client = await connect("128003");
+  const client = await connect();
   const body = JSON.stringify({
     version: 1,
     alarms: alarms("m", 400, "user"),
@@ -135,7 +135,7 @@ test("a list over 64 KB needs a paired phone's credential and only goes to /phon
 });
 
 test("set_alarm and update_alarm accept at most 1 KB of custom metadata", async () => {
-  const client = await connect("128004");
+  const client = await connect();
   const sized = (bytes) => {
     const metadata = { note: "" };
     metadata.note = "x".repeat(bytes - JSON.stringify(metadata).length);
@@ -185,7 +185,7 @@ test("set_alarm and update_alarm accept at most 1 KB of custom metadata", async 
 });
 
 test("set_alarm describes the 1 KB metadata limit and the 100-alarm limit", async () => {
-  const client = await connect("128005");
+  const client = await connect();
   const { tools } = await rpc(client.access_token, "tools/list");
   const setAlarm = tools.find((tool) => tool.name === "set_alarm");
   for (const term of [
@@ -202,8 +202,8 @@ test("set_alarm describes the 1 KB metadata limit and the 100-alarm limit", asyn
 });
 
 test("assistants share a limit of 100 current alarms, and manual alarms do not count", async () => {
-  const client = await connect("128006");
-  const other = await connect("128007", client.key);
+  const client = await connect();
+  const other = await connect(client.key);
   // 99 alarms from two assistants, one of them off, and 300 manual alarms.
   const current = [
     ...alarms("a", 60, "g-one"),
@@ -260,7 +260,7 @@ test("assistants share a limit of 100 current alarms, and manual alarms do not c
 });
 
 test("at the limit, a request for a commitment that already has an alarm still reaches the phone", async () => {
-  const client = await connect("128008");
+  const client = await connect();
   const current = alarms("a", 100, "g-one", (i) => ({
     external_source: "calendar:work",
     external_id: "e" + i,
@@ -306,7 +306,7 @@ test("at the limit, a request for a commitment that already has an alarm still r
 });
 
 test("a refusal counted from an old list says the list may be outdated", async () => {
-  const client = await connect("128009");
+  const client = await connect();
   await share(client, { version: 1, alarms: alarms("a", 100, "g-one") });
   await skip(client.key, 2 * 60_000);
   assert.deepEqual(await set(client, request("late")), {
@@ -316,7 +316,7 @@ test("a refusal counted from an old list says the list may be outdated", async (
 });
 
 test("the phone's own refusal at the limit reaches the assistant", async () => {
-  const client = await connect("128010");
+  const client = await connect();
   const result = set(client, request("phone"));
   const [command] = await awaitCommands(client);
   assert.equal(
@@ -341,7 +341,7 @@ test("the phone's own refusal at the limit reaches the assistant", async () => {
 });
 
 test("the phone's word that Android holds all the alarms it allows reaches the assistant", async () => {
-  const client = await connect("128011");
+  const client = await connect();
   const created = set(client, request("full"));
   const [command] = await awaitCommands(client);
   assert.equal(

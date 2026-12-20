@@ -49,7 +49,8 @@ They process data on our behalf. We do not share data with anyone else, except w
 ## How long we keep it
 
 - Your alarm list on the server is replaced each time your phone sends a new one, and deleted when you disconnect your last assistant.
-- An assistant's request details are removed once the request is delivered or can no longer apply. Its outcome is kept for seven days.
+- If you allow an assistant on your phone but don't finish connecting it before the code expires, it is never connected. When no other assistant is connected, what your phone sent for it is deleted at that time.
+- An assistant's request details are removed once the request is delivered or can no longer apply, or as soon as you disconnect that assistant. Its outcome is kept for seven days.
 - How an alarm ended is kept for seven days after its final ring time, or until you disconnect the assistant that created it.
 - Small records that stop an old request being replayed, and a list of disconnected assistants, are kept as long as they are needed for that purpose.
 - Pairing codes expire after five minutes. An assistant's access lapses 90 days after it last renewed it.

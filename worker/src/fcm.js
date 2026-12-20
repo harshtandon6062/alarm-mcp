@@ -26,12 +26,56 @@ async function tokenRejected(response) {
   );
 }
 
+// Google's access tokens last an hour. Each isolate keeps the one it got, so a
+// wake-up reuses it instead of signing in again. The cache holds only this
+// isolate's memory: nothing is stored or logged, and another isolate signs in
+// for itself.
+const RENEW_BEFORE_MS = 5 * 60 * 1000;
+const TOKEN_TIMEOUT_MS = 5000;
+const SEND_TIMEOUT_MS = 8000;
+let cached = null;
+
+/** Forgets the token, so the next wake-up signs in again. */
+function forget(credentials, access_token) {
+  if (
+    cached?.credentials === credentials &&
+    cached.access_token === access_token
+  )
+    cached = null;
+}
+
 /**
- * Sends one wake-up. Reports whether Google accepted it, when it will accept
- * another, if it asks us to wait, and whether the token is dead. Other failures are left to the next try.
+ * A Google access token for these credentials, or the failed response. Calls
+ * that arrive while one is being fetched wait for it.
  */
-export async function wakePhone(credentials, token, stillPending) {
-  const { client_email, private_key, project_id } = JSON.parse(credentials);
+function accessToken(credentials) {
+  if (
+    cached?.credentials === credentials &&
+    (cached.pending || cached.expires > Date.now() + RENEW_BEFORE_MS)
+  )
+    return cached.pending ?? Promise.resolve(cached);
+  const entry = { credentials };
+  entry.pending = signIn(credentials).then(
+    (result) => {
+      if (cached === entry) {
+        // Without a lifetime the token is used once. Google always gives one.
+        if (result.access_token && result.expires)
+          cached = { credentials, ...result };
+        else cached = null;
+      }
+      return result;
+    },
+    (error) => {
+      if (cached === entry) cached = null;
+      throw error;
+    },
+  );
+  cached = entry;
+  return entry.pending;
+}
+
+async function signIn(credentials) {
+  const { client_email, private_key } = JSON.parse(credentials);
   const der = atob(private_key.replace(/-----[^-]+-----|\s/g, ""));
   const key = await crypto.subtle.importKey(
     "pkcs8",
@@ -54,10 +98,10 @@ export async function wakePhone(credentials, token, stillPending) {
     key,
     new TextEncoder().encode(jwt),
   );
-  const signal = AbortSignal.timeout(8000);
+  const asked = Date.now();
   const auth = await fetch(oauth, {
     method: "POST",
-    signal,
+    signal: AbortSignal.timeout(TOKEN_TIMEOUT_MS),
     redirect: "manual",
     body: new URLSearchParams({
       grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer",
@@ -65,15 +109,31 @@ export async function wakePhone(credentials, token, stillPending) {
     }),
   });
   if (!auth.ok) return { throttledUntil: allowedAgainAt(auth) };
-  const { access_token } = await auth.json();
-  if (!access_token || !stillPending()) return {};
+  const { access_token, expires_in } = await auth.json();
+  const lifetime = Number(expires_in);
+  return {
+    access_token,
+    // Counted from the request, so the token is renewed early rather than late.
+    expires: lifetime > 0 ? asked + lifetime * 1000 : undefined,
+  };
+}
+
+/**
+ * Sends one wake-up. Reports whether Google accepted it, when it will accept
+ * another, if it asks us to wait, and whether the token is dead. Other failures are left to the next try.
+ */
+export async function wakePhone(credentials, token, stillPending) {
+  const { project_id } = JSON.parse(credentials);
+  const { access_token, throttledUntil } = await accessToken(credentials);
+  if (!access_token) return { throttledUntil };
+  if (!stillPending()) return {};
   const response = await fetch(
     "https://fcm.googleapis.com/v1/projects/" +
       encodeURIComponent(project_id) +
       "/messages:send",
     {
       method: "POST",
-      signal,
+      signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
       redirect: "manual",
       headers: {
         authorization: "Bearer " + access_token,
@@ -89,6 +149,8 @@ export async function wakePhone(credentials, token, stillPending) {
     },
   );
   console.log({ fcm_status: response.status });
+  // Google no longer accepts this access token, so the next try signs in again.
+  if (response.status === 401) forget(credentials, access_token);
   if (!response.ok)
     return {
       throttledUntil: allowedAgainAt(response),

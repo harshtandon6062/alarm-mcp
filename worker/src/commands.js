@@ -360,6 +360,12 @@ export class Commands extends DurableObject {
     this.woken = 0;
     this.sql.exec("CREATE TABLE IF NOT EXISTS grants (id TEXT PRIMARY KEY)");
     this.sql.exec("CREATE TABLE IF NOT EXISTS revoked (id TEXT PRIMARY KEY)");
+    // Approvals made on the phone whose browser step has not finished (#110).
+    // They let the phone register and share its list early, but give no access,
+    // and go when the pairing code that made them expires.
+    this.sql.exec(
+      "CREATE TABLE IF NOT EXISTS pending_grants (id TEXT PRIMARY KEY, expires INTEGER)",
+    );
     this.sql.exec(`CREATE TABLE IF NOT EXISTS requests (
  request_id TEXT PRIMARY KEY, alarm_id TEXT UNIQUE, grant_id TEXT, key TEXT,
  deadline INTEGER, payload TEXT, digest BLOB, outcome TEXT, UNIQUE(grant_id,key))`);
@@ -392,6 +398,12 @@ export class Commands extends DurableObject {
     );
     // A folded move can shorten delivery, but the original create input stays
     // valid longer. This guard is only for retries, never for request lookup.
+    // Alarm IDs the phone's lists have shown, and when the latest list first
+    // left each out. A cancellation of one that is gone learns so for seven
+    // days, not that its input was wrong (#115). Only IDs, nothing else.
+    this.sql.exec(
+      "CREATE TABLE IF NOT EXISTS listed (alarm_id TEXT PRIMARY KEY, gone_at INTEGER)",
+    );
     this.sql.exec(`CREATE TABLE IF NOT EXISTS creation_replays (
  request_id TEXT PRIMARY KEY, grant_id TEXT, key TEXT, digest BLOB,
  until_ms INTEGER, outcome TEXT, UNIQUE(grant_id,key))`);
@@ -399,7 +411,16 @@ export class Commands extends DurableObject {
   // Run on contact and on the shared maintenance alarm, including without FCM.
   housekeep() {
     const now = Date.now();
+    // An approval the browser never finished can no longer finish. Once nothing
+    // else keeps the phone paired, its list and push token go too (#110).
+    if (
+      this.sql.exec("DELETE FROM pending_grants WHERE expires<=?", now)
+        .rowsWritten &&
+      !this.paired()
+    )
+      this.forget();
     this.sql.exec("DELETE FROM creation_replays WHERE until_ms<=?", now);
+    this.sql.exec("DELETE FROM listed WHERE gone_at<=?", now - KEEP_MS);
     const tables = ["requests", "updates", "cancels"];
     for (const table of tables)
       this.sql.exec(
@@ -408,8 +429,13 @@ export class Commands extends DurableObject {
       );
     // Nothing can be delivered after the deadline, so only a creation's time
     // stays for the phone's notice, and only a confirmed new time for an update.
+    // A creation that had an external reference keeps only that fact, so the
+    // phone's late proof that it found a matching alarm in time still counts (#116).
     this.sql.exec(
-      "UPDATE requests SET payload=json_object('scheduled_at',json_extract(payload,'$.scheduled_at')) WHERE outcome IS NULL AND deadline<=? AND payload IS NOT NULL",
+      `UPDATE requests SET payload=CASE WHEN json_extract(payload,'$.external_id') IS NULL AND json_extract(payload,'$.has_reference') IS NULL
+ THEN json_object('scheduled_at',json_extract(payload,'$.scheduled_at'))
+ ELSE json_object('scheduled_at',json_extract(payload,'$.scheduled_at'),'has_reference',json('true')) END
+ WHERE outcome IS NULL AND deadline<=? AND payload IS NOT NULL`,
       now,
     );
     this.sql.exec(
@@ -490,13 +516,42 @@ export class Commands extends DurableObject {
     );
     return (last ?? 1) + 1;
   }
-  // A disconnected grant never comes back, so a late approval cannot revive it.
-  approve(id) {
+  // The person allowed an assistant on the phone. Until the browser finishes by
+  // [expires], the grant only waits (#110). A disconnected grant never comes
+  // back, so a late approval cannot revive it. An installation has one pairing
+  // code at a time, so an earlier approval still waiting can never finish.
+  approve(id, expires) {
     if (this.revoked(id)) return false;
-    if (!this.authorized())
+    if (this.#grant(id)) return true;
+    this.sql.exec("DELETE FROM pending_grants WHERE id<>?", id);
+    if (!this.paired())
+      this.ctx.storage.kv.put("pairing_epoch", crypto.randomUUID());
+    this.sql.exec(
+      "INSERT OR IGNORE INTO pending_grants VALUES (?,?)",
+      id,
+      expires,
+    );
+    this.planWakeUp();
+    return true;
+  }
+  // The browser finished an approval before its code expired, so the assistant
+  // gets its credentials now. It also repairs an approval whose grant was never
+  // saved, as long as the person allowed it.
+  complete(id, expires) {
+    if (this.revoked(id) || !(expires > Date.now())) return false;
+    if (!this.paired())
       this.ctx.storage.kv.put("pairing_epoch", crypto.randomUUID());
     this.sql.exec("INSERT OR IGNORE INTO grants VALUES (?)", id);
+    this.sql.exec("DELETE FROM pending_grants WHERE id=?", id);
+    this.planWakeUp();
     return true;
+  }
+  // What the phone should show for an approval it saved: connected, still
+  // waiting for the browser, or ended.
+  approvalState(id) {
+    if (this.#grant(id)) return "connected";
+    if (this.revoked(id)) return "ended";
+    return null;
   }
   revoked(id) {
     return (
@@ -505,12 +560,31 @@ export class Commands extends DurableObject {
   }
   // The phone disconnects one assistant. Its work still waiting for the phone is
   // left out of every fetch and wake-up from now on, and pairing again makes a
-  // new grant, so it never resumes. Requests keep their rows so a receipt the
-  // phone saved earlier is still received. Other grants and alarms stay.
+  // new grant, so it never resumes. Requests keep their IDs, deadlines and
+  // sequences so a receipt the phone saved earlier is still received, but lose
+  // what the assistant wrote at once, even while other grants stay (#117). An
+  // update keeps only its new time, in case the phone already had it, so the
+  // Worker still knows when the alarm rings. Other grants and alarms stay.
   revoke(id) {
     this.sql.exec("INSERT OR IGNORE INTO revoked VALUES (?)", id);
     this.sql.exec("DELETE FROM grants WHERE id=?", id);
+    this.sql.exec("DELETE FROM pending_grants WHERE id=?", id);
     this.sql.exec("DELETE FROM creation_replays WHERE grant_id=?", id);
+    this.sql.exec(
+      "UPDATE requests SET payload=NULL,key=NULL,digest=NULL WHERE grant_id=?",
+      id,
+    );
+    this.sql.exec(
+      `UPDATE updates SET key=NULL,digest=NULL,payload=CASE
+ WHEN json_extract(payload,'$.scheduled_at') IS NULL THEN NULL
+ ELSE json_object('scheduled_at',json_extract(payload,'$.scheduled_at')) END
+ WHERE grant_id=?`,
+      id,
+    );
+    this.sql.exec(
+      "UPDATE cancels SET key=NULL,digest=NULL WHERE grant_id=?",
+      id,
+    );
     if (!this.authorized()) this.forget();
     // Drop this grant's outcomes and recalculate the next wake-up after cleanup.
     this.keepOutcomes();
@@ -536,14 +610,29 @@ export class Commands extends DurableObject {
     for (const table of ["requests", "updates"])
       this.sql.exec(`UPDATE ${table} SET payload=NULL,key=NULL,digest=NULL`);
     this.sql.exec("UPDATE cancels SET key=NULL,digest=NULL");
+    this.sql.exec("DELETE FROM listed");
   }
+  // Whether an assistant holds credentials for this phone.
   authorized() {
     return this.sql.exec("SELECT 1 FROM grants LIMIT 1").toArray().length > 0;
+  }
+  // Whether the phone may use the Worker: an assistant is connected, or the
+  // browser may still finish an approval.
+  paired() {
+    return (
+      this.authorized() ||
+      this.sql
+        .exec(
+          "SELECT 1 FROM pending_grants WHERE expires>? LIMIT 1",
+          Date.now(),
+        )
+        .toArray().length > 0
+    );
   }
   // Stable while any grant survives. Installations paired before this field
   // existed keep their legacy epoch only until the last grant leaves.
   pairingEpoch() {
-    if (!this.authorized()) return null;
+    if (!this.paired()) return null;
     return this.ctx.storage.kv.get("pairing_epoch") ?? "legacy";
   }
   register(token, epoch) {
@@ -591,6 +680,7 @@ SELECT MIN(due) AS next FROM (
  UNION ALL SELECT MAX(IFNULL(deadline,0),IFNULL(at,deadline)+${KEEP_MS})
  FROM work LEFT JOIN ended USING (request_id)
  UNION ALL SELECT until_ms FROM creation_replays
+ UNION ALL SELECT expires FROM pending_grants
 )`,
       Date.now(),
     );
@@ -728,10 +818,13 @@ SELECT MIN(due) AS next FROM (
       // The phone already had a current alarm with this request's external
       // reference and left it unchanged. Once the last assistant was
       // disconnected the request's details are gone, so only the phone knows (#21).
+      // After the deadline only the fact that it had a reference stays (#116).
+      const payload = row.payload === null ? null : JSON.parse(row.payload);
       if (
         (!row.outcome &&
-          row.payload !== null &&
-          !JSON.parse(row.payload).external_id) ||
+          payload !== null &&
+          !payload.external_id &&
+          payload.has_reference !== true) ||
         !isText(data.existing_alarm_id) ||
         !Number.isSafeInteger(data.revision) ||
         data.revision < 1 ||
@@ -873,6 +966,18 @@ SELECT MIN(due) AS next FROM (
     // The saved copy was taken after every lower number, so it is at least as
     // current as any of them, even one that arrives later.
     kv.put("snapshot", { ...saved, as_of: Math.max(current, as_of) });
+    if (newer) {
+      const ids = JSON.stringify(saved.alarms.map(({ alarm_id }) => alarm_id));
+      this.sql.exec(
+        "INSERT INTO listed SELECT value,NULL FROM json_each(?) WHERE true ON CONFLICT(alarm_id) DO UPDATE SET gone_at=NULL",
+        ids,
+      );
+      this.sql.exec(
+        "UPDATE listed SET gone_at=? WHERE gone_at IS NULL AND alarm_id NOT IN (SELECT value FROM json_each(?))",
+        now,
+        ids,
+      );
+    }
     // A copy taken before a disconnection still carries that grant's records,
     // so they are dropped again here.
     if (newer)
@@ -1268,6 +1373,29 @@ SELECT MIN(due) AS next FROM (
     }
     return alarm;
   }
+  // Whether the phone's latest list shows that an alarm it once had is gone:
+  // an earlier list had it, or a paired assistant's request found it on the
+  // phone before that list was taken (#115). A paired assistant's confirmed
+  // creation is known() already. An ID the phone never had stays unknown.
+  gone(alarm_id) {
+    const saved = this.ctx.storage.kv.get("snapshot");
+    if (!saved || saved.alarms.some((alarm) => alarm.alarm_id === alarm_id))
+      return false;
+    const [listed] = this.sql.exec(
+      "SELECT 1 FROM listed WHERE alarm_id=? AND gone_at IS NOT NULL",
+      alarm_id,
+    );
+    if (listed) return true;
+    const [found] = this.sql.exec(
+      `SELECT 1 FROM requests JOIN ended USING (request_id)
+ WHERE grant_id IN (SELECT id FROM grants) AND at<=?
+ AND json_extract(outcome,'$.status')='existing'
+ AND json_extract(outcome,'$.alarm_id')=?`,
+      saved.as_of ?? 0,
+      alarm_id,
+    );
+    return !!found;
+  }
   async update(grant_id, input) {
     this.housekeep();
     const invalid = (code = "invalid_input") => ({
@@ -1370,6 +1498,31 @@ SELECT MIN(due) AS next FROM (
       if (replay) return replay;
     }
     const alarm = this.known(alarm_id);
+    // The phone's own answer for an alarm it no longer has (#15), given at once
+    // when its latest list already shows that (#138).
+    if (!alarm && this.gone(alarm_id)) {
+      const request_id = crypto.randomUUID();
+      const outcome = {
+        request_id,
+        alarm_id,
+        status: "conflict",
+        code: "alarm_not_found",
+        next_action: "correct_input",
+      };
+      this.sql.exec(
+        "INSERT INTO updates VALUES (?,?,?,?,NULL,?,NULL,NULL,?,?)",
+        request_id,
+        alarm_id,
+        grant_id,
+        idempotency_key,
+        expected_revision,
+        digest,
+        JSON.stringify(outcome),
+      );
+      this.housekeep();
+      this.planWakeUp();
+      return outcome;
+    }
     if (!alarm) return invalid("unknown_alarm");
     // Renaming uses the existing time, rescheduling the earlier of the two.
     const deadline = Math.min(
@@ -1639,6 +1792,11 @@ SELECT MIN(due) AS next FROM (
     this.waiters.get(request_id)?.(result);
     return true;
   }
+  // The Worker's time for a list the phone sends next, as in pending(), without
+  // handing over anything waiting (#111).
+  time() {
+    return { as_of: Date.now() };
+  }
   // as_of lets the phone show that the list it sends next was taken after this.
   pending() {
     this.housekeep();
@@ -1869,6 +2027,18 @@ SELECT MIN(due) AS next FROM (
         if (replay) return replay;
       }
       const alarm = this.known(alarm_id);
+      if (!alarm && this.gone(alarm_id))
+        return save({
+          alarm_id,
+          expected_revision,
+          outcome: {
+            request_id,
+            alarm_id,
+            status: "conflict",
+            code: "alarm_not_found",
+            next_action: "none",
+          },
+        });
       if (!alarm) return unknown;
       if (alarm.deadline <= Date.now()) return invalid("expired");
       if (alarm.revision > expected_revision)

@@ -29,8 +29,9 @@ class SnapshotWorker(context: Context, parameters: WorkerParameters) : Worker(co
     val app = applicationContext as AgentAlarmApplication
     val phone = PairingClient(BuildConfig.WORKER_ORIGIN, app.noBackupFilesDir)
     return try {
-      // The next contact collects any requests in this reply.
-      if (phone.paired()) sendSnapshot(app, phone, phone.fetch().asOf)
+      // Only the Worker's time: fetching here would hand over waiting requests that this worker
+      // never applies, and the Worker could no longer withdraw them (#111).
+      if (phone.paired()) sendSnapshot(app, phone, phone.time().asOf)
       Result.success()
     } catch (_: PairingClient.Refused) {
       Result.failure()
