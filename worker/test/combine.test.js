@@ -214,6 +214,18 @@ test("an edit cannot remove the creation's time or move it into the past", async
   });
 });
 
+/**
+ * Waits until the Worker has withdrawn an edit. A cancellation can drop an
+ * edit only before any fetch offers it, so a fetch must wait for this (#108).
+ */
+async function withdrawn(client, request_id) {
+  for (let i = 0; i < 400; i++) {
+    const { request } = await list(client, { request_id });
+    if (request.status === "withdrawn") return;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  assert.fail("Never withdrawn");
+}
 async function fetchFor(client, found) {
   for (let i = 0; i < 40; i++) {
     const commands = await fetched(client);
@@ -319,6 +331,7 @@ test("a cancellation drops its own assistant's unsent edit before the phone sees
     idempotency_key: "c1",
     target_request_id,
   });
+  await withdrawn(client, edit.request_id);
   const commands = await fetchFor(
     client,
     (command) => command.operation === "cancel_alarm",
@@ -358,6 +371,7 @@ test("a cancellation leaves another assistant's edit to reach the phone", async 
     alarm_id: queued.alarm_id,
     expected_revision: 1,
   });
+  await withdrawn(client, mine.request_id);
   const commands = await fetchFor(
     client,
     (command) => command.operation === "cancel_alarm",

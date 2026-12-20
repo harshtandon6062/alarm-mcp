@@ -153,7 +153,7 @@ The [late push in the unattended run](../android/README.md#unattended-claude-run
 
 Once a wake-up reaches the phone, it fetches all still-valid commands. A late wake-up carries no alarm details and cannot revive an expired request. Concurrent fetches can return the same IDs. The phone reuses the original receipt and the Worker accepts repeated confirmations. If the connection stays down until the deadline and the phone makes no other contact, delivery can expire.
 
-`test/retry.test.js` runs the production Worker on a clock that tests move forward (`test/worker.js`). workerd's own saved alarm still decides when each wake-up fires. One check restarts workerd and waits in real time without contacting the Worker. FCM and Google sign-in are intercepted locally.
+`test/retry.test.js` runs the production Worker on a clock that tests move forward (`test/worker.js`). workerd's own saved alarm still decides when each wake-up fires. The tests' `skipToWake` returns only once the wake-up it moved the clock to has ended, push included, so a slow runner cannot record a push late or let it land in the next test (#108). One check restarts workerd and waits in real time without contacting the Worker. FCM and Google sign-in are intercepted locally.
 
 The tests let `set_alarm` return queued before simulating delivery. They cover sign-in failure before a send, a rejected send, an accepted push that never arrives, and registration after a request was queued without a token. A ten-minute delay followed by three simultaneous fetches exercises one expired request and one still valid.
 

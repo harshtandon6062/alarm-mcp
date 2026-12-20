@@ -399,6 +399,24 @@ test("a provider can give the wait as a date, and from its sign-in service", asy
   assert.deepEqual(seconds(start), [600]);
 });
 
+test("each wake-up counts at its saved time even when it is slow to reach Google", async () => {
+  const client = await paired("130015");
+  const start = now();
+  // A busy runner (#108): every sign-in takes a quarter of a second of real time.
+  authorize = async () => {
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    return Response.json({ access_token: "google" });
+  };
+  request(client, start + 24 * 60 * minute);
+  await waitForPush(1);
+  await runUntil(client, start + 3 * minute);
+  assert.deepEqual(seconds(start), [0, 30, 90, 210]);
+  // The wake-up that follows still keeps to its saved time.
+  await skip(client.key, start + 8.5 * minute - 3000 - now());
+  assert.equal(await skipToWake(client.key), true);
+  assert.deepEqual(seconds(start), [0, 30, 90, 210, 510]);
+});
+
 test("failed sends keep to the agreed intervals", async () => {
   const client = await paired("130013");
   const start = now();
