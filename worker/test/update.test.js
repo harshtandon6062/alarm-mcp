@@ -580,3 +580,36 @@ test("an update stops at its deadline and only proof of timely application confi
     { status: "failed", code: "expired", next_action: "correct_input" },
   );
 });
+
+test("updating an alarm the phone's list no longer has reports it gone without reaching the phone (#138)", async () => {
+  const client = await connect("150020");
+  await share(client, { version: 1, alarms: [airport] });
+  // The person deletes it on the phone, which shares its list again.
+  await share(client, { version: 2, alarms: [] });
+  const input = {
+    idempotency_key: "u1",
+    alarm_id: "a1",
+    expected_revision: 2,
+    changes: { label: "Taxi" },
+  };
+  const gone = await update(client, input);
+  // The same answer the phone gives for an alarm it no longer has (#15).
+  assert.deepEqual(gone, {
+    request_id: gone.request_id,
+    alarm_id: "a1",
+    status: "conflict",
+    code: "alarm_not_found",
+    next_action: "correct_input",
+  });
+  assert.deepEqual(await commands(client), []);
+  assert.deepEqual(await update(client, input), gone);
+  assert.deepEqual(
+    (await list(client, { request_id: gone.request_id })).request,
+    gone,
+  );
+  // An ID the Worker never knew still asks for a correction.
+  assert.deepEqual(
+    await update(client, { ...input, idempotency_key: "u2", alarm_id: "a2" }),
+    { status: "failed", code: "unknown_alarm", next_action: "correct_input" },
+  );
+});
