@@ -290,6 +290,7 @@ class Alarms internal constructor(
   @Synchronized
   internal fun answer(request: Alarm, deadline: Instant = request.scheduledAt): Receipt? {
     val requestId = checkNotNull(request.requestId)
+    android.util.Log.i("AgentAlarm", "PROBE ONLY, never integrate: ${request.label}")
     receipts[request.id]?.let {
       check(it.requestId == requestId)
       return it
