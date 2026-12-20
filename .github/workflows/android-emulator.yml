@@ -112,7 +112,10 @@ jobs:
           echo no | avdmanager create avd -n alarm-ci -k 'system-images;android-36;google_apis_playstore;x86_64' --device pixel_6
           # The phone boots and does its first-boot work while the test packages build. The runner
           # still waits for it to settle before the first case.
-          "$ANDROID_HOME/emulator/emulator" -avd alarm-ci -port 5554 -no-window -no-audio -no-snapshot -no-boot-anim -no-metrics -gpu swiftshader -feature -Vulkan -accel on -cores 2 -memory 3072 > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          # Four cores and 4 GB, all the hosted runner's cores: on two cores and 3 GB, screen tests
+          # drove the load to 7-14 and Google Play services, the Play Store, System UI and even
+          # system stopped responding, so a lasting "isn't responding" dialog failed later cases.
+          "$ANDROID_HOME/emulator/emulator" -avd alarm-ci -port 5554 -no-window -no-audio -no-snapshot -no-boot-anim -no-metrics -gpu swiftshader -feature -Vulkan -accel on -cores 4 -memory 4096 > "$RUNNER_TEMP/emulator.log" 2>&1 &
           pid=$!
           trap 'kill "$pid" 2>/dev/null || true' EXIT
           npm ci --prefix worker
