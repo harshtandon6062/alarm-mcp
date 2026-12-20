@@ -20,8 +20,9 @@ internal interface AlarmScheduler {
   fun scheduleSkip(alarm: Alarm)
 
   /**
-   * A silent broadcast soon after an alarm's time, which Android delivers even without exact alarm
-   * access. If access is gone by then, the alarm is reported missed instead of waiting silently.
+   * Silent broadcasts soon after an alarm's time, which Android delivers even without exact alarm
+   * access and even in Doze. If access is gone by then, the alarm is reported missed instead of
+   * waiting silently.
    */
   fun scheduleDueCheck(alarm: Alarm) {}
 
@@ -55,11 +56,18 @@ internal class AndroidAlarmScheduler(private val context: Context) : AlarmSchedu
   }
 
   override fun scheduleDueCheck(alarm: Alarm) {
+    // Both wake the phone. The window check comes within ten minutes, but Doze holds it back, so a
+    // second check that Android runs in Doze comes within an hour of the alarm's time (#100).
     alarmManager.setWindow(
-      AlarmManager.RTC,
+      AlarmManager.RTC_WAKEUP,
       alarm.nextRing.toEpochMilli(),
       SKIP_WINDOW_MILLIS,
       dueCheckIntent(alarm.id),
+    )
+    alarmManager.setAndAllowWhileIdle(
+      AlarmManager.RTC_WAKEUP,
+      alarm.nextRing.toEpochMilli(),
+      dozeCheckIntent(alarm.id),
     )
   }
 
@@ -77,6 +85,7 @@ internal class AndroidAlarmScheduler(private val context: Context) : AlarmSchedu
   override fun cancel(id: String) {
     alarmManager.cancel(ringIntent(id))
     alarmManager.cancel(dueCheckIntent(id))
+    alarmManager.cancel(dozeCheckIntent(id))
   }
 
   private fun ringIntent(alarmId: String): PendingIntent =
@@ -94,6 +103,14 @@ internal class AndroidAlarmScheduler(private val context: Context) : AlarmSchedu
       context,
       0,
       Intent(context, DueCheckReceiver::class.java).setData("agentalarm://check/$alarmId".toUri()),
+      PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+    )
+
+  private fun dozeCheckIntent(alarmId: String): PendingIntent =
+    PendingIntent.getBroadcast(
+      context,
+      0,
+      Intent(context, DueCheckReceiver::class.java).setData("agentalarm://doze-check/$alarmId".toUri()),
       PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
 
