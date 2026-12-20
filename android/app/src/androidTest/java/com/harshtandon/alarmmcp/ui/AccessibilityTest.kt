@@ -36,6 +36,7 @@ import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TestName
 import org.junit.runner.RunWith
 
 /**
@@ -52,9 +53,15 @@ class AccessibilityTest {
   private val alarms = (context.applicationContext as AgentAlarmApplication).alarms
   private val phone = TestPhone(context)
 
+  @get:Rule val test = TestName()
+
   @Before
   fun setUp() {
-    phone.allowAlarmsAndNotifications()
+    if (test.methodName.startsWith("theFirstSave")) {
+      phone.shell("appops set ${context.packageName} SCHEDULE_EXACT_ALARM allow")
+    } else {
+      phone.allowAlarmsAndNotifications()
+    }
   }
 
   @After
@@ -82,10 +89,12 @@ class AccessibilityTest {
     assertScreensPassChecks()
   }
 
+  /**
+   * The runner withdraws notifications before a case whose name starts with "theFirstSave", so the
+   * first save explains them. Withdrawing them here would stop the app, and this test with it.
+   */
   @Test
-  fun theEditorAndThePermissionExplanationPassAndroidsAccessibilityChecks() {
-    // Without notifications the first save explains them, which is checked too.
-    phone.shell("pm revoke ${context.packageName} android.permission.POST_NOTIFICATIONS")
+  fun theFirstSaveItsEditorAndItsPermissionExplanationPassAndroidsAccessibilityChecks() {
     checkEveryScreen()
     compose.onNodeWithContentDescription("Add alarm").performClick()
     compose.onNodeWithText("New alarm").assertIsDisplayed()
@@ -247,15 +256,15 @@ class AccessibilityTest {
     val touch = button.touchBoundsInRoot
     assertTrue("Only $touch of “$words” takes a tap", touch.width >= least && touch.height >= least)
 
+    val text = compose.onNode(hasText(words), useUnmergedTree = true).fetchSemanticsNode()
     val layouts = mutableListOf<TextLayoutResult>()
-    compose
-      .onNode(hasText(words), useUnmergedTree = true)
-      .fetchSemanticsNode()
-      .config[SemanticsActions.GetTextLayoutResult]
-      .action
-      ?.invoke(layouts)
-    assertTrue("No text layout for “$words”", layouts.isNotEmpty())
-    assertFalse("“$words” is cut off", layouts.any { it.hasVisualOverflow })
+    text.config[SemanticsActions.GetTextLayoutResult].action?.invoke(layouts)
+    val layout = layouts.singleOrNull()
+    assertTrue("No single text layout for “$words”", layout != null)
+    // Each check is on its own line, so a failure's line says which one failed (CI shows no messages).
+    assertTrue("The layout read for “$words” is not the one drawn", layout!!.size == text.size)
+    assertFalse("“$words” is cut off at the side", layout.didOverflowWidth)
+    assertFalse("“$words” is cut off at the bottom", layout.didOverflowHeight)
   }
 
   private fun button(words: String) = compose.onNode(hasText(words) and hasClickAction())
