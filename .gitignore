@@ -1,0 +1,6 @@
+# Release signing material stays with the owner (#27).
+*.jks
+*.keystore
+keystore.properties
+wrangler.live.jsonc
+*service-account*.json
