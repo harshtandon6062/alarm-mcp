@@ -72,6 +72,14 @@ const clock = async (data) =>
     await send("/test/clock", { method: "POST", body: JSON.stringify(data) })
   ).json();
 const installation = (key) => createHash("sha256").update(key).digest("hex");
+/**
+ * The installation and grant a connection belongs to, as the phone knows them:
+ * the hash of its key and the request it allowed. Assistants are not told (#112).
+ */
+export const ids = (client) => ({
+  installation_id: installation(client.key),
+  grant_id: client.request_id,
+});
 export const now = () => Date.now() + skipped;
 export async function skip(key, ms) {
   skipped += ms;

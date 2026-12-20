@@ -3,7 +3,7 @@ import { test, after } from "node:test";
 import assert from "node:assert/strict";
 // The test entry point shows what the Worker keeps.
 process.env.WORKER_ENTRY = "test/worker.js";
-const { connect, kept, dispose, initialize, phone, rpc, secret, share } =
+const { connect, kept, dispose, ids, phone, rpc, secret, share } =
   await import("./client.js");
 
 after(dispose);
@@ -12,8 +12,7 @@ const call = async (client, name, args) =>
   (await rpc(client.access_token, "tools/call", { name, arguments: args }))
     .structuredContent;
 const list = (client, args = {}) => call(client, "list_alarms", args);
-const grantOf = async (client) =>
-  (await initialize(client.access_token))._meta.grant_id;
+const grantOf = async (client) => ids(client).grant_id;
 const disconnect = async (client) =>
   (await phone(client.key, "revoke", { grant_id: await grantOf(client) }))
     .status;

@@ -3,7 +3,7 @@
 // request keeps its own outcome, deadline and assistant.
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { connect, rpc, phone, dispose, share, initialize } from "./client.js";
+import { connect, rpc, phone, dispose, share, ids } from "./client.js";
 
 after(dispose);
 
@@ -40,8 +40,7 @@ const answer = (client, command, fields) =>
     applied_at: new Date().toISOString(),
     ...fields,
   });
-const grantOf = async (client) =>
-  (await initialize(client.access_token))._meta.grant_id;
+const grantOf = async (client) => ids(client).grant_id;
 
 test("an edit to a creation the phone never fetched reaches the phone inside that creation", async () => {
   const client = await connect("170001");

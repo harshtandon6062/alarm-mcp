@@ -11,7 +11,7 @@ const {
   share,
   secret,
   dispose,
-  initialize,
+  ids,
   skip,
 } = await import("./client.js");
 
@@ -22,8 +22,7 @@ const call = async (client, name, input) =>
   (await rpc(client.access_token, "tools/call", { name, arguments: input }))
     .structuredContent;
 const list = (client, input = {}) => call(client, "list_alarms", input);
-const grantOf = async (client) =>
-  (await initialize(client.access_token))._meta.grant_id;
+const grantOf = async (client) => ids(client).grant_id;
 const at = (ms) => new Date(ms).toISOString();
 const fetched = async (key) =>
   (await (await phone(key, "fetch")).json()).commands;

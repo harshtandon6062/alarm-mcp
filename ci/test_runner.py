@@ -382,6 +382,12 @@ class RunnerTest(unittest.TestCase):
         # Measured in run 50311953253: the ten-minute case took 625 s.
         self.assertTrue(all(sum(map(runner.seconds, shard)) <= 625 for shard in shards))
 
+    def test_the_restart_mid_ring_case_also_gets_a_shard_of_its_own(self):
+        full = runner.plan('full')
+        restart = ('devicetest.RestartWhileRingingTest',
+                   'tenUnattendedMinutesCountFromTheFirstRingWhenTheAppRestartsMidRing')
+        self.assertIn([restart], runner.shards(full, runner.SHARDS))
+
     def test_only_a_full_run_fans_out_to_several_phones(self):
         self.assertEqual(runner.matrix('full'), list(range(runner.SHARDS)))
         for suite in ('editor', 'class:DeliveryTest', 'class:' + runner.REBOOT):
