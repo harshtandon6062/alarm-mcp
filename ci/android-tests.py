@@ -421,10 +421,16 @@ def probe_state():
         focus_now = focus(adb('shell', 'dumpsys', 'window', 'displays', timeout=10))
         now_load = load()
         print(f'  probe focus={focus_now} load={now_load:.2f}')
-        # Which processes use the CPU: names only, from the emulator's own system.
-        top = adb('shell', 'top', '-b', '-n', '1', '-m', '8', '-o', 'PID,%CPU,TIME+,NAME', timeout=20)
-        rows = [r.strip() for r in top.splitlines() if re.match(r'\s*\d+\s+[\d.]+\s', r)]
-        print('  probe top ' + ' | '.join(rows[:8]))
+        # Which processes used the CPU recently, from Android's own accounting (names only).
+        cpu = adb('shell', 'dumpsys', 'cpuinfo', timeout=20).splitlines()
+        rows = [r.strip()[:90] for r in cpu if re.match(r'\s*[\d.]+% ', r) or 'TOTAL' in r or 'CPU usage' in r or 'Load:' in r]
+        print('  probe cpu ' + ' | '.join(rows[:12]))
+        threads = adb('shell', 'ps', '-A', '-T', '-o', 'S,CMD', timeout=20).splitlines()
+        running = [t.split(None, 1)[1] for t in threads[1:] if t.split() and t.split()[0] in ('R', 'D') and len(t.split()) > 1]
+        counts = {}
+        for name in running:
+            counts[name] = counts.get(name, 0) + 1
+        print('  probe runnable ' + ', '.join(f'{k}={v}' for k, v in sorted(counts.items(), key=lambda kv: -kv[1])[:10]))
         events = adb('logcat', '-d', '-b', 'events', '-s', 'am_anr', timeout=15)
         for line in events.splitlines():
             if 'am_anr' in line and line not in PROBE_ANRS:
