@@ -18,6 +18,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.google.android.apps.common.testing.accessibility.framework.AccessibilityCheckResult.AccessibilityCheckResultType
 import com.google.android.apps.common.testing.accessibility.framework.integrations.espresso.AccessibilityValidator
+import com.google.android.apps.common.testing.accessibility.framework.replacements.Rect as AtfRect
 import com.harshtandon.alarmmcp.AgentAlarmApplication
 import com.harshtandon.alarmmcp.MainActivity
 import com.harshtandon.alarmmcp.alarm.Alarm
@@ -31,7 +32,6 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
-import org.junit.Assert.fail
 import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Rule
@@ -221,37 +221,20 @@ class AccessibilityTest {
           .flatMap { validator.checkAndReturnResults(it) }
           .filter { it.type == AccessibilityCheckResultType.ERROR }
       }
-    val problems = errors.map { it.sourceCheckClass.simpleName }.toSet()
-    // What each control too small to tap says, to tell them apart by line.
+    // Android's check measures the box a control is drawn in. Compose takes taps across at least
+    // 48 dp around a control drawn smaller, as Material asks, such as the time picker's AM and PM
+    // toggles, drawn 52 by 40 dp (runs 50593621637 and 50594532166). So a control flagged as too
+    // small passes only if the area that takes its taps is at least 48 by 48 dp.
     val small =
       errors
         .filter { it.sourceCheckClass.simpleName == "TouchTargetSizeCheck" }
-        .map { (it.element?.text ?: it.element?.contentDescription)?.toString().orEmpty() }
-    assertFalse("AM is too small to tap", small.any { it.contains("AM") })
-    assertFalse("PM is too small to tap", small.any { it.contains("PM") })
-    assertFalse("A clock number is too small to tap", small.any { it.matches(Regex("\\d{1,2}")) })
-    errors
-      .filter { it.sourceCheckClass.simpleName == "TouchTargetSizeCheck" }
-      .filter { (it.element?.text ?: it.element?.contentDescription).isNullOrEmpty() }
-      .forEach { unnamed ->
-        // Temporary probe (#25): CI shows only line numbers, so the line says what the control is.
-        val main = compose.activity.window.decorView
-        val inEditor = if (unnamed.view?.rootView === main) 0 else 1
-        val kind = unnamed.element?.className?.toString().orEmpty()
-        val type =
-          when {
-            kind.endsWith("Button") -> 0
-            kind.endsWith("ImageView") -> 1
-            kind.endsWith("EditText") -> 2
-            else -> 3
-          }
-        val bounds = unnamed.element?.boundsInScreen
-        val density = context.resources.displayMetrics.density
-        val low = if ((bounds?.height ?: 0) < 40 * density) 1 else 0
-        val narrow = if ((bounds?.width ?: 0) < 40 * density) 1 else 0
-        failAt(inEditor * 16 + type * 4 + low * 2 + narrow)
-      }
-    assertFalse("Too small to tap: $small", "TouchTargetSizeCheck" in problems)
+        .filterNot { takesATapAcrossAtLeast48Dp(it.element?.boundsInScreen) }
+    val problems =
+      errors
+        .filter { it.sourceCheckClass.simpleName != "TouchTargetSizeCheck" }
+        .map { it.sourceCheckClass.simpleName }
+        .toSet()
+    assertTrue("${small.size} controls are too small to tap", small.isEmpty())
     assertFalse("Text too faint: $problems", "TextContrastCheck" in problems)
     assertFalse("Picture too faint: $problems", "ImageContrastCheck" in problems)
     assertFalse("Nothing to say: $problems", "SpeakableTextPresentCheck" in problems)
@@ -266,41 +249,23 @@ class AccessibilityTest {
     assertTrue("Another problem: $problems", problems.isEmpty())
   }
 
-  private fun failAt(code: Int) {
-    when (code) {
-      0 -> fail("main window, button, tall, wide")
-      1 -> fail("main window, button, tall, narrow")
-      2 -> fail("main window, button, low, wide")
-      3 -> fail("main window, button, low, narrow")
-      4 -> fail("main window, image, tall, wide")
-      5 -> fail("main window, image, tall, narrow")
-      6 -> fail("main window, image, low, wide")
-      7 -> fail("main window, image, low, narrow")
-      8 -> fail("main window, field, tall, wide")
-      9 -> fail("main window, field, tall, narrow")
-      10 -> fail("main window, field, low, wide")
-      11 -> fail("main window, field, low, narrow")
-      12 -> fail("main window, other, tall, wide")
-      13 -> fail("main window, other, tall, narrow")
-      14 -> fail("main window, other, low, wide")
-      15 -> fail("main window, other, low, narrow")
-      16 -> fail("editor, button, tall, wide")
-      17 -> fail("editor, button, tall, narrow")
-      18 -> fail("editor, button, low, wide")
-      19 -> fail("editor, button, low, narrow")
-      20 -> fail("editor, image, tall, wide")
-      21 -> fail("editor, image, tall, narrow")
-      22 -> fail("editor, image, low, wide")
-      23 -> fail("editor, image, low, narrow")
-      24 -> fail("editor, field, tall, wide")
-      25 -> fail("editor, field, tall, narrow")
-      26 -> fail("editor, field, low, wide")
-      27 -> fail("editor, field, low, narrow")
-      28 -> fail("editor, other, tall, wide")
-      29 -> fail("editor, other, tall, narrow")
-      30 -> fail("editor, other, low, wide")
-      31 -> fail("editor, other, low, narrow")
-    }
+  /** Whether the Compose control drawn at [box] takes taps across at least 48 by 48 dp. */
+  private fun takesATapAcrossAtLeast48Dp(box: AtfRect?): Boolean {
+    if (box == null) return false
+    val x = (box.left + box.right) / 2f
+    val y = (box.top + box.bottom) / 2f
+    val control =
+      compose
+        .onAllNodes(hasClickAction())
+        .fetchSemanticsNodes()
+        .filter {
+          val at = it.positionOnScreen
+          x >= at.x && x <= at.x + it.size.width && y >= at.y && y <= at.y + it.size.height
+        }
+        .minByOrNull { it.size.width * it.size.height } ?: return false
+    val least = 48 * context.resources.displayMetrics.density - 1
+    val touch = control.touchBoundsInRoot
+    return touch.width >= least && touch.height >= least
   }
 
   private fun checkEveryScreen() {
