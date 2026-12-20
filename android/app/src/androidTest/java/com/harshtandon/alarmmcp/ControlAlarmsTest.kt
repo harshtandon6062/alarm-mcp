@@ -182,11 +182,13 @@ class ControlAlarmsTest {
     haveAlarm(soon, "Airport")
     switch("Airport").performClick()
 
+    // Android refuses because the app holds all the alarms it allows, so the notice says so (#145).
     phone.whileAndroidRefusesNewAlarms {
       switch("Airport").performClick()
       composeRule
         .onNodeWithText(
-          "This alarm is still off because Android could not schedule it. Try again later."
+          "This alarm is still off because your phone already has as many alarms as Android " +
+            "allows Agent Alarm. Delete alarms you no longer need first."
         )
         .assertIsDisplayed()
     }
