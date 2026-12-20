@@ -2,7 +2,7 @@ const error = (status) =>
   new Response("Connection unavailable. Start again.", { status });
 const validCode = (code) => typeof code === "string" && /^\d{6}$/.test(code);
 
-async function digest(token) {
+export async function digest(token) {
   return Array.from(
     new Uint8Array(
       await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token)),
@@ -35,6 +35,12 @@ function page(flow, waiting = false, status = 200) {
     },
   );
 }
+
+// The phone's installation credential, if the request carries a well-formed one.
+export const phoneToken = (request) =>
+  request.headers
+    .get("authorization")
+    ?.match(/^Bearer ([A-Za-z0-9_-]{43})$/)?.[1];
 
 // Removes the stored OAuth grant made for this pairing, with its tokens.
 async function forget(env, installation, id) {
@@ -82,9 +88,7 @@ export const connection = {
     }
     if (request.method !== "POST") return error(404);
     if (path.startsWith("/phone/")) {
-      const token = request.headers
-        .get("authorization")
-        ?.match(/^Bearer ([A-Za-z0-9_-]{43})$/)?.[1];
+      const token = phoneToken(request);
       if (!token) return error(401);
       const installation = await digest(token);
       const commands = env.COMMANDS.getByName(installation);

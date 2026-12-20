@@ -7,8 +7,8 @@ internal data class Receipt(
   val requestId: String,
   val alarmId: String,
   /**
-   * When Android scheduled the alarm, or null if exact alarm access was missing or the request came
-   * [tooLate].
+   * When Android scheduled the alarm, or null if exact alarm access was missing, the request came
+   * [tooLate] or a limit stopped it ([refusal]).
    */
   val appliedAt: Instant?,
   /** Whether the Worker has accepted this receipt. Until then every contact sends it again. */
@@ -27,4 +27,13 @@ internal data class Receipt(
    * (#19). Nothing was changed or scheduled, and a late copy of the request never will be.
    */
   val notDelivered: Boolean = false,
-)
+  /** Why the phone set nothing although the request came in time, when a limit stopped it. */
+  val refusal: Refusal? = null,
+) {
+  enum class Refusal {
+    /** Assistants already had [Alarms.MAX_ASSISTANT_ALARMS] current alarms (#128). */
+    AssistantLimit,
+    /** Android already held as many alarms as it lets the app register (#145). */
+    PhoneFull,
+  }
+}

@@ -60,5 +60,7 @@ internal data class UpdateAnswer(
     AccessRequired,
     /** The phone never had the request before its deadline, so nothing changed (#19). */
     NotDelivered,
+    /** Android held as many alarms as it allows the app, so the new time was refused (#145). */
+    PhoneFull,
   }
 }
