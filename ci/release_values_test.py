@@ -73,7 +73,8 @@ class ReleaseValuesTest(unittest.TestCase):
         output = done.stdout + done.stderr
         print(f'\n$ {" ".join(args[3:])}\nexit {done.returncode}\n'
               + '\n'.join(line for line in output.splitlines()
-                          if 'release' in line.lower() or 'FAIL' in line or 'BUILD' in line))
+                          if 'release' in line.lower() or line.lstrip().startswith('- ')
+                          or 'FAIL' in line or 'BUILD' in line))
         return done.returncode, output
 
     def test_a_release_build_without_any_live_value_fails_and_names_each_one(self):
