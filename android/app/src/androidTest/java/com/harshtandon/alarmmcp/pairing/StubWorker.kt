@@ -91,6 +91,7 @@ internal class StubWorker : AutoCloseable {
       // Approval makes the app fetch pending requests in the background.
       "/phone/fetch" -> JSONObject().put("commands", JSONArray())
       // A connected phone shares its alarm list.
+      "/phone/time" -> JSONObject().put("as_of", System.currentTimeMillis())
       "/phone/sync" -> JSONObject().put("status", "received")
       "/phone/register" -> JSONObject().put("status", "registered")
       else -> error("Unexpected request to $path")

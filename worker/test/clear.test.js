@@ -242,3 +242,28 @@ test("after pairing again, an alarm is known only from the phone's fresh list", 
   // A change never reuses a sequence the phone already saw.
   assert.ok(command.sequence > rename.sequence);
 });
+
+test("after pairing again, an alarm known only from the old pairing's lists is unknown, not gone (#115)", async () => {
+  const key = secret();
+  const only = await connect("210020", key);
+  assert.equal(
+    (await share(only, { version: 1, alarms: [airport] })).status,
+    200,
+  );
+  assert.equal(await disconnect(only), 200);
+  const returning = await connect("210021", key);
+  assert.equal(
+    (await share(returning, { version: 2, alarms: [] })).status,
+    200,
+  );
+  // The Worker forgot what it learned for the old assistant, so it cannot
+  // vouch that this ID ever named an alarm.
+  assert.deepEqual(
+    await call(returning, "cancel_alarm", {
+      idempotency_key: "c1",
+      alarm_id: "a1",
+      expected_revision: 2,
+    }),
+    { status: "failed", code: "unknown_alarm", next_action: "correct_input" },
+  );
+});

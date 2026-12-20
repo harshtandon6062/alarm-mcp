@@ -582,11 +582,15 @@ test("details nobody needs are dropped once delivery can no longer happen", asyn
   await skip(client.key, 6 * minute);
   await fetched(client);
   assert.deepEqual(await stored(client.key), {
-    // Only the time stays, for the phone's notice if it never had the request.
+    // Only the time stays, for the phone's notice if it never had the request,
+    // and the fact that it had a reference, for the phone's late `existing` (#116).
     requests: [
       {
         request_id: queued.request_id,
-        payload: JSON.stringify({ scheduled_at: when.scheduled_at }),
+        payload: JSON.stringify({
+          scheduled_at: when.scheduled_at,
+          has_reference: true,
+        }),
       },
     ],
     // A rename leaves nothing the Worker needs.
@@ -605,4 +609,82 @@ test("Claude discovers what not_delivered means and how long outcomes last", asy
   assert.match(description, /seven days/);
   assert.match(description, /cancel_alarm/);
   assert.match(description, /not_delivered/);
+});
+
+test("a lost 'existing' answer sent after the deadline still settles the creation (#116)", async () => {
+  const client = await connect("190030");
+  const when = ahead(5);
+  const reference = {
+    external_source: "calendar:personal",
+    external_id: "event7",
+  };
+  const pending = set(client, creation("k1", when, reference));
+  const [command] = await fetchCommands(client);
+  // The phone already had alarm m1 for this reference and left it alone, but
+  // its answer was lost.
+  const appliedAt = new Date(now()).toISOString();
+  const queued = await pending;
+  assert.equal(queued.status, "queued");
+  const plain = await set(client, creation("k2", when));
+  await skip(client.key, 6 * minute);
+  // The reference itself is gone with the other details.
+  assert.doesNotMatch(
+    JSON.stringify(await stored(client.key)),
+    /event7|calendar/,
+  );
+  const reply = await fetched(client);
+  assert.deepEqual(
+    reply.reconcile.map(({ request_id }) => request_id),
+    [queued.request_id, plain.request_id],
+  );
+  const existing = (request, applied_at) =>
+    answer(client, request, {
+      status: "existing",
+      existing_alarm_id: "m1",
+      revision: 2,
+      applied_at,
+    });
+  // Only a request that carried a reference can be answered this way, and only
+  // with proof from before the deadline.
+  assert.equal((await existing(reply.reconcile[1], appliedAt)).status, 400);
+  assert.equal(
+    (await existing(command, new Date(now()).toISOString())).status,
+    400,
+  );
+  assert.equal((await existing(command, appliedAt)).status, 200);
+  const found = {
+    request_id: queued.request_id,
+    alarm_id: "m1",
+    status: "existing",
+    revision: 2,
+    next_action: "none",
+  };
+  assert.deepEqual(await lookup(client, queued.request_id), found);
+  assert.deepEqual(await set(client, creation("k1", when, reference)), found);
+  // A repeat is accepted and the phone is no longer asked about it.
+  assert.equal((await existing(command, appliedAt)).status, 200);
+  assert.deepEqual(
+    (await fetched(client)).reconcile.map(({ request_id }) => request_id),
+    [plain.request_id],
+  );
+});
+
+test("an alarm the phone dropped is reported gone for seven days, then is unknown (#115)", async () => {
+  const client = await connect("190031");
+  const when = ahead(60 * 24 * 30);
+  await share(client, { version: 1, alarms: [listed(when)] });
+  await share(client, { version: 2, alarms: [] });
+  const remove = (idempotency_key) =>
+    cancel(client, { idempotency_key, alarm_id: "a1", expected_revision: 1 });
+  assert.equal((await remove("c1")).code, "alarm_not_found");
+  await skip(client.key, 7 * day - minute);
+  await share(client, { version: 3, alarms: [] });
+  assert.equal((await remove("c2")).code, "alarm_not_found");
+  await skip(client.key, 2 * minute);
+  await share(client, { version: 4, alarms: [] });
+  assert.deepEqual(await remove("c3"), {
+    status: "failed",
+    code: "unknown_alarm",
+    next_action: "correct_input",
+  });
 });
