@@ -2,16 +2,13 @@ package com.harshtandon.alarmmcp.access
 
 import android.media.AudioManager
 import androidx.compose.ui.test.SemanticsNodeInteraction
-import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -99,7 +96,7 @@ class AlarmVolumeWarningTest {
     waitUntilShown(true)
     assertEquals(emptyList<Int>(), stream.changes)
 
-    unmuteButton().assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp).performClick()
+    assertTakesATapOf48dp(unmuteButton()).performClick()
 
     // 11/16 of seven steps, rounded: the level Google Clock restores.
     assertEquals(listOf(5), stream.changes)
@@ -139,7 +136,7 @@ class AlarmVolumeWarningTest {
     open()
     waitUntilShown(true)
     compose.onNodeWithText(MUTED).assertIsDisplayed()
-    unmuteButton().assertIsDisplayed().assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp)
+    assertTakesATapOf48dp(unmuteButton().assertIsDisplayed())
   }
 
   /** Android's real alarm volume at its lowest step is quiet, not muted, and stays as it is. */
@@ -171,6 +168,17 @@ class AlarmVolumeWarningTest {
     val now = audio.getStreamVolume(AudioManager.STREAM_ALARM)
     val next = if (now < audio.getStreamMaxVolume(AudioManager.STREAM_ALARM)) now + 1 else now - 1
     audio.setStreamVolume(AudioManager.STREAM_ALARM, next, 0)
+  }
+
+  /**
+   * The button takes a tap across at least 48 by 48 dp, the size Android recommends, as #25 checks
+   * it. Material buttons draw 40 dp tall and take taps across 48 dp.
+   */
+  private fun assertTakesATapOf48dp(node: SemanticsNodeInteraction): SemanticsNodeInteraction {
+    val least = 48 * context.resources.displayMetrics.density - 1
+    val touch = node.fetchSemanticsNode().touchBoundsInRoot
+    assertTrue("Only $touch of Unmute takes a tap", touch.width >= least && touch.height >= least)
+    return node
   }
 
   /** Its spoken label names what it unmutes. */
