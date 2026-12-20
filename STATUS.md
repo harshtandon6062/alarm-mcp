@@ -2,7 +2,7 @@
 
 **Duet coordinates again** (Harsh, 20 December). T3 coordinated while Duet was paused on 19 December and released every claim at handoff; T3 can still advise or review on request. Duet's integration task is the only integration writer. All tests run on GitHub Actions hosted runners, never on Harsh's laptop or phone. Check issue comments and labels for live assignments, claims and pauses before assigning work. A clone, routine or status question does not resume work.
 
-Start from `integration/agent-alarm`. Read its actual HEAD with `git rev-parse HEAD` and confirm with `git ls-remote origin refs/heads/integration/agent-alarm`. Integration tip is cdf5818 (#24 review fixes, PR #90), verified on 20 December. Main remains at 88a91e9.
+Start from `integration/agent-alarm`. Read its actual HEAD with `git rev-parse HEAD` and confirm with `git ls-remote origin refs/heads/integration/agent-alarm`. Latest product integration is 22e503a (#71 and #80 diagnostics, PR #92) on cdf5818 (#24 review fixes, PR #90). Main remains at 88a91e9.
 
 ## Verified on integration
 
@@ -27,6 +27,8 @@ Start from `integration/agent-alarm`. Read its actual HEAD with `git rev-parse H
 - #23 a7ba7b5 merged Settings and appearance. [Actions run 50364984484](https://github.com/harshtandon6062/alarm-mcp/actions/runs/50364984484) passed 195 of 195 on the first attempt on five emulators. [Evidence](docs/evidence/23.tsv), rebuilt on 20 December from the five shard logs because the artifact was missing from integration.
 
 - #19, #21 and #29 integrated at 3feb423 through PR #85. Tree e9e27e2 matched all five Android shards and both hosted jobs. [212/212 emulator cases](https://github.com/harshtandon6062/alarm-mcp/actions/runs/50493247300) passed after one rerun of shard 3 (System UI unresponsive on the first attempt). [Evidence](docs/evidence/19-21-29.tsv). [Hosted checks](https://github.com/harshtandon6062/alarm-mcp/actions/runs/50493247283) passed Android builds, unit tests, lint and Worker tests (140 plus 4 skips, 144/144 with real expiry).
+
+- Flaky tests #71 and #80 22e503a, merging PR #92 at e4b175c onto ec9557c through candidate draft PR #98. Test-only: both editor tests now press Save through a shared helper (`EditorSave.kt`) that stops on its own line for each way Save can fail to save (time passed, Save disabled, scheduling unavailable, exact alarm access missing, editor still open), so a repeat names its cause. No assertion removed or relaxed. [Actions run 50592047380](https://github.com/harshtandon6062/alarm-mcp/actions/runs/50592047380) attempt 2: 218 of 218 on five emulators; actions merge c0dab9d has 22e503a's tree d8542be. Attempt 1 passed shards 0 to 3, but shard 4's emulator froze (System UI not responding, then offline) from its 16th case; that was the one re-run of that job. [Hosted checks](https://github.com/harshtandon6062/alarm-mcp/actions/runs/50592047372): Android builds, unit tests and lint; Worker 152 pass, 4 skipped; real-time expiry 156 of 156. [Evidence](docs/evidence/71-80.tsv). Both issues stay open: the change explains a repeat but does not prove a cause.
 
 - #24 review fixes cdf5818, fast-forwarding from 3feb423 to PR #90's head. They answer both [standards](docs/reviews/24-standards.md) and [specification](docs/reviews/24-specification.md) findings: grants rechecked after async waits (revocation during refresh, delayed uploads across a new pairing, concurrent retries), interrupted removals and edits finished on restart before any confirmation, stale broadcasts ignored after a move, replay protection kept apart from the seven-day request lookup (no duplicate after an earlier move), and offline expiry cleanup from the scheduled handler. Actions merge 9bde854 has cdf5818's tree 66c7f69. [Actions run 50508142210](https://github.com/harshtandon6062/alarm-mcp/actions/runs/50508142210): 218 of 218 on the first attempt on five emulators. [Hosted checks](https://github.com/harshtandon6062/alarm-mcp/actions/runs/50508142310): Android builds, unit tests and lint; Worker `npm test` 152 pass, 4 skipped; real-time expiry 156 of 156. [Evidence](docs/evidence/24.tsv). Moves folded into a creation before dc0cd4d may not keep their original deadline. #24 does not pass until the physical checks on the release candidate are recorded.
 
@@ -69,7 +71,7 @@ Each ticket has one fresh task, named in its issue's claim comment. Check the is
 - #25 accessibility and device behaviour on emulators; hardware coverage waits for the release candidate.
 - #27 release preparation, privacy disclosures and reviewer access. Needs Harsh's link addresses. No publishing, signing with production keys or Play submission without his approval.
 - #28 final independent reviews and release readiness, after #25 to #27. Review the whole integration against 88a91e9 and #1.
-- Flaky tests #71 (line 308) and #80 (line 163).
+- Flaky tests #71 (line 308) and #80 (line 163): diagnostics integrated in 22e503a; watch for a repeat.
 - Physical-phone checks, including live pairing, unattended delivery, locked ringing and #25's hardware coverage, happen on the feature-complete release candidate (Harsh, 19 December). Don't block candidate work on them, and don't count emulator results as hardware passes. They are mandatory before release.
 
 ## Next work and decisions
