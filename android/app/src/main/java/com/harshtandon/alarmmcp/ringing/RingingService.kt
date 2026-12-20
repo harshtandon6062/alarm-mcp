@@ -207,33 +207,14 @@ class RingingService : Service() {
 
   private fun playDefaultSound(type: Int): MediaPlayer? {
     val uri = RingtoneManager.getActualDefaultRingtoneUri(this, type) ?: return null
-    return play("Default sound of type $type") { setDataSource(this@RingingService, uri) }
+    return play(this, "Default sound of type $type") { setDataSource(this@RingingService, uri) }
   }
 
   private fun playOwnSound(): MediaPlayer? {
     Log.w(TAG, "No default sound plays, so the app's own sound does")
-    return play("The app's own sound") {
+    return play(this, "The app's own sound") {
       resources.openRawResourceFd(R.raw.fallback_alarm).use { setDataSource(it) }
     }
-  }
-
-  private fun play(sound: String, setSource: MediaPlayer.() -> Unit): MediaPlayer? {
-    val candidate = MediaPlayer()
-    try {
-      candidate.setAudioAttributes(ALARM_AUDIO)
-      candidate.setWakeMode(this, PowerManager.PARTIAL_WAKE_LOCK)
-      candidate.setSource()
-      candidate.isLooping = true
-      candidate.prepare()
-      candidate.start()
-      return candidate
-    } catch (error: IOException) {
-      Log.w(TAG, "$sound is unavailable", error)
-    } catch (error: SecurityException) {
-      Log.w(TAG, "$sound is not readable", error)
-    }
-    candidate.release()
-    return null
   }
 
   private fun vibrate() {
@@ -308,6 +289,29 @@ class RingingService : Service() {
         .setUsage(AudioAttributes.USAGE_ALARM)
         .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
         .build()
+
+    internal fun play(
+      context: Context,
+      sound: String,
+      setSource: MediaPlayer.() -> Unit,
+    ): MediaPlayer? {
+      val candidate = MediaPlayer()
+      try {
+        candidate.setAudioAttributes(ALARM_AUDIO)
+        candidate.setWakeMode(context, PowerManager.PARTIAL_WAKE_LOCK)
+        candidate.setSource()
+        candidate.isLooping = true
+        candidate.prepare()
+        candidate.start()
+        return candidate
+      } catch (error: IOException) {
+        Log.w(TAG, "$sound is unavailable", error)
+      } catch (error: SecurityException) {
+        Log.w(TAG, "$sound is not readable", error)
+      }
+      candidate.release()
+      return null
+    }
 
     private val ringingAlarms = MutableStateFlow(emptyList<Alarm>())
 
