@@ -4,7 +4,12 @@ import android.content.res.Configuration
 import android.graphics.Color
 import android.os.Build
 import android.view.View
+import kotlin.math.abs
 import android.view.inspector.WindowInspector
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasClickAction
@@ -235,21 +240,24 @@ class AccessibilityTest {
       .filter { (it.element?.text ?: it.element?.contentDescription).isNullOrEmpty() }
       .forEach { unnamed ->
         // Temporary probe (#25): CI shows only line numbers, so the line says what the control is.
-        val main = compose.activity.window.decorView
-        val inEditor = if (unnamed.view?.rootView === main) 0 else 1
-        val kind = unnamed.element?.className?.toString().orEmpty()
-        val type =
-          when {
-            kind.endsWith("Button") -> 0
-            kind.endsWith("ImageView") -> 1
-            kind.endsWith("EditText") -> 2
-            else -> 3
+        val b = checkNotNull(unnamed.element?.boundsInScreen) { "No bounds" }
+        val node =
+          compose.onAllNodes(SemanticsMatcher("any") { true }).fetchSemanticsNodes().firstOrNull {
+            abs(it.positionOnScreen.x - b.left) < 2 && abs(it.positionOnScreen.y - b.top) < 2 &&
+              abs(it.size.width - b.width) < 2 && abs(it.size.height - b.height) < 2
           }
-        val bounds = unnamed.element?.boundsInScreen
-        val density = context.resources.displayMetrics.density
-        val low = if ((bounds?.height ?: 0) < 40 * density) 1 else 0
-        val narrow = if ((bounds?.width ?: 0) < 40 * density) 1 else 0
-        failAt(inEditor * 16 + type * 4 + low * 2 + narrow)
+        val desc = node?.config?.getOrNull(SemanticsProperties.ContentDescription)?.joinToString()
+        val text = node?.config?.getOrNull(SemanticsProperties.Text)?.joinToString()
+        when {
+          node == null -> fail("No Compose node has its bounds")
+          desc.orEmpty().contains("o'clock") -> fail("An hour on the dial")
+          desc.orEmpty().contains("minute") -> fail("A minute on the dial")
+          !desc.isNullOrEmpty() -> fail("Has a description Android's check did not read")
+          !text.isNullOrEmpty() -> fail("Has words Android's check did not read")
+          SemanticsProperties.Role in node.config -> fail("Has a role but no name")
+          SemanticsActions.OnClick in node.config -> fail("Takes a tap with no role or name")
+          else -> fail("Something else")
+        }
       }
     assertFalse("Too small to tap: $small", "TouchTargetSizeCheck" in problems)
     assertFalse("Text too faint: $problems", "TextContrastCheck" in problems)
@@ -264,43 +272,6 @@ class AccessibilityTest {
     assertFalse("Redundant description: $problems", "RedundantDescriptionCheck" in problems)
     assertFalse("Clickable span: $problems", "ClickableSpanCheck" in problems)
     assertTrue("Another problem: $problems", problems.isEmpty())
-  }
-
-  private fun failAt(code: Int) {
-    when (code) {
-      0 -> fail("main window, button, tall, wide")
-      1 -> fail("main window, button, tall, narrow")
-      2 -> fail("main window, button, low, wide")
-      3 -> fail("main window, button, low, narrow")
-      4 -> fail("main window, image, tall, wide")
-      5 -> fail("main window, image, tall, narrow")
-      6 -> fail("main window, image, low, wide")
-      7 -> fail("main window, image, low, narrow")
-      8 -> fail("main window, field, tall, wide")
-      9 -> fail("main window, field, tall, narrow")
-      10 -> fail("main window, field, low, wide")
-      11 -> fail("main window, field, low, narrow")
-      12 -> fail("main window, other, tall, wide")
-      13 -> fail("main window, other, tall, narrow")
-      14 -> fail("main window, other, low, wide")
-      15 -> fail("main window, other, low, narrow")
-      16 -> fail("editor, button, tall, wide")
-      17 -> fail("editor, button, tall, narrow")
-      18 -> fail("editor, button, low, wide")
-      19 -> fail("editor, button, low, narrow")
-      20 -> fail("editor, image, tall, wide")
-      21 -> fail("editor, image, tall, narrow")
-      22 -> fail("editor, image, low, wide")
-      23 -> fail("editor, image, low, narrow")
-      24 -> fail("editor, field, tall, wide")
-      25 -> fail("editor, field, tall, narrow")
-      26 -> fail("editor, field, low, wide")
-      27 -> fail("editor, field, low, narrow")
-      28 -> fail("editor, other, tall, wide")
-      29 -> fail("editor, other, tall, narrow")
-      30 -> fail("editor, other, low, wide")
-      31 -> fail("editor, other, low, narrow")
-    }
   }
 
   private fun checkEveryScreen() {
