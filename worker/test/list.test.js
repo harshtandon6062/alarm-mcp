@@ -33,7 +33,7 @@ const airport = {
 };
 
 test("Claude reads the phone's latest alarms with their revisions, authors and sync time", async () => {
-  const client = await connect("130001");
+  const client = await connect();
   const before = Date.now();
   assert.equal(
     (await share(client, { version: 1, alarms: [airport] })).status,
@@ -47,7 +47,7 @@ test("Claude reads the phone's latest alarms with their revisions, authors and s
 });
 
 test("a delayed older copy never replaces the current list", async () => {
-  const client = await connect("130002");
+  const client = await connect();
   await share(client, { version: 2, alarms: [] });
   const current = await list(client);
   assert.equal(
@@ -58,7 +58,7 @@ test("a delayed older copy never replaces the current list", async () => {
 });
 
 test("only a well-formed list from the paired phone is kept, without Recent or other extras", async () => {
-  const client = await connect("130003");
+  const client = await connect();
   const extra = { ...airport, label: undefined, outcome: "Missed" };
   assert.equal(
     (
@@ -125,7 +125,7 @@ const applied = ({ request_id, alarm_id }) => ({
 });
 
 test("a confirmed change missing from the list makes it outdated until the phone sends a newer one", async () => {
-  const client = await connect("130004");
+  const client = await connect();
   await share(client, { version: 1, alarms: [] });
   const result = set(client);
   const command = await fetchOne(client);
@@ -149,7 +149,7 @@ test(
   "a list the phone has not refreshed for a minute carries a warning",
   { skip: !process.env.REAL_TIME },
   async () => {
-    const client = await connect("130005");
+    const client = await connect();
     await share(client, { version: 1, alarms: [airport] });
     const fresh = await list(client);
     assert.ok(!("warning" in fresh));
@@ -162,7 +162,7 @@ test(
 );
 
 test("assistants on one phone share its list but not each other's requests", async () => {
-  const owner = await connect("130006");
+  const owner = await connect();
   const result = set(owner);
   const command = await fetchOne(owner);
   await phone(owner.key, "ack", applied(command));
@@ -174,19 +174,19 @@ test("assistants on one phone share its list but not each other's requests", asy
   assert.equal(request.status, "confirmed");
   assert.deepEqual(shared.alarms, [airport]);
   assert.deepEqual(
-    await list(await connect("130007", owner.key), { request_id }),
+    await list(await connect(owner.key), { request_id }),
     {
       ...shared,
       request: { status: "unavailable", next_action: "none" },
     },
   );
-  const stranger = await list(await connect("130008"), { request_id });
+  const stranger = await list(await connect(), { request_id });
   assert.equal(stranger.alarms, null);
   assert.equal(stranger.synced_at, null);
 });
 
 test("a request missing from a current list stays unconfirmed rather than failed", async () => {
-  const client = await connect("130009");
+  const client = await connect();
   const result = set(client);
   const { request_id, alarm_id } = await fetchOne(client);
   await share(client, { version: 1, alarms: [] });
@@ -206,7 +206,7 @@ test(
   "a request that expired unconfirmed is uncertain until the phone proves it was applied in time",
   { skip: !process.env.REAL_TIME },
   async () => {
-    const client = await connect("130010");
+    const client = await connect();
     const due = new Date(Math.ceil((Date.now() + 2000) / 60000) * 60000);
     const result = set(client, {
       date: due.toISOString().slice(0, 10),
@@ -232,7 +232,7 @@ test(
 );
 
 test("the tool description explains every field and which values are a person's", async () => {
-  const client = await connect("130011");
+  const client = await connect();
   const { tools } = await rpc(client.access_token, "tools/list");
   const { description } = tools.find((tool) => tool.name === "list_alarms");
   for (const word of [...Object.keys(airport), "synced_at", "warning", "user"])
@@ -240,7 +240,7 @@ test("the tool description explains every field and which values are a person's"
 });
 
 test("a snoozed alarm shows its next ring without a new revision", async () => {
-  const client = await connect("130012");
+  const client = await connect();
   const snoozed = { ...airport, snoozed_until: "2099-01-15T01:40:00Z" };
   await share(client, { version: 1, alarms: [airport] });
   await share(client, { version: 2, alarms: [snoozed] });

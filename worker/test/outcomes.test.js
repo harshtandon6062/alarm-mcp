@@ -11,7 +11,7 @@ const {
   share,
   secret,
   dispose,
-  initialize,
+  ids,
   skip,
 } = await import("./client.js");
 
@@ -22,8 +22,7 @@ const call = async (client, name, input) =>
   (await rpc(client.access_token, "tools/call", { name, arguments: input }))
     .structuredContent;
 const list = (client, input = {}) => call(client, "list_alarms", input);
-const grantOf = async (client) =>
-  (await initialize(client.access_token))._meta.grant_id;
+const grantOf = async (client) => ids(client).grant_id;
 const at = (ms) => new Date(ms).toISOString();
 const fetched = async (key) =>
   (await (await phone(key, "fetch")).json()).commands;
@@ -38,10 +37,10 @@ const ended = (alarm_id, created_by, outcome, change = {}) => ({
   ...change,
 });
 
-async function twoAssistants(first, second) {
+async function twoAssistants() {
   const key = secret();
-  const claude = await connect(first, key);
-  const other = await connect(second, key);
+  const claude = await connect(key);
+  const other = await connect(key);
   return {
     key,
     claude,
@@ -52,7 +51,7 @@ async function twoAssistants(first, second) {
 }
 
 test("the assistant that created an alarm reads only the alarm ID, reference, outcome and its time", async () => {
-  const { claude, other, g1, g2 } = await twoAssistants("290001", "290002");
+  const { claude, other, g1, g2 } = await twoAssistants();
   await share(claude, {
     version: 1,
     alarms: [],
@@ -88,7 +87,7 @@ test("the assistant that created an alarm reads only the alarm ID, reference, ou
 });
 
 test("each of the five outcomes reaches its creator, and anything else is refused", async () => {
-  const client = await connect("290003");
+  const client = await connect();
   const grant = await grantOf(client);
   const outcomes = ["deleted", "dismissed", "missed", "skipped", "cancelled"];
   const copy = {
@@ -123,13 +122,13 @@ test("each of the five outcomes reaches its creator, and anything else is refuse
 });
 
 test("an assistant with nothing that ended gets no outcomes", async () => {
-  const client = await connect("290004");
+  const client = await connect();
   await share(client, { version: 1, alarms: [] });
   assert.ok(!("outcomes" in (await list(client))));
 });
 
 test("a record stays until seven days after the alarm was due, even when it ended early or the phone is offline", async () => {
-  const client = await connect("290005");
+  const client = await connect();
   const grant = await grantOf(client);
   const now = Date.now();
   await share(client, {
@@ -164,10 +163,7 @@ test("a record stays until seven days after the alarm was due, even when it ende
 });
 
 test("disconnecting the creator removes its records at once, and a late copy cannot bring them back", async () => {
-  const { key, claude, other, g1, g2 } = await twoAssistants(
-    "290006",
-    "290007",
-  );
+  const { key, claude, other, g1, g2 } = await twoAssistants();
   const copy = (version) => ({
     version,
     alarms: [],
@@ -183,7 +179,7 @@ test("disconnecting the creator removes its records at once, and a late copy can
   );
   assert.equal((await phone(key, "sync", { ...copy(2), as_of })).status, 200);
   // Pairing the same assistant again makes a new grant that cannot read them.
-  const again = await connect("290008", key);
+  const again = await connect(key);
   assert.notEqual(await grantOf(again), g1);
   assert.ok(!("outcomes" in (await list(again))));
   assert.deepEqual(
@@ -193,7 +189,7 @@ test("disconnecting the creator removes its records at once, and a late copy can
 });
 
 test("an alarm's outcome is reported apart from the outcome of the request that set it", async () => {
-  const client = await connect("290009");
+  const client = await connect();
   const grant = await grantOf(client);
   const request = await call(client, "set_alarm", {
     idempotency_key: "k1",
@@ -226,7 +222,7 @@ test("an alarm's outcome is reported apart from the outcome of the request that 
 });
 
 test("a deleted alarm's outcome neither blocks a fresh creation for the same commitment nor lets an old request run again", async () => {
-  const client = await connect("290010");
+  const client = await connect();
   const grant = await grantOf(client);
   const input = (idempotency_key) => ({
     idempotency_key,
@@ -282,7 +278,7 @@ test("pairing and the tool tell the assistant what it learns about its ended ala
     html,
     /how alarms it creates ended[^<]*seven days after they were due[^<]*never sees Recent/,
   );
-  const client = await connect("290011");
+  const client = await connect();
   const { tools } = await rpc(client.access_token, "tools/list");
   const { description } = tools.find(({ name }) => name === "list_alarms");
   assert.match(description, /outcomes/);

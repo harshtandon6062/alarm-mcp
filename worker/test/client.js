@@ -72,20 +72,38 @@ const clock = async (data) =>
     await send("/test/clock", { method: "POST", body: JSON.stringify(data) })
   ).json();
 const installation = (key) => createHash("sha256").update(key).digest("hex");
+/**
+ * The installation and grant a connection belongs to, as the phone knows them:
+ * the hash of its key and the request it allowed. Assistants are not told (#112).
+ */
+export const ids = (client) => ({
+  installation_id: installation(client.key),
+  grant_id: client.request_id,
+});
 export const now = () => Date.now() + skipped;
 export async function skip(key, ms) {
   skipped += ms;
   await clock({ installation: installation(key), skip: ms });
 }
-/** Moves to the next timer while a phone retry is pending. Ignores cleanup-only timers. */
+/**
+ * Moves to the next timer while a phone retry is pending, and returns once that
+ * timer's work, push included, has ended. Ignores cleanup-only timers.
+ */
 export async function skipToWake(key) {
-  let wait;
-  while (
-    (wait = await clock({ installation: installation(key) })) === "running"
-  )
-    await new Promise((resolve) => setTimeout(resolve, 5));
+  const state = () => clock({ installation: installation(key) });
+  const pause = () => new Promise((resolve) => setTimeout(resolve, 5));
+  let current;
+  while ((current = await state()).wait === "running") await pause();
+  const { wait, finished } = current;
   if (wait === null) return false;
   if (wait > 0) await skip(key, wait);
+  // workerd fires the timer in real time, and a busy runner can take a while
+  // to send its push. Moving on before then would let the push land after the
+  // clock moved again, or in the next test (#108).
+  for (let i = 0; (await state()).finished === finished; i++) {
+    assert.ok(i < 2000, "The wake-up never ran");
+    await pause();
+  }
   return true;
 }
 /** The details the Worker still keeps for an installation's requests (test entry only). */
@@ -95,6 +113,10 @@ export async function stored(key) {
 /** Saved values and request details an installation still has (test entry only, #21). */
 export async function kept(key) {
   return (await send("/test/kept?installation=" + installation(key))).json();
+}
+/** Every pairing code the Worker still holds (test entry only, #109). */
+export async function heldCodes() {
+  return (await send("/test/codes")).json();
 }
 export async function dispose() {
   await server.dispose();
@@ -114,9 +136,9 @@ const phone = (key, action, data = {}) =>
     },
     body: JSON.stringify(data),
   });
-/** Sends the phone's list as the app does, just after asking for the Worker's time. */
+/** Sends the phone's list as the app does, just after asking for the Worker's time (#111). */
 export async function share({ key }, copy) {
-  const { as_of } = await (await phone(key, "fetch")).json();
+  const { as_of } = await (await phone(key, "time")).json();
   return phone(key, "sync", { ...copy, as_of });
 }
 const form = (path, data, from = origin) =>
@@ -175,20 +197,24 @@ async function browser(
   };
 }
 
-async function pending(code, key = secret()) {
+/** Starts pairing on the phone, then enters the code the Worker picked in a browser. */
+async function pending(key = secret()) {
   const client = await browser();
-  assert.equal((await phone(key, "start", { code })).status, 200);
+  const started = await phone(key, "start");
+  assert.equal(started.status, 200);
+  const { code } = await started.json();
   assert.equal((await client.enter(code)).status, 200);
   const { request_id } = await (await phone(key, "status")).json();
   return {
     ...client,
     key,
+    code,
     request_id,
     decide: (action) => phone(key, action, { request_id }),
   };
 }
-async function connect(code, key) {
-  const client = await pending(code, key);
+async function connect(key) {
+  const client = await pending(key);
   assert.equal((await client.decide("allow")).status, 200);
   return exchange(client);
 }
