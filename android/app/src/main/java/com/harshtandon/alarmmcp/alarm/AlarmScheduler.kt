@@ -26,6 +26,12 @@ internal interface AlarmScheduler {
    */
   fun scheduleDueCheck(alarm: Alarm) {}
 
+  /**
+   * One more silent check at [at], for an alarm whose ring Android may have lost while exact alarm
+   * access was off but that was too recent to report when access came back (#130).
+   */
+  fun scheduleFollowUpCheck(alarm: Alarm, at: java.time.Instant) {}
+
   fun cancel(id: String)
 }
 

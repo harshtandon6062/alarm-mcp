@@ -50,6 +50,12 @@ class MissedWithoutAccessTest {
       checks[alarm.id] = alarm.nextRing
     }
 
+    val followUps = mutableMapOf<String, Instant>()
+
+    override fun scheduleFollowUpCheck(alarm: Alarm, at: Instant) {
+      followUps[alarm.id] = at
+    }
+
     override fun cancel(id: String) {
       rings.remove(id)
       skips.remove(id)
@@ -128,6 +134,37 @@ class MissedWithoutAccessTest {
     assertEquals(listOf(coffee), missed.map { it.id })
     assertEquals(mapOf(passport to passportAt), phone.rings)
     assertEquals(mapOf(coffee to Outcome.Missed), open().outcomes())
+  }
+
+  /**
+   * #130: access comes back within a minute of an alarm it kept from ringing, before the silent
+   * checks report it. The ring may look in flight, so the alarm is not reported yet, but a check
+   * after that minute must report it, even if the app is never opened.
+   */
+  @Test
+  fun accessReturnedWithinAMinuteOfAnAlarmLeavesACheckThatReportsItMissed() {
+    for (seconds in listOf(10L, 30L, 59L)) {
+      directory.deleteRecursively()
+      directory.mkdirs()
+      phone.allowed = true
+      phone.followUps.clear()
+      now = Instant.parse("2099-01-01T00:00:00Z")
+      val (coffee, passport) = setUp()
+      phone.withdraw()
+      now = coffeeAt.plusSeconds(seconds)
+      phone.allowed = true
+
+      val alarms = open()
+      assertTrue("$seconds s: still in flight", alarms.refreshExactAlarmAccess().isEmpty())
+      val check = checkNotNull(phone.followUps[coffee]) { "$seconds s: no follow-up check" }
+      assertTrue("$seconds s: check inside the minute", check.isAfter(coffeeAt.plus(Alarms.IN_FLIGHT)))
+      assertFalse("$seconds s: the future alarm needs none", passport in phone.followUps)
+
+      // The check runs in a new process, as the app may have stopped meanwhile.
+      now = check
+      assertEquals(listOf(coffee), open().refreshExactAlarmAccess().map { it.id })
+      assertEquals(mapOf(coffee to Outcome.Missed), open().outcomes())
+    }
   }
 
   @Test
