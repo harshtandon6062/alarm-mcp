@@ -9,15 +9,17 @@ const { browser, dispose, heldCodes, phone, secret } = await import(
 
 after(dispose);
 
-// Until #109 the phone sent the digits it wanted, and held them when free.
-const start = async (key, wanted) => {
-  const response = await phone(key, "start", { code: wanted });
+const start = async (key) => {
+  const response = await phone(key, "start");
   assert.equal(response.status, 200);
-  return (await response.json()).code ?? wanted;
+  const { code } = await response.json();
+  assert.match(code, /^\d{6}$/);
+  return code;
 };
 
 test("/phone/start answers the same whether or not another phone holds a code", async () => {
-  const held = await start(secret(), "246810");
+  const held = await start(secret());
+  // Any other code the caller might try. Whether someone holds it makes no difference.
   const free = held === "999990" ? "999991" : "999990";
   const onHeld = await phone(secret(), "start", { code: held });
   const onFree = await phone(secret(), "start", { code: free });
@@ -30,9 +32,11 @@ test("/phone/start answers the same whether or not another phone holds a code", 
 
 test("regenerating a code frees the previous one", async () => {
   const key = secret();
-  const first = await start(key, "135791");
-  const second = await start(key, "135793");
-  assert.notEqual(first, second);
+  const first = await start(key);
+  let second;
+  // A fresh draw can repeat the freed code, about once in a million.
+  do second = await start(key);
+  while (second === first);
   const codes = await heldCodes();
   assert.ok(codes.includes(second));
   assert.ok(!codes.includes(first), "the replaced code is no longer held");

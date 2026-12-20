@@ -33,7 +33,7 @@ const set = async (client, input = args) =>
   ).structuredContent;
 
 test("Claude discovers set_alarm and an unanswered creation stays queued", async () => {
-  const client = await connect("120001");
+  const client = await connect();
   const { tools } = await rpc(client.access_token, "tools/list");
   assert.equal(tools[0].name, "set_alarm");
   for (const term of [
@@ -74,7 +74,7 @@ async function fetchOne(client) {
   assert.fail("No command");
 }
 test("only timely matching evidence from the paired phone confirms a creation", async () => {
-  const client = await connect("120002");
+  const client = await connect();
   const pending = set(client);
   const { request_id, alarm_id } = await fetchOne(client);
   const ack = {
@@ -111,7 +111,7 @@ test("only timely matching evidence from the paired phone confirms a creation", 
 });
 
 test("invalid, expired and ambiguous creations never reach Android", async () => {
-  const client = await connect("120003");
+  const client = await connect();
   for (const [input, code] of [
     [{ time_zone: "Mars/Base" }, "invalid_time_zone"],
     [{ date: "2000-02-01" }, "expired"],
@@ -136,7 +136,7 @@ test("invalid, expired and ambiguous creations never reach Android", async () =>
 });
 
 test("FCM can fetch the saved creation immediately but receives no alarm details", async () => {
-  const client = await connect("120004");
+  const client = await connect();
   assert.equal(
     (await phone(client.key, "register", { token: "device" })).status,
     200,
@@ -195,7 +195,7 @@ test("FCM can fetch the saved creation immediately but receives no alarm details
 });
 
 test("concurrent identical calls share one alarm and a changed key payload is rejected", async () => {
-  const client = await connect("120005");
+  const client = await connect();
   const pending = Promise.all([set(client), set(client)]);
   const { request_id, alarm_id } = await fetchOne(client);
   await phone(client.key, "ack", {
@@ -219,9 +219,9 @@ test("concurrent identical calls share one alarm and a changed key payload is re
 });
 
 test("one key used by two assistants on a phone and by an assistant on another phone sets an alarm for each", async () => {
-  const first = await connect("120020");
-  const second = await connect("120021", first.key);
-  const elsewhere = await connect("120022");
+  const first = await connect();
+  const second = await connect(first.key);
+  const elsewhere = await connect();
   const results = Promise.all([
     set(first),
     set(second),
@@ -276,7 +276,7 @@ const lookup = async (client, request_id) =>
   )?.structuredContent;
 
 test("list_alarms reports a queued request separately from unavailable current state", async () => {
-  const client = await connect("120006");
+  const client = await connect();
   const { tools } = await rpc(client.access_token, "tools/list");
   assert.ok(
     tools.some(
@@ -307,7 +307,7 @@ test("list_alarms reports a queued request separately from unavailable current s
 });
 
 test("a lost response replays the saved confirmation after Worker restart", async () => {
-  const client = await connect("120007");
+  const client = await connect();
   const lost = set(client);
   const { request_id, alarm_id } = await fetchOne(client);
   const ack = {
@@ -338,7 +338,7 @@ test("a lost response replays the saved confirmation after Worker restart", asyn
 });
 
 test("unknown requests and requests from another grant or installation are indistinguishable", async () => {
-  const owner = await connect("120008");
+  const owner = await connect();
   const pending = set(owner);
   const { request_id, alarm_id } = await fetchOne(owner);
   await phone(owner.key, "ack", {
@@ -355,8 +355,8 @@ test("unknown requests and requests from another grant or installation are indis
     next_action: "none",
   });
   for (const client of [
-    await connect("120009", owner.key),
-    await connect("120010"),
+    await connect(owner.key),
+    await connect(),
   ]) {
     assert.deepEqual(await lookup(client, request_id), unknown);
     const forged = await rpc(client.access_token, "tools/call", {
@@ -371,7 +371,7 @@ test("unknown requests and requests from another grant or installation are indis
 });
 
 test("a lost Allow reply can be retried by the same phone after exchange and restart", async () => {
-  const request = await pending("120011");
+  const request = await pending();
   await request.decide("allow"); // The phone never receives the response.
   const client = await exchange(request);
   await restart();
@@ -405,7 +405,7 @@ test(
   "expiry stops delivery but timely application evidence still confirms the request",
   { timeout: 80000 },
   async () => {
-    const client = await connect("120012");
+    const client = await connect();
     // The tool accepts whole minutes. Leave enough time for the first fetch.
     const deadline = Math.ceil((Date.now() + 5000) / 60000) * 60000;
     const at = new Date(deadline).toISOString();
@@ -466,7 +466,7 @@ const tooLate = ({ request_id, alarm_id }) => ({
 });
 
 test("a request the phone read too late is reported as not set", async () => {
-  const client = await connect("120013");
+  const client = await connect();
   const call = set(client, { ...args, idempotency_key: "late1" });
   const command = await fetchOne(client);
   assert.equal(command.changes.external_id, undefined);
@@ -507,7 +507,7 @@ test(
   "a too-late reply after the deadline replaces the uncertain expired result",
   { timeout: 80000, skip: !process.env.REAL_TIME },
   async () => {
-    const client = await connect("120014");
+    const client = await connect();
     const deadline = Math.ceil((Date.now() + 5000) / 60000) * 60000;
     const at = new Date(deadline).toISOString();
     const input = {

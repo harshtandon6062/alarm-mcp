@@ -8,7 +8,7 @@ after(dispose);
 // readOnlyHint or destructiveHint on every tool (#27). Claude asks before a
 // destructive call, so only a change to an existing alarm counts as one.
 test("every tool carries a title and the hints Claude's directory requires", async () => {
-  const client = await connect("270001");
+  const client = await connect();
   const { tools } = await rpc(client.access_token, "tools/list");
   const hints = Object.fromEntries(
     tools.map(({ name, title, annotations }) => [

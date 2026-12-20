@@ -7,14 +7,14 @@ const { pending, exchange, phone, dispose, initialize } =
 after(dispose);
 
 test("only an allowed request can repair a missing phone grant before token exchange", async () => {
-  const cancelled = await pending("160001");
+  const cancelled = await pending();
   assert.equal((await cancelled.finish()).status, 202);
   assert.equal((await cancelled.decide("cancel")).status, 200);
   assert.equal((await cancelled.finish()).status, 400);
   assert.equal((await phone(cancelled.key, "fetch")).status, 401);
 
   // The very first grant write is still unused on this installation.
-  const request = await pending("160002", cancelled.key);
+  const request = await pending(cancelled.key);
   assert.equal((await request.decide("allow")).status, 500);
   assert.equal((await phone(request.key, "fetch")).status, 401);
   const register = () =>

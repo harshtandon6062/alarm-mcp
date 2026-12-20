@@ -53,10 +53,10 @@ const renew = (client) =>
     resource,
   });
 // Two assistants on one phone, each with a request the phone has not fetched.
-async function twoAssistants(first, second) {
+async function twoAssistants() {
   const key = secret();
-  const leaving = await connect(first, key);
-  const staying = await connect(second, key);
+  const leaving = await connect(key);
+  const staying = await connect(key);
   assert.equal((await set(leaving, "k1")).status, "queued");
   assert.equal(
     (await set(staying, "k2", { time: "08:00", label: "Station" })).status,
@@ -66,7 +66,7 @@ async function twoAssistants(first, second) {
 }
 
 test("disconnecting one assistant rejects its access and renewal at once", async () => {
-  const { key, leaving, grant } = await twoAssistants("200001", "200002");
+  const { key, leaving, grant } = await twoAssistants();
   const { installation_id } = (await initialize(leaving.access_token))._meta;
   assert.equal(await storedGrants(installation_id), 2);
   const revoked = await revoke(key, grant);
@@ -83,7 +83,7 @@ test("disconnecting one assistant rejects its access and renewal at once", async
 });
 
 test("disconnecting one assistant keeps the other's access and work", async () => {
-  const { key, staying, grant } = await twoAssistants("200003", "200004");
+  const { key, staying, grant } = await twoAssistants();
   const before = await set(staying, "k2", { time: "08:00", label: "Station" });
   assert.equal((await revoke(key, grant)).status, 200);
   assert.equal((await mcp(staying)).status, 200);
@@ -104,9 +104,9 @@ test("disconnecting one assistant keeps the other's access and work", async () =
 
 test("the disconnected assistant's pending work is discarded, including cancellations", async () => {
   const key = secret();
-  const leaving = await connect("200005", key);
+  const leaving = await connect(key);
   // Another assistant keeps the phone connected.
-  await connect("200010", key);
+  await connect(key);
   const grant = await grantOf(leaving);
   const queued = await set(leaving, "k1");
   // The phone receives the creation, so cancelling it needs the phone too.
@@ -136,7 +136,7 @@ test("the disconnected assistant's pending work is discarded, including cancella
 
 test("a repeated disconnection succeeds, even after the last assistant is gone", async () => {
   const key = secret();
-  const only = await connect("200006", key);
+  const only = await connect(key);
   const grant = await grantOf(only);
   assert.equal((await revoke(key, grant)).status, 200);
   // With no assistant left the phone has no work to fetch.
@@ -149,11 +149,11 @@ test("a repeated disconnection succeeds, even after the last assistant is gone",
 
 test("pairing again never resumes discarded work", async () => {
   const key = secret();
-  const leaving = await connect("200007", key);
+  const leaving = await connect(key);
   const grant = await grantOf(leaving);
   const queued = await set(leaving, "k1");
   assert.equal((await revoke(key, grant)).status, 200);
-  const returning = await connect("200008", key);
+  const returning = await connect(key);
   assert.notEqual(await grantOf(returning), grant);
   assert.deepEqual(await fetched(key), []);
   assert.deepEqual(
@@ -171,7 +171,7 @@ test("pairing again never resumes discarded work", async () => {
 
 test("an approval disconnected before the browser finishes never grants access", async () => {
   const key = secret();
-  const client = await pending("200009", key);
+  const client = await pending(key);
   assert.equal((await client.decide("allow")).status, 200);
   assert.equal((await revoke(key, client.request_id)).status, 200);
   const finished = await client.finish();
@@ -180,7 +180,7 @@ test("an approval disconnected before the browser finishes never grants access",
 
 test("a code issued before the disconnection is not exchanged for tokens", async () => {
   const key = secret();
-  const client = await pending("200011", key);
+  const client = await pending(key);
   assert.equal((await client.decide("allow")).status, 200);
   const redirect = await client.finish();
   assert.equal(redirect.status, 303);

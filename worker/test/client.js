@@ -179,20 +179,24 @@ async function browser(
   };
 }
 
-async function pending(code, key = secret()) {
+/** Starts pairing on the phone, then enters the code the Worker picked in a browser. */
+async function pending(key = secret()) {
   const client = await browser();
-  assert.equal((await phone(key, "start", { code })).status, 200);
+  const started = await phone(key, "start");
+  assert.equal(started.status, 200);
+  const { code } = await started.json();
   assert.equal((await client.enter(code)).status, 200);
   const { request_id } = await (await phone(key, "status")).json();
   return {
     ...client,
     key,
+    code,
     request_id,
     decide: (action) => phone(key, action, { request_id }),
   };
 }
-async function connect(code, key) {
-  const client = await pending(code, key);
+async function connect(key) {
+  const client = await pending(key);
   assert.equal((await client.decide("allow")).status, 200);
   return exchange(client);
 }

@@ -35,8 +35,8 @@ const airport = {
 
 test("while another assistant stays paired, it still reads the phone's saved list", async () => {
   const key = secret();
-  const leaving = await connect("210001", key);
-  const staying = await connect("210002", key);
+  const leaving = await connect(key);
+  const staying = await connect(key);
   assert.equal(
     (await share(leaving, { version: 1, alarms: [airport] })).status,
     200,
@@ -48,13 +48,13 @@ test("while another assistant stays paired, it still reads the phone's saved lis
 
 test("after the last assistant goes, pairing again never shows the old list", async () => {
   const key = secret();
-  const only = await connect("210003", key);
+  const only = await connect(key);
   assert.equal(
     (await share(only, { version: 1, alarms: [airport] })).status,
     200,
   );
   assert.equal(await disconnect(only), 200);
-  const returning = await connect("210004", key);
+  const returning = await connect(key);
   // Nothing is known until the phone sends a fresh list.
   assert.deepEqual(await list(returning), {
     alarms: null,
@@ -73,7 +73,7 @@ test("after the last assistant goes, pairing again never shows the old list", as
 
 test("after the last assistant goes, the Worker keeps no alarm details, only what guards against replays", async () => {
   const key = secret();
-  const only = await connect("210005", key);
+  const only = await connect(key);
   assert.equal((await phone(key, "register", { token: "device" })).status, 200);
   assert.equal(
     (await share(only, { version: 1, alarms: [airport] })).status,
@@ -129,7 +129,7 @@ test("after the last assistant goes, the Worker keeps no alarm details, only wha
 
 test("after pairing again, receipts the phone saved for the old assistant are still received", async () => {
   const key = secret();
-  const only = await connect("210006", key);
+  const only = await connect(key);
   const waiting = await call(only, "set_alarm", {
     idempotency_key: "flight",
     date: "2099-01-15",
@@ -143,7 +143,7 @@ test("after pairing again, receipts the phone saved for the old assistant are st
   const [command] = (await (await phone(key, "fetch")).json()).commands;
   assert.equal(command.request_id, waiting.request_id);
   assert.equal(await disconnect(only), 200);
-  await connect("210007", key);
+  await connect(key);
   const receipt = await phone(key, "ack", {
     request_id: waiting.request_id,
     alarm_id: waiting.alarm_id,
@@ -160,7 +160,7 @@ test("after pairing again, receipts the phone saved for the old assistant are st
 
 test("after pairing again, an alarm is known only from the phone's fresh list", async () => {
   const key = secret();
-  const only = await connect("210008", key);
+  const only = await connect(key);
   const created = await call(only, "set_alarm", {
     idempotency_key: "flight",
     date: "2099-01-15",
@@ -208,7 +208,7 @@ test("after pairing again, an alarm is known only from the phone's fresh list", 
     200,
   );
   assert.equal(await disconnect(only), 200);
-  const returning = await connect("210009", key);
+  const returning = await connect(key);
   const change = (idempotency_key) =>
     call(returning, "update_alarm", {
       idempotency_key,
