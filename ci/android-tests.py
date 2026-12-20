@@ -153,12 +153,7 @@ def probe_variants():
     base = [c for c in base if c in known]
     without = lambda cls: [c for c in base if c[0] != cls]
     settings = [c for c in base if c[0] == 'settings.SettingsTest']
-    return [
-        base, base, base,
-        without('pairing.AssistantsTest'),
-        settings + [c for c in base if c[0] != 'settings.SettingsTest'],
-        without('CreateAndEditAlarmTest'),
-    ]
+    return [base] * 6
 
 
 def plan_all():
