@@ -114,9 +114,9 @@ const phone = (key, action, data = {}) =>
     },
     body: JSON.stringify(data),
   });
-/** Sends the phone's list as the app does, just after asking for the Worker's time. */
+/** Sends the phone's list as the app does, just after asking for the Worker's time (#111). */
 export async function share({ key }, copy) {
-  const { as_of } = await (await phone(key, "fetch")).json();
+  const { as_of } = await (await phone(key, "time")).json();
   return phone(key, "sync", { ...copy, as_of });
 }
 const form = (path, data, from = origin) =>

@@ -375,3 +375,54 @@ test("a cancellation leaves another assistant's edit to reach the phone", async 
   );
   await cancelling;
 });
+
+test("sharing the phone's list after a local change leaves a waiting creation withdrawable (#111)", async () => {
+  const client = await connect("170020");
+  const queued = await set(client);
+  assert.equal(queued.status, "queued");
+  // The app asks only for the Worker's time before it sends its list, so
+  // nothing waiting is handed over.
+  const reply = await phone(client.key, "time");
+  assert.equal(reply.status, 200);
+  const { as_of, ...rest } = await reply.json();
+  assert.ok(Number.isSafeInteger(as_of));
+  assert.deepEqual(rest, {});
+  assert.equal(
+    (await phone(client.key, "sync", { version: 1, alarms: [], as_of }))
+      .status,
+    200,
+  );
+  // The time still makes the list current.
+  assert.equal((await list(client)).warning, undefined);
+  // An edit still goes into the creation, and a cancellation still withdraws it
+  // without the phone.
+  const edit = await update(client, {
+    idempotency_key: "u1",
+    target_request_id: queued.request_id,
+    changes: { label: "Taxi" },
+  });
+  assert.equal(edit.status, "queued");
+  const withdrawal = await cancel(client, {
+    idempotency_key: "c1",
+    target_request_id: queued.request_id,
+  });
+  assert.deepEqual(withdrawal, {
+    request_id: withdrawal.request_id,
+    status: "confirmed",
+    target_request_id: queued.request_id,
+    target_status: "withdrawn",
+    next_action: "none",
+  });
+  assert.deepEqual(
+    (await list(client, { request_id: queued.request_id })).request,
+    { request_id: queued.request_id, status: "withdrawn", next_action: "none" },
+  );
+  assert.deepEqual(await fetched(client), []);
+});
+
+test("asking for the Worker's time needs a paired phone (#111)", async () => {
+  const client = await connect("170021");
+  const stranger = "x".repeat(43);
+  assert.equal((await phone(stranger, "time")).status, 401);
+  assert.equal((await phone(client.key, "time")).status, 200);
+});

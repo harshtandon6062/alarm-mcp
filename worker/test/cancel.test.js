@@ -566,3 +566,69 @@ test("Claude discovers cancel_alarm with its warnings", async () => {
   ])
     assert.ok(tool.description.includes(term), term);
 });
+
+test("cancelling an alarm the phone's list no longer has reports it gone without reaching the phone (#115)", async () => {
+  const client = await connect("160030");
+  await share(client, { version: 1, alarms: [alarm({})] });
+  // The person deletes it on the phone, which shares its list again.
+  await share(client, { version: 2, alarms: [] });
+  const input = { idempotency_key: "c1", alarm_id: "a1", expected_revision: 1 };
+  const gone = await cancel(client, input);
+  // ADR 0008 (B1): the assistant learns the alarm will not ring, without being
+  // told it removed it or that its input was wrong.
+  assert.deepEqual(gone, {
+    request_id: gone.request_id,
+    alarm_id: "a1",
+    status: "conflict",
+    code: "alarm_not_found",
+    next_action: "none",
+  });
+  assert.deepEqual(await fetched(client), []);
+  assert.deepEqual(await cancel(client, input), gone);
+  assert.deepEqual(
+    (await list(client, { request_id: gone.request_id })).request,
+    gone,
+  );
+  // An ID the Worker never knew still asks for a correction.
+  assert.deepEqual(
+    await cancel(client, {
+      idempotency_key: "c2",
+      alarm_id: "a2",
+      expected_revision: 1,
+    }),
+    { status: "failed", code: "unknown_alarm", next_action: "correct_input" },
+  );
+});
+
+test("an alarm another assistant's request found and the phone later dropped is reported gone (#115)", async () => {
+  const first = await connect("160031");
+  const second = await connect("160032", first.key);
+  await share(first, { version: 1, alarms: [] });
+  // The phone answered that it already had alarm m1 for this reference.
+  const pending = set(first, {
+    ...airportInput,
+    external_source: "calendar",
+    external_id: "flight",
+  });
+  const command = await creation(first);
+  assert.equal(
+    (
+      await answer(own(first, command), {
+        status: "existing",
+        existing_alarm_id: "m1",
+        revision: 3,
+      })
+    ).status,
+    200,
+  );
+  assert.equal((await pending).alarm_id, "m1");
+  await share(first, { version: 2, alarms: [] });
+  const gone = await cancel(second, {
+    idempotency_key: "c1",
+    alarm_id: "m1",
+    expected_revision: 3,
+  });
+  assert.equal(gone.code, "alarm_not_found");
+  assert.equal(gone.status, "conflict");
+  assert.equal(gone.next_action, "none");
+});
