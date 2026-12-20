@@ -15,9 +15,11 @@
     <string name="undo">Undo</string>
     <string name="turn_on_passed">This alarm’s time has passed.</string>
     <string name="turn_on_unavailable">This alarm is still off because Android could not schedule it. Try again later.</string>
+    <string name="turn_on_too_many">This alarm is still off because your phone already has as many alarms as Android allows Agent Alarm. Delete alarms you no longer need first.</string>
     <string name="turn_on_needs_exact_alarms">This alarm is still off. Android must allow Agent Alarm to set exact alarms.</string>
     <string name="undo_passed">This alarm’s time has passed, so it was not restored.</string>
     <string name="undo_unavailable">This alarm is back but turned off because Android could not schedule it.</string>
+    <string name="undo_too_many">This alarm is back but turned off because your phone already has as many alarms as Android allows Agent Alarm.</string>
     <string name="recent">Recent</string>
     <string name="show_recent">Show recent alarms</string>
     <string name="hide_recent">Hide recent alarms</string>

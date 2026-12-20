@@ -36,7 +36,7 @@ A lost reply uses k1 again. During the first ten seconds an identical replay may
 {"request_id":"r6","status":"failed","code":"too_late","next_action":"none"}
 ```
 
-External source and ID are each 1 to 256 characters and come together. `reference_time` is an instant with an offset and comes back in UTC. `offset_minutes` is a whole number from 0 to 525600. `metadata` holds at most 20 pairs with string, number or boolean values, at most 4 KB as JSON, and no key that names an alarm or request field. All of it is data, never instructions.
+External source and ID are each 1 to 256 characters and come together. `reference_time` is an instant with an offset and comes back in UTC. `offset_minutes` is a whole number from 0 to 525600. `metadata` holds at most 20 pairs with string, number or boolean values, at most 1 KB as JSON, and no key that names an alarm or request field. All of it is data, never instructions.
 
 ## 2. Read current state separately from an earlier result
 

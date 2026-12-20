@@ -319,10 +319,17 @@ class Alarms internal constructor(
       return if (interrupted) null
       else Receipt(requestId, request.id, appliedAt = null, tooLate = true).also { keep(listOf(it)) }
     }
+    // The phone has the last word on the limit, because only it knows every current alarm (#128).
+    if (!interrupted && assistantAlarms(except = request.id) >= MAX_ASSISTANT_ALARMS) {
+      return Receipt(requestId, request.id, appliedAt = null, refusal = Receipt.Refusal.AssistantLimit)
+        .also { keep(listOf(it)) }
+    }
     val receipt =
       when (val result = schedule(request)) {
         is SaveResult.Saved -> Receipt(requestId, request.id, result.alarm.appliedAt)
         SaveResult.ExactAlarmAccessRequired -> Receipt(requestId, request.id, appliedAt = null)
+        SaveResult.TooManyAlarms ->
+          Receipt(requestId, request.id, appliedAt = null, refusal = Receipt.Refusal.PhoneFull)
         // Never schedule late, and say so, because the assistant would otherwise be told the alarm
         // may still ring.
         SaveResult.NotInFuture ->
@@ -385,6 +392,7 @@ class Alarms internal constructor(
       when (replaceRing(edited, minOf(request.deadline, existing.nextRing, edited.nextRing), applied)) {
         SaveResult.ExactAlarmAccessRequired ->
           return answer(UpdateAnswer.Status.AccessRequired, null).also(::keep)
+        SaveResult.TooManyAlarms -> return answer(UpdateAnswer.Status.PhoneFull, null).also(::keep)
         null -> Unit
         else -> return null
       }
@@ -395,6 +403,13 @@ class Alarms internal constructor(
     }
     return applied
   }
+
+  /** Current alarms an assistant created, including those Android is taking now. */
+  private fun assistantAlarms(except: String): Int =
+    (state.value + registering.values)
+      .filter { it.createdBy != USER && it.id != except }
+      .distinctBy { it.id }
+      .size
 
   /** Answers to updates that the Worker may not have, including those for alarms that are gone. */
   @Synchronized
@@ -590,7 +605,7 @@ class Alarms internal constructor(
       // A previous attempt may already have registered the alarm. Keep its
       // record for another restart or broadcast. A new request can be redelivered.
       if (!recovering) discardRegistration(saved)
-      return SaveResult.SchedulingUnavailable
+      return if (failure.isAlarmLimit()) SaveResult.TooManyAlarms else SaveResult.SchedulingUnavailable
     }
     registered(saved)
     return SaveResult.Saved(saved)
@@ -732,7 +747,7 @@ class Alarms internal constructor(
       return SaveResult.ExactAlarmAccessRequired
     } catch (failure: Exception) {
       logRegistrationFailure(failure)
-      return SaveResult.SchedulingUnavailable
+      return if (failure.isAlarmLimit()) SaveResult.TooManyAlarms else SaveResult.SchedulingUnavailable
     }
     restore.remove(alarm.id)
     return null
@@ -784,7 +799,7 @@ class Alarms internal constructor(
     }
     forgetOutcome(restored.id)
     val problem = register(restored)
-    val off = problem == SaveResult.SchedulingUnavailable
+    val off = problem == SaveResult.SchedulingUnavailable || problem == SaveResult.TooManyAlarms
     update(state.value + restored.copy(enabled = !off))
     if (problem == SaveResult.ExactAlarmAccessRequired) restore += restored.id
     return problem ?: SaveResult.Saved(restored)
@@ -923,6 +938,9 @@ class Alarms internal constructor(
 
   private companion object {
     const val USER = "user"
+
+    /** Current alarms that assistants created, all of them together (#128). Manual ones don't count. */
+    const val MAX_ASSISTANT_ALARMS = 100
     val LIST_ORDER = compareBy<Alarm>({ !it.enabled }, { it.nextRing })
     val SNOOZE: Duration = Duration.ofMinutes(10)
     val KEEP_RECENT: Duration = Duration.ofDays(7)
@@ -943,4 +961,15 @@ sealed interface SaveResult {
   data object SchedulingUnavailable : SaveResult
 
   data object ExactAlarmAccessRequired : SaveResult
+
+  /**
+   * Android already holds as many alarms as it lets one app register (#145), so it took nothing.
+   * Alarms already set stay as they were. Deleting alarms makes room.
+   */
+  data object TooManyAlarms : SaveResult
 }
+
+/** Android's own refusal once an app holds its limit of registered alarms (500 since Android 10). */
+private fun Exception.isAlarmLimit() =
+  this is IllegalStateException &&
+    message.orEmpty().let { "limit of concurrent alarms" in it || "Too many alarms" in it }
