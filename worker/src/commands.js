@@ -1321,6 +1321,31 @@ SELECT MIN(due) AS next FROM (
       if (replay) return replay;
     }
     const alarm = this.known(alarm_id);
+    // The phone's own answer for an alarm it no longer has (#15), given at once
+    // when its latest list already shows that (#138).
+    if (!alarm && this.gone(alarm_id)) {
+      const request_id = crypto.randomUUID();
+      const outcome = {
+        request_id,
+        alarm_id,
+        status: "conflict",
+        code: "alarm_not_found",
+        next_action: "correct_input",
+      };
+      this.sql.exec(
+        "INSERT INTO updates VALUES (?,?,?,?,NULL,?,NULL,NULL,?,?)",
+        request_id,
+        alarm_id,
+        grant_id,
+        idempotency_key,
+        expected_revision,
+        digest,
+        JSON.stringify(outcome),
+      );
+      this.housekeep();
+      this.planWakeUp();
+      return outcome;
+    }
     if (!alarm) return invalid("unknown_alarm");
     // Renaming uses the existing time, rescheduling the earlier of the two.
     const deadline = Math.min(
