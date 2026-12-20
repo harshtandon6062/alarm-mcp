@@ -96,4 +96,15 @@ class AssistantsTest {
     compose.onNodeWithText("Last request $time").assertIsDisplayed()
     compose.onNodeWithText("No requests yet").assertIsDisplayed()
   }
+
+  @Test fun anAssistantNotYetFinishedInTheBrowserIsNotShownAsConnected() {
+    show(first.copy(finishing = true), second)
+    compose.onNodeWithText("Finish connecting in Claude").assertIsDisplayed()
+    compose.onNodeWithText("Return to Claude and select Continue", substring = true)
+      .assertIsDisplayed()
+    compose.onNodeWithText("Connected ${date(first.connectedAt)}").assertDoesNotExist()
+    compose.onNodeWithText("Connected ${date(second.connectedAt)}").assertIsDisplayed()
+    // A half-finished connection can still be cancelled from here.
+    compose.onAllNodesWithText("Disconnect").assertCountEquals(2)
+  }
 }

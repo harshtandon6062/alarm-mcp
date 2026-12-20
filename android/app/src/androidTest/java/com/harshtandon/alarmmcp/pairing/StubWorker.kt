@@ -93,6 +93,17 @@ internal class StubWorker : AutoCloseable {
       // A connected phone shares its alarm list.
       "/phone/sync" -> JSONObject().put("status", "received")
       "/phone/register" -> JSONObject().put("status", "registered")
+      // The stub has no browser step, so an allowed request counts as connected (#110).
+      "/phone/approvals" -> JSONObject().put(
+        "approvals",
+        JSONObject().apply {
+          val ids = body.getJSONArray("grant_ids")
+          for (index in 0 until ids.length()) {
+            val id = ids.getString(index)
+            put(id, if (id == REQUEST_ID && "approved" in decisions) "connected" else "ended")
+          }
+        },
+      )
       else -> error("Unexpected request to $path")
     }
 
