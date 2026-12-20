@@ -419,11 +419,15 @@ export class Commands extends DurableObject {
  ON CONFLICT(alarm_id) DO UPDATE SET last=MAX(last,excluded.last)`,
         now,
       );
+    let removed = 0;
     for (const table of tables)
-      this.sql.exec(
+      removed += this.sql.exec(
         `DELETE FROM ${table} WHERE request_id IN (${done(table)})`,
         now,
-      );
+      ).rowsWritten;
+    // Helper rows lose their request only here, so a pass that removed none
+    // has none to sweep. Sweeping reads every kept request, on every contact.
+    if (!removed) return;
     const kept =
       "SELECT request_id FROM requests UNION ALL SELECT request_id FROM updates UNION ALL SELECT request_id FROM cancels";
     for (const table of ["ended", "offered", "targets"])

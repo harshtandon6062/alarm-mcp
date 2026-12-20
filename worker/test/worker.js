@@ -66,6 +66,36 @@ export class Commands extends Production {
       cancels: rows("cancels"),
     };
   }
+  // Runs one housekeeping pass and reports the SQLite rows it read, and which
+  // helper rows (receipts offered, settlement times, targets) remain, for the
+  // free-tier capacity checks.
+  housekeeping() {
+    const exec = this.sql.exec;
+    let read = 0;
+    const cursors = [];
+    this.sql.exec = (...args) => {
+      const cursor = exec.apply(this.sql, args);
+      cursors.push(cursor);
+      return cursor;
+    };
+    try {
+      this.housekeep();
+    } finally {
+      this.sql.exec = exec;
+    }
+    for (const cursor of cursors) read += cursor.rowsRead;
+    const ids = (table) =>
+      this.sql
+        .exec(`SELECT request_id FROM ${table} ORDER BY request_id`)
+        .toArray()
+        .map(({ request_id }) => request_id);
+    return {
+      read,
+      requests: ids("requests"),
+      offered: ids("offered"),
+      ended: ids("ended"),
+    };
+  }
   async skip(ms) {
     const at = await this.ctx.storage.getAlarm();
     skipped += ms;
@@ -98,6 +128,12 @@ export default {
         await env.COMMANDS.getByName(
           url.searchParams.get("installation"),
         ).kept(),
+      );
+    if (url.pathname === "/test/housekeeping")
+      return Response.json(
+        await env.COMMANDS.getByName(
+          url.searchParams.get("installation"),
+        ).housekeeping(),
       );
     if (url.pathname !== "/test/clock") return worker.fetch(request, env, ctx);
     const { installation, skip, total } = await request.json();
