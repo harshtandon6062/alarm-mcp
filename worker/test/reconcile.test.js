@@ -38,8 +38,8 @@ async function skip(key, ms, client = clients.get(key)) {
   Object.assign(client, await token.json());
 }
 const clients = new Map();
-const connect = async (code) => {
-  const client = await connectClient(code);
+const connect = async () => {
+  const client = await connectClient();
   clients.set(client.key, client);
   return client;
 };
@@ -249,7 +249,7 @@ test("updates and cancellations are reconciled after their deadline in the same 
   assert.equal(removal.status, "queued");
   await share(client, { version: 2, alarms: [listed(when)] });
   assert.deepEqual(await lookup(client, removal.request_id), removal);
-  const other = await connectClient("190099", client.key);
+  const other = await connectClient(client.key);
   assert.deepEqual(await lookup(other, removal.request_id), {
     status: "unavailable",
     next_action: "none",
