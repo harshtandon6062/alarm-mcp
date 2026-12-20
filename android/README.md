@@ -444,6 +444,10 @@ Requests 1 and 3 were delivered by push between phone readings that showed it lo
 - **Phone reboot** was not tested. Recovery after reboot belongs to #11.
 - **Pairing** was not recorded because the traffic recorder had stopped. The stored grant and token and the later calls establish that it succeeded. Use that evidence for #6.
 
+### Wake-up log (#102)
+
+When a wake-up arrives, `WakeService` logs one line under the `AgentAlarm` tag, such as `Wake-up received 2 s after sending, high priority`. It gives the seconds since the Worker sent the wake-up (FCM's `sentTime`, on the Worker's clock against the phone's) and the delivered priority. If FCM lowered it, the line adds the priority it was sent with, which [Firebase documents](https://firebase.google.com/docs/cloud-messaging/android-message-priority) as the way to spot a deprioritized message. The line names no alarm, request, label or person. In a phone check, a late wake-up shows as a large delay, and a wake-up that never reached the app shows no line at all; the app's own log cannot say why, so pair it with the system log (see #102).
+
 ### Unfinished contact (#18)
 
 The phone contacts the Worker on a push, when the app opens or resumes, after pairing, when Firebase replaces the token and after a restart. It never polls. Before a deadline the [Worker repeats its wake-ups](../worker/README.md#delivery-retries-18). Afterwards nothing would ask the phone again, so a confirmation that failed to send could wait until someone opened the app.
