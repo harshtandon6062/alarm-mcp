@@ -52,3 +52,33 @@ jobs:
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-36' 'build-tools;36.0.0'
       - working-directory: android
         run: ./gradlew --no-daemon --max-workers=2 :app:assembleDebug :app:assembleDebugAndroidTest :devicetest:assembleDebug :app:testDebugUnitTest :app:lintDebug
+  # The release variant, built and linted with clearly fake values and no signing key
+  # (#114), after checking that a release build refuses to start without them (#118).
+  release:
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      (contains(github.event.pull_request.title, '[android-checks]') ||
+       contains(github.event.pull_request.title, '[emulator-full]'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+      - run: git show -s --format='%H %T %P'
+      - name: Install Android 36 tools
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-36' 'build-tools;36.0.0'
+      - name: Release builds refuse missing live values
+        run: python3 -B ci/release_values_test.py
+      - name: Build and lint the release variant with placeholder values, unsigned
+        working-directory: android
+        run: |
+          flags=$(python3 -B ../ci/release_values_test.py placeholders)
+          ./gradlew --no-daemon --max-workers=2 :app:assembleRelease :app:bundleRelease :app:lintRelease $flags
+          ls -l app/build/outputs/apk/release app/build/outputs/bundle/release
