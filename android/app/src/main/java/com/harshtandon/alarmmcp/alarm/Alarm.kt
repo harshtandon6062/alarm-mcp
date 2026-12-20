@@ -33,6 +33,12 @@ data class Alarm(
   val offsetMinutes: Int? = null,
   /** An assistant's custom pairs as a JSON object. Data only, never shown as instructions. */
   val metadata: String? = null,
+  /**
+   * Only while an assistant's alarm is being registered: its request's deadline, when a change
+   * folded into the request moved the alarm later (#17). Saved so a restart after the deadline never
+   * registers it anew (#127). A listed alarm never has one.
+   */
+  val answerBy: Instant? = null,
 ) {
   /** When the phone rings next, which a snooze postpones past the scheduled time. */
   val nextRing: Instant
