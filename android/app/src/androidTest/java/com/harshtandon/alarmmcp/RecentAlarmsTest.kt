@@ -157,8 +157,8 @@ class RecentAlarmsTest {
     dateButton("Today", LocalDate.now()).assertExists()
     composeRule.onNode(hasSetTextAction() and hasText("Label (optional)")).assertExists()
 
-    composeRule.onNodeWithText("Save").performClick()
-    composeRule.waitForIdle()
+    // Saving failed once with an empty list (#80). The helper's lines tell why if it happens again.
+    composeRule.pressSaveExpectingANewAlarm(context)
 
     val reused = alarms.current.value.single()
     assertEquals(atLocal(LocalDate.now(), 23, 30), reused.scheduledAt)
