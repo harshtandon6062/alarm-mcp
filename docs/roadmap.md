@@ -8,8 +8,8 @@ Harsh, 20 December 2026. Agent Alarm stays focused on reliable control of real A
 
 No new scope. Finish the approved work, then build the candidate:
 
-- Group F: third-review fixes #133 to #136 and #141, docs #148, Worker housekeeping #150.
-- The capacity policy #146 (#128, ADR 0010).
+- Group F: third-review fixes #133, #135, #136 and #141, docs #148 and Worker housekeeping #150 are integrated; #134 (#129) waits for a test fix.
+- The capacity policy #146 (#128, ADR 0010), not on integration yet; it waits for a test fix.
 - One full run on the result, then the release candidate.
 - Redeploying staging for the candidate's phone test (the app needs the Worker's `/phone/time`), only with Harsh's yes.
 - The physical phone checklist on the candidate, which Harsh receives when the candidate is ready. It is mandatory before release.
@@ -41,7 +41,7 @@ Not part of the current candidate and not a release dependency. The goal is alar
 - Moving the alarm when its event moves, and cancelling it when the event is cancelled.
 - Leaving out all-day, declined and optional events.
 - Persistent rules that an assistant can set up through MCP.
-- A rolling scheduling window that stays within Android's alarm limits (ADR 0010).
+- A rolling scheduling window that stays within Android's alarm limits (ADR 0010, arriving with #146).
 - No duplicate alarms, and clear handling when the person edits or deletes a calendar alarm by hand.
 - Calendar contents stay on the phone by default.
 - Calendar permission is asked for only when the person turns the feature on.
