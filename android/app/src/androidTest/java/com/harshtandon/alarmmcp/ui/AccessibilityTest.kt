@@ -241,13 +241,31 @@ class AccessibilityTest {
       .forEach { unnamed ->
         // Temporary probe (#25): CI shows only line numbers, so the line says what the control is.
         val b = checkNotNull(unnamed.element?.boundsInScreen) { "No bounds" }
+        // The control Android checked may be clipped, so find the smallest node holding its centre.
+        val x = (b.left + b.right) / 2f
+        val y = (b.top + b.bottom) / 2f
         val node =
-          compose.onAllNodes(SemanticsMatcher("any") { true }).fetchSemanticsNodes().firstOrNull {
-            abs(it.positionOnScreen.x - b.left) < 2 && abs(it.positionOnScreen.y - b.top) < 2 &&
-              abs(it.size.width - b.width) < 2 && abs(it.size.height - b.height) < 2
-          }
+          compose
+            .onAllNodes(SemanticsMatcher("any") { true })
+            .fetchSemanticsNodes()
+            .filter {
+              x >= it.positionOnScreen.x && x <= it.positionOnScreen.x + it.size.width &&
+                y >= it.positionOnScreen.y && y <= it.positionOnScreen.y + it.size.height &&
+                SemanticsActions.OnClick in it.config
+            }
+            .minByOrNull { it.size.width * it.size.height }
+        val clipped = node != null && (b.width < node.size.width - 2 || b.height < node.size.height - 2)
         val desc = node?.config?.getOrNull(SemanticsProperties.ContentDescription)?.joinToString()
         val text = node?.config?.getOrNull(SemanticsProperties.Text)?.joinToString()
+        if (clipped) {
+          when {
+            desc.orEmpty().contains("o'clock") -> fail("A partly shown hour on the dial")
+            desc.orEmpty().contains("minute") -> fail("A partly shown minute on the dial")
+            !desc.isNullOrEmpty() -> fail("A partly shown control with a description")
+            !text.isNullOrEmpty() -> fail("A partly shown control with words")
+            else -> fail("A partly shown control with no name")
+          }
+        }
         when {
           node == null -> fail("No Compose node has its bounds")
           desc.orEmpty().contains("o'clock") -> fail("An hour on the dial")
