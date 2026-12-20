@@ -305,9 +305,10 @@ class RingingService : Service() {
         candidate.start()
         return candidate
       } catch (error: IOException) {
-        Log.w(TAG, "$sound is unavailable", error)
+        // Only the failure's kind: its message and causes can name the user's sound file.
+        Log.w(TAG, "$sound is unavailable (${error.javaClass.simpleName})")
       } catch (error: SecurityException) {
-        Log.w(TAG, "$sound is not readable", error)
+        Log.w(TAG, "$sound is not readable (${error.javaClass.simpleName})")
       }
       candidate.release()
       return null
