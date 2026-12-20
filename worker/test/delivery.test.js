@@ -218,6 +218,55 @@ test("concurrent identical calls share one alarm and a changed key payload is re
   );
 });
 
+test("one key used by two assistants on a phone and by an assistant on another phone sets an alarm for each", async () => {
+  const first = await connect("120020");
+  const second = await connect("120021", first.key);
+  const elsewhere = await connect("120022");
+  const results = Promise.all([
+    set(first),
+    set(second),
+    set(elsewhere, { ...args, time: "08:00" }),
+  ]);
+  const fetchAll = async (key, count) => {
+    for (let i = 0; i < 60; i++) {
+      const { commands } = await (await phone(key, "fetch")).json();
+      if (commands.length >= count) return commands;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    assert.fail("Missing commands");
+  };
+  const here = await fetchAll(first.key, 2);
+  const there = await fetchAll(elsewhere.key, 1);
+  assert.equal(here.length, 2);
+  assert.equal(new Set(here.map((c) => c.grant_id)).size, 2);
+  assert.equal(new Set(here.map((c) => c.alarm_id)).size, 2);
+  assert.equal(there.length, 1);
+  assert.equal(there[0].changes.scheduled_at, "2099-01-15T02:30:00Z");
+  for (const [key, command] of [
+    [first.key, here[0]],
+    [first.key, here[1]],
+    [elsewhere.key, there[0]],
+  ])
+    await phone(key, "ack", {
+      request_id: command.request_id,
+      alarm_id: command.alarm_id,
+      status: "applied",
+      sequence: 1,
+      revision: 1,
+      applied_at: new Date().toISOString(),
+    });
+  const outcomes = await results;
+  assert.deepEqual(
+    outcomes.map((r) => r.status),
+    ["confirmed", "confirmed", "confirmed"],
+  );
+  assert.equal(new Set(outcomes.map((r) => r.request_id)).size, 3);
+  assert.deepEqual(
+    new Set(outcomes.map((r) => r.request_id)),
+    new Set([...here, ...there].map((c) => c.request_id)),
+  );
+});
+
 const lookup = async (client, request_id) =>
   (
     await rpc(client.access_token, "tools/call", {
@@ -492,7 +541,10 @@ test(
       code: "too_late",
       next_action: "none",
     };
-    assert.deepEqual((await lookup(client, command.request_id)).request, notSet);
+    assert.deepEqual(
+      (await lookup(client, command.request_id)).request,
+      notSet,
+    );
     assert.deepEqual(await set(client, input), notSet);
   },
 );

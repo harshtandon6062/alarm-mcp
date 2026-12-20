@@ -26,6 +26,8 @@ export const google = {
   },
 };
 export const commandErrors = [];
+/** Every line the Worker logged, when a test file asks for them (#26). */
+export const workerLogs = [];
 const storage = mkdtempSync(join(tmpdir(), "alarm-worker-"));
 const options = (dropAckUntil = process.env.DROP_ACK_UNTIL ?? "") =>
   convertV4MiniflareOptions({
@@ -36,7 +38,9 @@ const options = (dropAckUntil = process.env.DROP_ACK_UNTIL ?? "") =>
             if (message.includes("Command store call failed"))
               commandErrors.push(message);
           }
-        : undefined,
+        : process.env.CAPTURE_WORKER_LOGS
+          ? ({ message }) => workerLogs.push(message)
+          : undefined,
     resourcePersistencePath: storage,
     script: bundle.outputFiles[0].text,
     compatibilityDate: "2026-06-01",
