@@ -91,6 +91,8 @@ class DeliveryWorker(context: Context, parameters: WorkerParameters) : Worker(co
         if (!phone.approved(grant)) continue
         val (alarm, deadline) = creationRequest(command) ?: continue
         val receipt = app.alarms.answer(alarm, deadline) ?: continue
+        // The assistant hears why too, but the person may not be talking to it now.
+        receipt.refusal?.let { notifyAlarmRefused(app, receipt.requestId, alarm.scheduledAt, it) }
         send(receipt)
       }
       // After a request's deadline the Worker asks what became of it (#19). The phone answers from
@@ -155,6 +157,8 @@ internal fun acknowledgement(receipt: Receipt): JSONObject {
     json.put("status", "failed").put("code", "not_delivered")
   } else if (receipt.tooLate) {
     json.put("status", "failed").put("code", "too_late")
+  } else if (receipt.refusal != null) {
+    json.put("status", "failed").put("code", receipt.refusal.code)
   } else if (receipt.appliedAt == null) {
     json.put("status", "failed").put("code", "exact_alarm_access_required")
   } else if (receipt.existingAlarmId != null) {
@@ -272,5 +276,16 @@ internal fun updateAcknowledgement(answer: UpdateAnswer): JSONObject {
     UpdateAnswer.Status.AccessRequired ->
       json.put("status", "failed").put("code", "exact_alarm_access_required")
     UpdateAnswer.Status.NotDelivered -> json.put("status", "failed").put("code", "not_delivered")
+    UpdateAnswer.Status.PhoneFull -> json.put("status", "failed").put("code", PHONE_FULL)
   }
 }
+
+private const val PHONE_FULL = "phone_alarm_limit_reached"
+
+/** The code the Worker passes on to the assistant. */
+private val Receipt.Refusal.code
+  get() =
+    when (this) {
+      Receipt.Refusal.AssistantLimit -> "alarm_limit_reached"
+      Receipt.Refusal.PhoneFull -> PHONE_FULL
+    }

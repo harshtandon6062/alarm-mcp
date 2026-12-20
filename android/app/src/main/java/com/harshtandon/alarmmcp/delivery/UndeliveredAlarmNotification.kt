@@ -9,6 +9,7 @@ import android.text.format.DateFormat
 import androidx.core.app.NotificationCompat
 import com.harshtandon.alarmmcp.MainActivity
 import com.harshtandon.alarmmcp.R
+import com.harshtandon.alarmmcp.alarm.Receipt
 import java.time.Instant
 import java.util.Date
 
@@ -20,7 +21,28 @@ private const val NOTIFICATION_ID = 3
  * the request's deadline that it never received it (#19). Only this verified non-delivery is
  * reported: a request still unconfirmed proves nothing. Android drops it if notifications are off.
  */
-internal fun notifyAlarmNotDelivered(context: Context, requestId: String, scheduledAt: Instant) {
+internal fun notifyAlarmNotDelivered(context: Context, requestId: String, scheduledAt: Instant) =
+  notifyAlarmNotSet(context, requestId, R.string.alarm_not_delivered, scheduledAt)
+
+/** Tells the person that a limit kept an assistant's alarm from being set (#128, #145). */
+internal fun notifyAlarmRefused(
+  context: Context,
+  requestId: String,
+  scheduledAt: Instant,
+  refusal: Receipt.Refusal,
+) =
+  notifyAlarmNotSet(
+    context,
+    requestId,
+    when (refusal) {
+      Receipt.Refusal.AssistantLimit -> R.string.alarm_refused_assistant_limit
+      Receipt.Refusal.PhoneFull -> R.string.alarm_refused_phone_full
+    },
+    scheduledAt,
+  )
+
+/** One notice per request: a repeat replaces it instead of adding another. */
+private fun notifyAlarmNotSet(context: Context, requestId: String, why: Int, scheduledAt: Instant) {
   val manager = context.getSystemService(NotificationManager::class.java)
   manager.createNotificationChannel(
     NotificationChannel(
@@ -39,7 +61,7 @@ internal fun notifyAlarmNotDelivered(context: Context, requestId: String, schedu
       Intent(context, MainActivity::class.java),
       PendingIntent.FLAG_IMMUTABLE,
     )
-  val text = context.getString(R.string.alarm_not_delivered, time)
+  val text = context.getString(why, time)
   val notification =
     NotificationCompat.Builder(context, CHANNEL_ID)
       .setSmallIcon(R.drawable.ic_alarm)

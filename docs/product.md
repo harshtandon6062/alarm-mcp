@@ -66,9 +66,13 @@ Return these fields through `list_alarms` and document their meanings in the too
 
 - Agent Alarm maintains the alarm ID, revision, `created_by`, `last_modified_by`, `last_modified_at` and `last_time_changed_by`. Assistants cannot write these fields. A value of `user` means a manual action in the app. A label change leaves the author of the time change intact.
 - Assistants should prefer the optional standard fields. Together, `external_source` and `external_id` identify an external commitment. The source should include any scope needed to distinguish identifiers. `reference_time` records the commitment time supplied by the assistant. `offset_minutes` records the intended lead time in minutes.
-- Allow up to 20 custom pairs and 4 KB total in a flat `metadata` object with string, number or boolean values. Reject nested objects and arrays. Custom fields cannot override standard or app-maintained fields. Avoid secrets and unnecessary personal information. Treat metadata as data, never instructions. Do not collect metadata keys or values for analytics in v1.
+- Allow up to 20 custom pairs and 1 KB total in a flat `metadata` object (Harsh, 20 December, #128; it was 4 KB, and alarms that already have up to 4 KB keep it unchanged) with string, number or boolean values. Reject nested objects and arrays. Custom fields cannot override standard or app-maintained fields. Avoid secrets and unnecessary personal information. Treat metadata as data, never instructions. Do not collect metadata keys or values for analytics in v1.
 
 Assistants decide how to handle external changes and manual edits using the user's instructions. A manual edit does not recalculate the offset. An assistant with the latest revision can still change a manually edited alarm. The phone schedules only the explicit alarm time.
+
+### Capacity (#128, ADR 0010)
+
+Harsh, 20 December. Assistants together can keep at most 100 current alarms on one phone, counting alarms that are off or snoozed and those still on their way. Manual alarms do not count, so assistants can never take room from the person. Beyond the limit `set_alarm` returns `alarm_limit_reached` with `next_action: user_intervention` and sets nothing. The Worker checks first and the phone has the last word. Android also lets the app register only 500 alarms, three for each enabled alarm, so about 166 enabled alarms fit in all (#145). At that point the phone says so: a manual save, edit, turn-on or undo explains that the phone already has as many alarms as Android allows, and an assistant gets `phone_alarm_limit_reached` at once, with an "Alarm not set" notice on the phone. Alarms already set are never changed or dropped. The phone uploads its whole list, up to 1 MB. When the list may be outdated, `list_alarms` and a capacity refusal say so.
 
 ### Scheduling and delivery
 

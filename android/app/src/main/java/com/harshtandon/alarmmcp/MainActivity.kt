@@ -209,6 +209,7 @@ class MainActivity : ComponentActivity() {
                 when (alarms.undoDelete()) {
                   SaveResult.NotInFuture -> say(R.string.undo_passed)
                   SaveResult.SchedulingUnavailable -> say(R.string.undo_unavailable)
+                  SaveResult.TooManyAlarms -> say(R.string.undo_too_many)
                   // The banner says that no alarm can ring.
                   SaveResult.ExactAlarmAccessRequired -> Unit
                   is SaveResult.Saved, null -> Unit
@@ -233,6 +234,7 @@ class MainActivity : ComponentActivity() {
             when (alarms.setEnabled(alarm.id, on)) {
               SaveResult.NotInFuture -> say(R.string.turn_on_passed)
               SaveResult.SchedulingUnavailable -> say(R.string.turn_on_unavailable)
+              SaveResult.TooManyAlarms -> say(R.string.turn_on_too_many)
               SaveResult.ExactAlarmAccessRequired ->
                 say(R.string.turn_on_needs_exact_alarms, R.string.allow_exact_alarms) {
                   openExactAlarmSettings()

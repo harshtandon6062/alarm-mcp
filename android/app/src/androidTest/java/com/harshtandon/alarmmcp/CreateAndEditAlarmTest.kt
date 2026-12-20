@@ -403,10 +403,14 @@ class CreateAndEditAlarmTest {
     composeRule.onNodeWithText("6:30 AM").performClick()
     typeTime("7", "15", "AM")
 
+    // Android refuses because the app holds all the alarms it allows, so the editor says so (#145).
     TestPhone(context).whileAndroidRefusesNewAlarms {
       save()
       composeRule
-        .onNodeWithText("Android could not schedule this alarm. Try saving it again later.")
+        .onNodeWithText(
+          "This alarm was not saved. Your phone already has as many alarms as Android allows " +
+            "Agent Alarm. Delete alarms you no longer need, then save again."
+        )
         .assertExists()
       assertNextAlarm(tomorrow.atTime(6, 30))
     }
